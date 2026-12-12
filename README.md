@@ -11,8 +11,8 @@ Zero-CRT / zero-libc LLVM IR standard library packages for [`lml`](https://githu
 | [`lml/gfx`](gfx/README.md) | Windows, Linux, macOS | Software SDF 2D canvas (+ Windows GDI DIB & font cache) |
 | [`lml/test`](test/README.md) | Windows, Linux, macOS | Console unit test harness |
 | [`lml/win`](win/README.md) | Windows | DPI, monitors, placement, theme/DWM, startup, single-instance |
-| [`lml/tray`](tray/README.md) | Windows | System tray icon (`NOTIFYICONDATAW` v4) & taskbar recovery |
-| [`lml/http`](http/README.md) | Windows | Thread-safe WinHTTP client |
+| [`lml/tray`](tray/README.md) | Windows, Linux | System tray icon (`NOTIFYICONDATAW` v4 on Windows; SNI + DBusMenu over GDBus on Linux) |
+| [`lml/http`](http/README.md) | Windows, Linux | Thread-safe HTTP/HTTPS client (WinHTTP on Windows; OpenSSL 3 + POSIX sockets on Linux) |
 
 ## Supported Targets
 

@@ -1,11 +1,19 @@
 {
   "name": "lml/tray",
   "version": "0.0.1",
-  "description": "Zero-CRT Windows system tray (NOTIFYICONDATAW v4, Shell_NotifyIconGetRect, TaskbarCreated recovery)",
-  "platforms": ["windows"],
-  "sources": ["tray.ll"],
-  "winLibs": ["user32.lib", "shell32.lib"],
+  "description": "System tray icon (NOTIFYICONDATAW v4 on Windows, StatusNotifierItem + DBusMenu over GDBus on Linux)",
+  "platforms": ["windows", "linux"],
   "dependencies": {
     "lml/core": "path:../core"
+  },
+  "targets": {
+    "windows": {
+      "sources": ["tray.ll"],
+      "winLibs": ["user32.lib", "shell32.lib"]
+    },
+    "linux": {
+      "sources": ["tray_linux.ll"],
+      "libs": ["-lgio-2.0", "-lgobject-2.0", "-lglib-2.0"]
+    }
   }
 }

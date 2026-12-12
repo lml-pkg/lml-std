@@ -1,16 +1,15 @@
 # lml/tray
 
-Windows system tray icon wrapper (`NOTIFYICONDATAW` v4) with icon/tooltip updates, rect lookup, and `TaskbarCreated` recovery.
+System tray icon wrapper (`NOTIFYICONDATAW` v4 with taskbar recovery on Windows; KDE `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu` over GDBus on Linux).
 
 - **Spec**: `github:lml-pkg/lml-std@main#tray`
-- **Platforms**: Windows (`x64`, `arm64`)
+- **Platforms**: Windows (`x64`, `arm64`), Linux (`x86_64`, `aarch64`)
 - **Dependencies**: [`lml/core`](../core/README.md)
-- **System libraries**: `user32.lib`, `shell32.lib`
+- **System libraries**: `user32.lib`, `shell32.lib` (Windows); `-lgio-2.0`, `-lgobject-2.0`, `-lglib-2.0` (Linux)
 
 ## Key Types & APIs
 
-- **Types**: `%struct.LmlRect`, `%struct.LmlTray`
-- **Lifecycle**: `@lml_tray_init`, `@lml_tray_add`, `@lml_tray_remove`
-- **Updates & Queries**: `@lml_tray_set_icon`, `@lml_tray_set_tooltip`, `@lml_tray_get_rect`, `@lml_tray_register_taskbar_msg`
+- **Windows**: `%struct.LmlRect`, `%struct.LmlTray`, `@lml_tray_init`, `@lml_tray_add`, `@lml_tray_remove`, `@lml_tray_set_icon`, `@lml_tray_set_tooltip`, `@lml_tray_get_rect`, `@lml_tray_register_taskbar_msg`
+- **Linux**: `@lml_tray_linux_create`, `@lml_tray_linux_destroy`, `@lml_tray_linux_set_icon`, `@lml_tray_linux_set_tooltip`, `@lml_tray_linux_set_menu_labels`, `@lml_tray_linux_set_callbacks`
 
 Run `lml decls` in your project to generate exact LLVM IR `declare` signatures.

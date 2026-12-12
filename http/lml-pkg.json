@@ -1,11 +1,19 @@
 {
   "name": "lml/http",
   "version": "0.0.1",
-  "description": "Zero-CRT thread-safe WinHTTP client with lazy atomic session and automatic proxy fallback",
-  "platforms": ["windows"],
-  "sources": ["http.ll"],
-  "winLibs": ["kernel32.lib", "winhttp.lib"],
+  "description": "Thread-safe HTTP/HTTPS client (WinHTTP on Windows, OpenSSL + POSIX sockets on Linux)",
+  "platforms": ["windows", "linux"],
   "dependencies": {
     "lml/core": "path:../core"
+  },
+  "targets": {
+    "windows": {
+      "sources": ["http.ll"],
+      "winLibs": ["kernel32.lib", "winhttp.lib"]
+    },
+    "linux": {
+      "sources": ["http_linux.ll"],
+      "libs": ["-lssl", "-lcrypto"]
+    }
   }
 }
