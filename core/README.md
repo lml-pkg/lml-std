@@ -2,7 +2,7 @@
 
 Cross-platform runtime primitives, memory allocators, growable byte buffer, math helpers, and ASCII/UTF-8/UTF-16 string utilities.
 
-- **Spec**: `github:lml-pkg/std@main#core`
+- **Spec**: `github:lml-pkg/lml-std@main#core`
 - **Platforms**: Windows (`x64`, `arm64`), Linux (`x86_64`, `aarch64`), macOS (`arm64`, `x86_64`)
 
 ## Platform Backends

@@ -2,7 +2,7 @@
 
 Windows desktop helpers for single-instance locking, DPI/monitors, popup placement, theme/accent queries, DWM styling, and startup registry entries.
 
-- **Spec**: `github:lml-pkg/std@main#win`
+- **Spec**: `github:lml-pkg/lml-std@main#win`
 - **Platforms**: Windows (`x64`, `arm64`)
 - **Dependencies**: [`lml/core`](../core/README.md)
 - **System libraries**: `kernel32.lib`, `user32.lib`, `advapi32.lib`, `shcore.lib`, `dwmapi.lib`

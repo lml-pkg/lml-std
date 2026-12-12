@@ -1,6 +1,6 @@
 # lml Standard Library ABI & Coding Conventions
 
-This document defines the binary interface, struct layouts, target-aware manifest schema, and LLVM IR authoring rules shared across `lml-pkg/std` packages and projects built with `lml-pkg/lml`.
+This document defines the binary interface, struct layouts, target-aware manifest schema, and LLVM IR authoring rules shared across `lml-pkg/lml-std` packages and projects built with `lml-pkg/lml`.
 
 ## Targets & Linking Contract
 

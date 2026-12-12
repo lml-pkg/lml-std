@@ -2,7 +2,7 @@
 
 Thread-safe WinHTTP client with lazy lock-free session creation and automatic proxy fallback.
 
-- **Spec**: `github:lml-pkg/std@main#http`
+- **Spec**: `github:lml-pkg/lml-std@main#http`
 - **Platforms**: Windows (`x64`, `arm64`)
 - **Dependencies**: [`lml/core`](../core/README.md)
 - **System libraries**: `kernel32.lib`, `winhttp.lib`

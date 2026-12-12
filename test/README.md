@@ -2,7 +2,7 @@
 
 Minimal console unit test harness for LLVM IR projects.
 
-- **Spec**: `github:lml-pkg/std@main#test`
+- **Spec**: `github:lml-pkg/lml-std@main#test`
 - **Platforms**: Windows, Linux, macOS
 - **Dependencies**: [`lml/core`](../core/README.md)
 

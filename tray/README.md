@@ -2,7 +2,7 @@
 
 Windows system tray icon wrapper (`NOTIFYICONDATAW` v4) with icon/tooltip updates, rect lookup, and `TaskbarCreated` recovery.
 
-- **Spec**: `github:lml-pkg/std@main#tray`
+- **Spec**: `github:lml-pkg/lml-std@main#tray`
 - **Platforms**: Windows (`x64`, `arm64`)
 - **Dependencies**: [`lml/core`](../core/README.md)
 - **System libraries**: `user32.lib`, `shell32.lib`

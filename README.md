@@ -1,4 +1,4 @@
-# lml-pkg/std
+# lml-pkg/lml-std
 
 Zero-CRT / zero-libc LLVM IR standard library packages for [`lml`](https://github.com/lml-pkg/lml).
 
@@ -23,7 +23,7 @@ Zero-CRT / zero-libc LLVM IR standard library packages for [`lml`](https://githu
 ## Usage
 
 ```sh
-lml add lml/core github:lml-pkg/std@main#core
+lml add lml/core github:lml-pkg/lml-std@main#core
 lml decls -o build/deps.decls.ll
 ```
 

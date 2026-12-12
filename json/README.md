@@ -2,7 +2,7 @@
 
 Streaming RFC 8259 JSON cursor parser and string escaper.
 
-- **Spec**: `github:lml-pkg/std@main#json`
+- **Spec**: `github:lml-pkg/lml-std@main#json`
 - **Platforms**: Windows, Linux, macOS
 - **Dependencies**: [`lml/core`](../core/README.md)
 

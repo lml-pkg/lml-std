@@ -1,5 +1,5 @@
 ; tests/test_std.ll -- Cross-platform unit tests for
-; lml-pkg/std packages (core, json, gfx portable canvas, test), plus platform
+; lml-pkg/lml-std packages (core, json, gfx portable canvas, test), plus platform
 ; hook @test_std_platform_extra (tests/test_win.ll, tests/test_linux.ll, or tests/test_macos.ll).
 
 %struct.LmlByteBuf = type { ptr, i32, i32 }

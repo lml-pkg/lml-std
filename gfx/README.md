@@ -2,7 +2,7 @@
 
 Portable software SDF 2D canvas and color math, with Windows GDI double-buffering and multi-DPI font rendering.
 
-- **Spec**: `github:lml-pkg/std@main#gfx`
+- **Spec**: `github:lml-pkg/lml-std@main#gfx`
 - **Platforms**: Windows, Linux, macOS (`gfx_canvas.ll`); Windows adds `gfx_win.ll` (`gdi32.lib`, `user32.lib`)
 - **Dependencies**: [`lml/core`](../core/README.md)
 
