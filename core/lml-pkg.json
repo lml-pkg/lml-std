@@ -1,0 +1,37 @@
+{
+  "name": "lml/core",
+  "version": "0.0.1",
+  "description": "Cross-platform zero-CRT / zero-libc runtime: memops, heap, ByteBuf, math, UTF-8/UTF-16 codec, stdout/stderr, syscalls",
+  "platforms": ["windows", "linux", "macos"],
+  "sources": ["core.ll"],
+  "targets": {
+    "windows": {
+      "sources": ["core_win.ll"],
+      "winLibs": ["kernel32.lib"]
+    },
+    "windows-x86_64": {
+      "sources": ["core_win_x64.ll"]
+    },
+    "windows-aarch64": {
+      "sources": ["core_win_arm64.ll"]
+    },
+    "linux": {
+      "sources": ["core_linux.ll"]
+    },
+    "linux-x86_64": {
+      "sources": ["core_linux_x64.ll"]
+    },
+    "linux-aarch64": {
+      "sources": ["core_linux_arm64.ll"]
+    },
+    "macos": {
+      "sources": ["core_macos.ll"]
+    },
+    "macos-aarch64": {
+      "sources": ["core_macos_arm64.ll"]
+    },
+    "macos-x86_64": {
+      "sources": ["core_macos_x64.ll"]
+    }
+  }
+}

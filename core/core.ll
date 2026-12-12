@@ -1,0 +1,1563 @@
+; lml/core -- Cross-platform runtime primitives: no-builtins mem*,
+; growable ByteBuf, math, ASCII/UTF-8/UTF-16 string utilities, and
+; pure OS-independent UTF-8 <-> UTF-16 codec.
+; Platform backends (core_win.ll / core_linux.ll / core_macos.ll) supply heap allocators,
+; stdout/stderr, exit, and case folding.
+
+; Dynamic growable byte buffer (always NUL-terminated when data != null)
+; 0: data (ptr), 1: len (i32), 2: cap (i32)
+%struct.LmlByteBuf = type { ptr, i32, i32 }
+
+; Keep runtime builtins alive through LTO so codegen can emit libcalls to them
+@llvm.compiler.used = appending global [3 x ptr] [ptr @memset, ptr @memcpy, ptr @memmove], section "llvm.metadata"
+
+; Platform backend imports (core_win.ll / core_linux.ll)
+declare ptr @lml_alloc_zero(i64)
+declare ptr @lml_realloc(ptr, i64)
+declare void @lml_free(ptr)
+declare i32 @lml_wstr_tolower_buf(ptr, i32, ptr, i32)
+
+; ============================================================================
+; Zero-CRT Memory Primitives (marked no-builtins)
+; ============================================================================
+
+define dso_local ptr @memset(ptr %dst, i32 %val, i64 %len) #0 {
+entry:
+  %b = trunc i32 %val to i8
+  %empty = icmp eq i64 %len, 0
+  br i1 %empty, label %done, label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %next, %loop ]
+  %p = getelementptr i8, ptr %dst, i64 %i
+  store i8 %b, ptr %p, align 1
+  %next = add nuw i64 %i, 1
+  %cont = icmp ult i64 %next, %len
+  br i1 %cont, label %loop, label %done
+done:
+  ret ptr %dst
+}
+
+define dso_local ptr @memcpy(ptr %dst, ptr %src, i64 %len) #0 {
+entry:
+  %empty = icmp eq i64 %len, 0
+  br i1 %empty, label %done, label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %next, %loop ]
+  %sp = getelementptr i8, ptr %src, i64 %i
+  %dp = getelementptr i8, ptr %dst, i64 %i
+  %v = load i8, ptr %sp, align 1
+  store i8 %v, ptr %dp, align 1
+  %next = add nuw i64 %i, 1
+  %cont = icmp ult i64 %next, %len
+  br i1 %cont, label %loop, label %done
+done:
+  ret ptr %dst
+}
+
+define dso_local ptr @memmove(ptr %dst, ptr %src, i64 %len) #0 {
+entry:
+  %empty = icmp eq i64 %len, 0
+  br i1 %empty, label %done, label %check
+check:
+  %di = ptrtoint ptr %dst to i64
+  %si = ptrtoint ptr %src to i64
+  %fwd = icmp ule i64 %di, %si
+  br i1 %fwd, label %loop_fwd, label %loop_bwd
+loop_fwd:
+  %i = phi i64 [ 0, %check ], [ %inext, %loop_fwd ]
+  %sp = getelementptr i8, ptr %src, i64 %i
+  %dp = getelementptr i8, ptr %dst, i64 %i
+  %v = load i8, ptr %sp, align 1
+  store i8 %v, ptr %dp, align 1
+  %inext = add nuw i64 %i, 1
+  %fcont = icmp ult i64 %inext, %len
+  br i1 %fcont, label %loop_fwd, label %done
+loop_bwd:
+  %j = phi i64 [ %len, %check ], [ %jprev, %loop_bwd ]
+  %jprev = sub i64 %j, 1
+  %sp2 = getelementptr i8, ptr %src, i64 %jprev
+  %dp2 = getelementptr i8, ptr %dst, i64 %jprev
+  %v2 = load i8, ptr %sp2, align 1
+  store i8 %v2, ptr %dp2, align 1
+  %bcont = icmp ugt i64 %jprev, 0
+  br i1 %bcont, label %loop_bwd, label %done
+done:
+  ret ptr %dst
+}
+
+; ============================================================================
+; Dynamic ByteBuf
+; ============================================================================
+
+define dso_local void @lml_buf_init(ptr %buf) minsize optsize {
+  %p0 = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 0
+  %p1 = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 1
+  %p2 = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 2
+  store ptr null, ptr %p0, align 8
+  store i32 0, ptr %p1, align 4
+  store i32 0, ptr %p2, align 4
+  ret void
+}
+
+define dso_local void @lml_buf_clear(ptr %buf) minsize optsize {
+entry:
+  %p0 = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 0
+  %p1 = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 1
+  store i32 0, ptr %p1, align 4
+  %data = load ptr, ptr %p0, align 8
+  %has = icmp ne ptr %data, null
+  br i1 %has, label %nul, label %done
+nul:
+  store i8 0, ptr %data, align 1
+  br label %done
+done:
+  ret void
+}
+
+define dso_local void @lml_buf_free(ptr %buf) minsize optsize {
+  %p0 = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 0
+  %data = load ptr, ptr %p0, align 8
+  call void @lml_free(ptr %data)
+  call void @lml_buf_init(ptr %buf)
+  ret void
+}
+
+define dso_local i32 @lml_buf_reserve(ptr %buf, i32 %additional) minsize optsize {
+entry:
+  %p_data = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 0
+  %p_len = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 1
+  %p_cap = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 2
+  %len = load i32, ptr %p_len, align 4
+  %cap = load i32, ptr %p_cap, align 4
+  %neg = icmp slt i32 %additional, 0
+  br i1 %neg, label %fail, label %calc
+calc:
+  %len64 = sext i32 %len to i64
+  %add64 = sext i32 %additional to i64
+  %need0 = add i64 %len64, %add64
+  %need = add i64 %need0, 1
+  %too_big = icmp sgt i64 %need, 134217728 ; 128 MB hard cap
+  br i1 %too_big, label %fail, label %check_cap
+check_cap:
+  %cap64 = sext i32 %cap to i64
+  %fits = icmp ule i64 %need, %cap64
+  br i1 %fits, label %ok, label %grow
+grow:
+  %cap0 = icmp eq i64 %cap64, 0
+  %start_cap = select i1 %cap0, i64 64, i64 %cap64
+  br label %grow_loop
+grow_loop:
+  %nc = phi i64 [ %start_cap, %grow ], [ %nc2, %grow_loop ]
+  %enough = icmp uge i64 %nc, %need
+  %nc2 = shl i64 %nc, 1
+  br i1 %enough, label %do_realloc, label %grow_loop
+do_realloc:
+  %old = load ptr, ptr %p_data, align 8
+  %newp = call ptr @lml_realloc(ptr %old, i64 %nc)
+  %nullp = icmp eq ptr %newp, null
+  br i1 %nullp, label %fail, label %store_new
+store_new:
+  store ptr %newp, ptr %p_data, align 8
+  %nc32 = trunc i64 %nc to i32
+  store i32 %nc32, ptr %p_cap, align 4
+  br label %ok
+ok:
+  ret i32 1
+fail:
+  ret i32 0
+}
+
+define dso_local i32 @lml_buf_push_u8(ptr %buf, i8 %b) minsize optsize {
+entry:
+  %ok = call i32 @lml_buf_reserve(ptr %buf, i32 1)
+  %fail = icmp eq i32 %ok, 0
+  br i1 %fail, label %ret0, label %write
+write:
+  %p_data = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 0
+  %p_len = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 1
+  %data = load ptr, ptr %p_data, align 8
+  %len = load i32, ptr %p_len, align 4
+  %idx = sext i32 %len to i64
+  %dst = getelementptr i8, ptr %data, i64 %idx
+  store i8 %b, ptr %dst, align 1
+  %next = add i32 %len, 1
+  store i32 %next, ptr %p_len, align 4
+  %nidx = sext i32 %next to i64
+  %nul = getelementptr i8, ptr %data, i64 %nidx
+  store i8 0, ptr %nul, align 1
+  ret i32 1
+ret0:
+  ret i32 0
+}
+
+define dso_local i32 @lml_buf_push_bytes(ptr %buf, ptr %src, i32 %n) minsize optsize {
+entry:
+  %empty = icmp sle i32 %n, 0
+  br i1 %empty, label %ret1, label %res
+res:
+  %ok = call i32 @lml_buf_reserve(ptr %buf, i32 %n)
+  %fail = icmp eq i32 %ok, 0
+  br i1 %fail, label %ret0, label %write
+write:
+  %p_data = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 0
+  %p_len = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 1
+  %data = load ptr, ptr %p_data, align 8
+  %len = load i32, ptr %p_len, align 4
+  %idx = sext i32 %len to i64
+  %n64 = sext i32 %n to i64
+  %dst = getelementptr i8, ptr %data, i64 %idx
+  %cp = call ptr @memcpy(ptr %dst, ptr %src, i64 %n64)
+  %next = add i32 %len, %n
+  store i32 %next, ptr %p_len, align 4
+  %nidx = sext i32 %next to i64
+  %nul = getelementptr i8, ptr %data, i64 %nidx
+  store i8 0, ptr %nul, align 1
+  br label %ret1
+ret1:
+  ret i32 1
+ret0:
+  ret i32 0
+}
+
+define dso_local i32 @lml_buf_push_cstr(ptr %buf, ptr %s) minsize optsize {
+entry:
+  %is_null = icmp eq ptr %s, null
+  br i1 %is_null, label %ret1, label %go
+go:
+  %n = call i32 @lml_str_len(ptr %s)
+  %r = call i32 @lml_buf_push_bytes(ptr %buf, ptr %s, i32 %n)
+  ret i32 %r
+ret1:
+  ret i32 1
+}
+
+define dso_local i32 @lml_buf_push_u32_dec(ptr %buf, i32 %v) minsize optsize {
+entry:
+  %tmp = alloca [16 x i8], align 1
+  %is_z = icmp eq i32 %v, 0
+  br i1 %is_z, label %zero, label %loop
+zero:
+  %r0 = call i32 @lml_buf_push_u8(ptr %buf, i8 48)
+  ret i32 %r0
+loop:
+  %cur = phi i32 [ %v, %entry ], [ %q, %loop ]
+  %cnt = phi i32 [ 0, %entry ], [ %cnt1, %loop ]
+  %q = udiv i32 %cur, 10
+  %rem = urem i32 %cur, 10
+  %d = add i32 %rem, 48
+  %d8 = trunc i32 %d to i8
+  %idx = sext i32 %cnt to i64
+  %p = getelementptr i8, ptr %tmp, i64 %idx
+  store i8 %d8, ptr %p, align 1
+  %cnt1 = add i32 %cnt, 1
+  %more = icmp ne i32 %q, 0
+  br i1 %more, label %loop, label %emit
+emit:
+  %i = phi i32 [ %cnt1, %loop ], [ %i1, %emit_step ]
+  %done = icmp sle i32 %i, 0
+  br i1 %done, label %ret1, label %emit_step
+emit_step:
+  %i1 = sub i32 %i, 1
+  %eidx = sext i32 %i1 to i64
+  %ep = getelementptr i8, ptr %tmp, i64 %eidx
+  %ch = load i8, ptr %ep, align 1
+  %ok = call i32 @lml_buf_push_u8(ptr %buf, i8 %ch)
+  %fail = icmp eq i32 %ok, 0
+  br i1 %fail, label %ret0, label %emit
+ret1:
+  ret i32 1
+ret0:
+  ret i32 0
+}
+
+define dso_local i32 @lml_buf_push_u64_hex16(ptr %buf, i64 %v) minsize optsize {
+entry:
+  %hex = alloca [16 x i8], align 1
+  br label %loop
+loop:
+  %i = phi i32 [ 0, %entry ], [ %i1, %loop ]
+  %sh0 = sub i32 15, %i
+  %sh = mul i32 %sh0, 4
+  %sh64 = zext i32 %sh to i64
+  %nib0 = lshr i64 %v, %sh64
+  %nib = and i64 %nib0, 15
+  %nib8 = trunc i64 %nib to i8
+  %is_d = icmp ult i8 %nib8, 10
+  %c_d = add i8 %nib8, 48
+  %c_a = add i8 %nib8, 55 ; 'A' - 10 = 55
+  %ch = select i1 %is_d, i8 %c_d, i8 %c_a
+  %i64 = zext i32 %i to i64
+  %p = getelementptr [16 x i8], ptr %hex, i64 0, i64 %i64
+  store i8 %ch, ptr %p, align 1
+  %i1 = add i32 %i, 1
+  %more = icmp slt i32 %i1, 16
+  br i1 %more, label %loop, label %emit
+emit:
+  %r = call i32 @lml_buf_push_bytes(ptr %buf, ptr %hex, i32 16)
+  ret i32 %r
+}
+
+; ============================================================================
+; CRT-Free Math & Point Helpers
+; ============================================================================
+
+define dso_local float @lml_fmin(float %a, float %b) minsize optsize {
+  %lt = fcmp olt float %a, %b
+  %r = select i1 %lt, float %a, float %b
+  ret float %r
+}
+
+define dso_local float @lml_fmax(float %a, float %b) minsize optsize {
+  %gt = fcmp ogt float %a, %b
+  %r = select i1 %gt, float %a, float %b
+  ret float %r
+}
+
+define dso_local float @lml_fclamp(float %v, float %lo, float %hi) minsize optsize {
+  %a = call float @lml_fmax(float %v, float %lo)
+  %b = call float @lml_fmin(float %a, float %hi)
+  ret float %b
+}
+
+define dso_local i32 @lml_iclamp(i32 %v, i32 %lo, i32 %hi) minsize optsize {
+  %lt = icmp slt i32 %v, %lo
+  %a = select i1 %lt, i32 %lo, i32 %v
+  %gt = icmp sgt i32 %a, %hi
+  %b = select i1 %gt, i32 %hi, i32 %a
+  ret i32 %b
+}
+
+define dso_local i32 @lml_floor_i32(float %x) minsize optsize {
+  %ti = fptosi float %x to i32
+  %tf = sitofp i32 %ti to float
+  %gt = fcmp ogt float %tf, %x
+  %adj = select i1 %gt, i32 -1, i32 0
+  %r = add i32 %ti, %adj
+  ret i32 %r
+}
+
+define dso_local i32 @lml_ceil_i32(float %x) minsize optsize {
+  %ti = fptosi float %x to i32
+  %tf = sitofp i32 %ti to float
+  %lt = fcmp olt float %tf, %x
+  %adj = select i1 %lt, i32 1, i32 0
+  %r = add i32 %ti, %adj
+  ret i32 %r
+}
+
+define dso_local i32 @lml_round_i32(float %x) minsize optsize {
+  %neg = fcmp olt float %x, 0.0
+  %half = select i1 %neg, float -5.000000e-01, float 5.000000e-01
+  %s = fadd float %x, %half
+  %r = fptosi float %s to i32
+  ret i32 %r
+}
+
+; Packs two i32 coordinates into an x64 Win32 POINT passed by value as i64.
+define dso_local i64 @lml_pack_point(i32 %x, i32 %y) minsize optsize {
+  %x64 = zext i32 %x to i64
+  %y64 = zext i32 %y to i64
+  %ys = shl i64 %y64, 32
+  %pt = or i64 %x64, %ys
+  ret i64 %pt
+}
+
+; ============================================================================
+; ASCII / UTF-8 String Helpers (NUL-terminated i8*)
+; ============================================================================
+
+define dso_local i8 @lml_ascii_lower(i8 %c) minsize optsize {
+  %ge = icmp uge i8 %c, 65
+  %le = icmp ule i8 %c, 90
+  %is_up = and i1 %ge, %le
+  %lo = add i8 %c, 32
+  %r = select i1 %is_up, i8 %lo, i8 %c
+  ret i8 %r
+}
+
+define dso_local i8 @lml_ascii_upper(i8 %c) minsize optsize {
+  %ge = icmp uge i8 %c, 97
+  %le = icmp ule i8 %c, 122
+  %is_lo = and i1 %ge, %le
+  %up = sub i8 %c, 32
+  %r = select i1 %is_lo, i8 %up, i8 %c
+  ret i8 %r
+}
+
+define dso_local i32 @lml_str_len(ptr %s) minsize optsize {
+entry:
+  %is_null = icmp eq ptr %s, null
+  br i1 %is_null, label %zero, label %loop
+zero:
+  ret i32 0
+loop:
+  %i = phi i32 [ 0, %entry ], [ %next, %loop ]
+  %idx = zext i32 %i to i64
+  %p = getelementptr i8, ptr %s, i64 %idx
+  %c = load i8, ptr %p, align 1
+  %end = icmp eq i8 %c, 0
+  %next = add i32 %i, 1
+  br i1 %end, label %done, label %loop
+done:
+  ret i32 %i
+}
+
+define dso_local i32 @lml_str_eq(ptr %a, ptr %b) minsize optsize {
+entry:
+  %an = icmp eq ptr %a, null
+  %bn = icmp eq ptr %b, null
+  %both = and i1 %an, %bn
+  br i1 %both, label %ret1, label %chk
+chk:
+  %either = or i1 %an, %bn
+  br i1 %either, label %ret0, label %loop
+loop:
+  %i = phi i64 [ 0, %chk ], [ %next, %cont ]
+  %pa = getelementptr i8, ptr %a, i64 %i
+  %pb = getelementptr i8, ptr %b, i64 %i
+  %ca = load i8, ptr %pa, align 1
+  %cb = load i8, ptr %pb, align 1
+  %same = icmp eq i8 %ca, %cb
+  br i1 %same, label %chk_end, label %ret0
+chk_end:
+  %end = icmp eq i8 %ca, 0
+  br i1 %end, label %ret1, label %cont
+cont:
+  %next = add nuw i64 %i, 1
+  br label %loop
+ret1:
+  ret i32 1
+ret0:
+  ret i32 0
+}
+
+define dso_local i32 @lml_str_eq_icase(ptr %a, ptr %b) minsize optsize {
+entry:
+  %an = icmp eq ptr %a, null
+  %bn = icmp eq ptr %b, null
+  %both = and i1 %an, %bn
+  br i1 %both, label %ret1, label %chk
+chk:
+  %either = or i1 %an, %bn
+  br i1 %either, label %ret0, label %loop
+loop:
+  %i = phi i64 [ 0, %chk ], [ %next, %cont ]
+  %pa = getelementptr i8, ptr %a, i64 %i
+  %pb = getelementptr i8, ptr %b, i64 %i
+  %ca0 = load i8, ptr %pa, align 1
+  %cb0 = load i8, ptr %pb, align 1
+  %ca = call i8 @lml_ascii_lower(i8 %ca0)
+  %cb = call i8 @lml_ascii_lower(i8 %cb0)
+  %same = icmp eq i8 %ca, %cb
+  br i1 %same, label %chk_end, label %ret0
+chk_end:
+  %end = icmp eq i8 %ca, 0
+  br i1 %end, label %ret1, label %cont
+cont:
+  %next = add nuw i64 %i, 1
+  br label %loop
+ret1:
+  ret i32 1
+ret0:
+  ret i32 0
+}
+
+define dso_local i32 @lml_str_cmp(ptr %a, ptr %b) minsize optsize {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %next, %cont ]
+  %pa = getelementptr i8, ptr %a, i64 %i
+  %pb = getelementptr i8, ptr %b, i64 %i
+  %ca = load i8, ptr %pa, align 1
+  %cb = load i8, ptr %pb, align 1
+  %same = icmp eq i8 %ca, %cb
+  br i1 %same, label %chk_end, label %diff
+chk_end:
+  %end = icmp eq i8 %ca, 0
+  br i1 %end, label %ret_eq, label %cont
+cont:
+  %next = add nuw i64 %i, 1
+  br label %loop
+diff:
+  %lt = icmp ult i8 %ca, %cb
+  %r = select i1 %lt, i32 -1, i32 1
+  ret i32 %r
+ret_eq:
+  ret i32 0
+}
+
+define dso_local i32 @lml_str_cmp_icase(ptr %a, ptr %b) minsize optsize {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %next, %cont ]
+  %pa = getelementptr i8, ptr %a, i64 %i
+  %pb = getelementptr i8, ptr %b, i64 %i
+  %ca0 = load i8, ptr %pa, align 1
+  %cb0 = load i8, ptr %pb, align 1
+  %ca = call i8 @lml_ascii_lower(i8 %ca0)
+  %cb = call i8 @lml_ascii_lower(i8 %cb0)
+  %same = icmp eq i8 %ca, %cb
+  br i1 %same, label %chk_end, label %diff
+chk_end:
+  %end = icmp eq i8 %ca, 0
+  br i1 %end, label %ret_eq, label %cont
+cont:
+  %next = add nuw i64 %i, 1
+  br label %loop
+diff:
+  %lt = icmp ult i8 %ca, %cb
+  %r = select i1 %lt, i32 -1, i32 1
+  ret i32 %r
+ret_eq:
+  ret i32 0
+}
+
+define dso_local i32 @lml_str_starts_with(ptr %s, ptr %pfx) minsize optsize {
+entry:
+  %sn = icmp eq ptr %s, null
+  %pn = icmp eq ptr %pfx, null
+  %bad = or i1 %sn, %pn
+  br i1 %bad, label %ret0, label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %i1, %next ]
+  %pp = getelementptr i8, ptr %pfx, i64 %i
+  %pc = load i8, ptr %pp, align 1
+  %end = icmp eq i8 %pc, 0
+  br i1 %end, label %ret1, label %cmp
+cmp:
+  %sp = getelementptr i8, ptr %s, i64 %i
+  %sc = load i8, ptr %sp, align 1
+  %same = icmp eq i8 %sc, %pc
+  br i1 %same, label %next, label %ret0
+next:
+  %i1 = add nuw i64 %i, 1
+  br label %loop
+ret1:
+  ret i32 1
+ret0:
+  ret i32 0
+}
+
+define dso_local i32 @lml_str_ends_with(ptr %s, ptr %sfx) minsize optsize {
+entry:
+  %sn = icmp eq ptr %s, null
+  %xn = icmp eq ptr %sfx, null
+  %bad = or i1 %sn, %xn
+  br i1 %bad, label %ret0, label %meas
+meas:
+  %sl = call i32 @lml_str_len(ptr %s)
+  %xl = call i32 @lml_str_len(ptr %sfx)
+  %lt = icmp slt i32 %sl, %xl
+  br i1 %lt, label %ret0, label %cmp
+cmp:
+  %off = sub i32 %sl, %xl
+  %off64 = sext i32 %off to i64
+  %tail = getelementptr i8, ptr %s, i64 %off64
+  %eq = call i32 @lml_str_eq(ptr %tail, ptr %sfx)
+  ret i32 %eq
+ret0:
+  ret i32 0
+}
+
+define dso_local i32 @lml_str_find(ptr %hay, ptr %needle) minsize optsize {
+entry:
+  %hn = icmp eq ptr %hay, null
+  %nn = icmp eq ptr %needle, null
+  %bad = or i1 %hn, %nn
+  br i1 %bad, label %not_found, label %meas
+meas:
+  %hl = call i32 @lml_str_len(ptr %hay)
+  %nl = call i32 @lml_str_len(ptr %needle)
+  %n0 = icmp eq i32 %nl, 0
+  br i1 %n0, label %ret0, label %chk
+chk:
+  %lt = icmp slt i32 %hl, %nl
+  br i1 %lt, label %not_found, label %prep
+prep:
+  %lim = sub i32 %hl, %nl
+  br label %outer
+outer:
+  %i = phi i32 [ 0, %prep ], [ %i1, %outer_next ]
+  %over = icmp sgt i32 %i, %lim
+  br i1 %over, label %not_found, label %inner
+inner:
+  %j = phi i32 [ 0, %outer ], [ %j1, %inner_ok ]
+  %done_j = icmp sge i32 %j, %nl
+  br i1 %done_j, label %found, label %cmp
+cmp:
+  %hi = add i32 %i, %j
+  %h64 = sext i32 %hi to i64
+  %n64 = sext i32 %j to i64
+  %hp = getelementptr i8, ptr %hay, i64 %h64
+  %np = getelementptr i8, ptr %needle, i64 %n64
+  %hc = load i8, ptr %hp, align 1
+  %nc = load i8, ptr %np, align 1
+  %eq = icmp eq i8 %hc, %nc
+  br i1 %eq, label %inner_ok, label %outer_next
+inner_ok:
+  %j1 = add i32 %j, 1
+  br label %inner
+outer_next:
+  %i1 = add i32 %i, 1
+  br label %outer
+found:
+  ret i32 %i
+ret0:
+  ret i32 0
+not_found:
+  ret i32 -1
+}
+
+define dso_local i32 @lml_str_copy(ptr %dst, i32 %cap, ptr %src) minsize optsize {
+entry:
+  %bad = icmp sle i32 %cap, 0
+  br i1 %bad, label %ret0, label %chk_src
+chk_src:
+  %is_null = icmp eq ptr %src, null
+  br i1 %is_null, label %nul0, label %loop
+nul0:
+  store i8 0, ptr %dst, align 1
+  ret i32 0
+loop:
+  %i = phi i32 [ 0, %chk_src ], [ %next, %store_c ]
+  %max = sub i32 %cap, 1
+  %at_max = icmp sge i32 %i, %max
+  br i1 %at_max, label %finish, label %read_c
+read_c:
+  %idx = zext i32 %i to i64
+  %sp = getelementptr i8, ptr %src, i64 %idx
+  %c = load i8, ptr %sp, align 1
+  %end = icmp eq i8 %c, 0
+  br i1 %end, label %finish, label %store_c
+store_c:
+  %dp = getelementptr i8, ptr %dst, i64 %idx
+  store i8 %c, ptr %dp, align 1
+  %next = add i32 %i, 1
+  br label %loop
+finish:
+  %fidx = zext i32 %i to i64
+  %fp = getelementptr i8, ptr %dst, i64 %fidx
+  store i8 0, ptr %fp, align 1
+  ret i32 %i
+ret0:
+  ret i32 0
+}
+
+define dso_local i32 @lml_str_append(ptr %dst, i32 %cap, ptr %src) minsize optsize {
+entry:
+  %cur = call i32 @lml_str_len(ptr %dst)
+  %rem = sub i32 %cap, %cur
+  %bad = icmp sle i32 %rem, 0
+  br i1 %bad, label %done, label %append
+append:
+  %idx = zext i32 %cur to i64
+  %dp = getelementptr i8, ptr %dst, i64 %idx
+  %added = call i32 @lml_str_copy(ptr %dp, i32 %rem, ptr %src)
+  %tot = add i32 %cur, %added
+  ret i32 %tot
+done:
+  ret i32 %cur
+}
+
+define dso_local void @lml_str_trim_inplace(ptr %s) minsize optsize {
+entry:
+  %len = call i32 @lml_str_len(ptr %s)
+  %empty = icmp sle i32 %len, 0
+  br i1 %empty, label %done, label %find_s
+find_s:
+  %st = phi i32 [ 0, %entry ], [ %st1, %skip_s ]
+  %at_end = icmp sge i32 %st, %len
+  br i1 %at_end, label %clear, label %chk_s
+chk_s:
+  %sidx = sext i32 %st to i64
+  %sp = getelementptr i8, ptr %s, i64 %sidx
+  %c = load i8, ptr %sp, align 1
+  %ws = icmp ule i8 %c, 32
+  br i1 %ws, label %skip_s, label %find_e
+skip_s:
+  %st1 = add i32 %st, 1
+  br label %find_s
+clear:
+  store i8 0, ptr %s, align 1
+  ret void
+find_e:
+  %en = phi i32 [ %len, %chk_s ], [ %en1, %skip_e ]
+  %en1 = sub i32 %en, 1
+  %eidx = sext i32 %en1 to i64
+  %ep = getelementptr i8, ptr %s, i64 %eidx
+  %ec = load i8, ptr %ep, align 1
+  %ews = icmp ule i8 %ec, 32
+  %gt = icmp sgt i32 %en1, %st
+  %keep = and i1 %ews, %gt
+  br i1 %keep, label %skip_e, label %finish
+skip_e:
+  br label %find_e
+finish:
+  %newlen = sub i32 %en, %st
+  %need_mv = icmp sgt i32 %st, 0
+  br i1 %need_mv, label %do_mv, label %term
+do_mv:
+  %st64 = sext i32 %st to i64
+  %nl64 = sext i32 %newlen to i64
+  %src = getelementptr i8, ptr %s, i64 %st64
+  %mv = call ptr @memmove(ptr %s, ptr %src, i64 %nl64)
+  br label %term
+term:
+  %tidx = sext i32 %newlen to i64
+  %tp = getelementptr i8, ptr %s, i64 %tidx
+  store i8 0, ptr %tp, align 1
+  br label %done
+done:
+  ret void
+}
+
+; ============================================================================
+; UTF-16 String Helpers (NUL-terminated i16*, surrogate-safe copy)
+; ============================================================================
+
+define dso_local i32 @lml_wstr_len(ptr %s) minsize optsize {
+entry:
+  %is_null = icmp eq ptr %s, null
+  br i1 %is_null, label %zero, label %loop
+zero:
+  ret i32 0
+loop:
+  %i = phi i32 [ 0, %entry ], [ %next, %loop ]
+  %idx = zext i32 %i to i64
+  %p = getelementptr i16, ptr %s, i64 %idx
+  %c = load i16, ptr %p, align 2
+  %end = icmp eq i16 %c, 0
+  %next = add i32 %i, 1
+  br i1 %end, label %done, label %loop
+done:
+  ret i32 %i
+}
+
+define dso_local i32 @lml_wstr_eq(ptr %a, ptr %b) minsize optsize {
+entry:
+  %an = icmp eq ptr %a, null
+  %bn = icmp eq ptr %b, null
+  %both = and i1 %an, %bn
+  br i1 %both, label %ret1, label %chk
+chk:
+  %either = or i1 %an, %bn
+  br i1 %either, label %ret0, label %loop
+loop:
+  %i = phi i64 [ 0, %chk ], [ %next, %cont ]
+  %pa = getelementptr i16, ptr %a, i64 %i
+  %pb = getelementptr i16, ptr %b, i64 %i
+  %ca = load i16, ptr %pa, align 2
+  %cb = load i16, ptr %pb, align 2
+  %same = icmp eq i16 %ca, %cb
+  br i1 %same, label %chk_end, label %ret0
+chk_end:
+  %end = icmp eq i16 %ca, 0
+  br i1 %end, label %ret1, label %cont
+cont:
+  %next = add nuw i64 %i, 1
+  br label %loop
+ret1:
+  ret i32 1
+ret0:
+  ret i32 0
+}
+
+define dso_local i16 @lml_wch_upper_ascii(i16 %c) minsize optsize {
+  %ge = icmp uge i16 %c, 97
+  %le = icmp ule i16 %c, 122
+  %is_lo = and i1 %ge, %le
+  %up = sub i16 %c, 32
+  %r = select i1 %is_lo, i16 %up, i16 %c
+  ret i16 %r
+}
+
+define dso_local i32 @lml_wstr_eq_icase(ptr %a, ptr %b) minsize optsize {
+entry:
+  %an = icmp eq ptr %a, null
+  %bn = icmp eq ptr %b, null
+  %both = and i1 %an, %bn
+  br i1 %both, label %ret1, label %chk
+chk:
+  %either = or i1 %an, %bn
+  br i1 %either, label %ret0, label %loop
+loop:
+  %i = phi i64 [ 0, %chk ], [ %next, %cont ]
+  %pa = getelementptr i16, ptr %a, i64 %i
+  %pb = getelementptr i16, ptr %b, i64 %i
+  %ca0 = load i16, ptr %pa, align 2
+  %cb0 = load i16, ptr %pb, align 2
+  %ca = call i16 @lml_wch_upper_ascii(i16 %ca0)
+  %cb = call i16 @lml_wch_upper_ascii(i16 %cb0)
+  %same = icmp eq i16 %ca, %cb
+  br i1 %same, label %chk_end, label %ret0
+chk_end:
+  %end = icmp eq i16 %ca, 0
+  br i1 %end, label %ret1, label %cont
+cont:
+  %next = add nuw i64 %i, 1
+  br label %loop
+ret1:
+  ret i32 1
+ret0:
+  ret i32 0
+}
+
+define dso_local i32 @lml_wstr_cmp(ptr %a, ptr %b) minsize optsize {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %next, %cont ]
+  %pa = getelementptr i16, ptr %a, i64 %i
+  %pb = getelementptr i16, ptr %b, i64 %i
+  %ca = load i16, ptr %pa, align 2
+  %cb = load i16, ptr %pb, align 2
+  %same = icmp eq i16 %ca, %cb
+  br i1 %same, label %chk_end, label %diff
+chk_end:
+  %end = icmp eq i16 %ca, 0
+  br i1 %end, label %ret_eq, label %cont
+cont:
+  %next = add nuw i64 %i, 1
+  br label %loop
+diff:
+  %lt = icmp ult i16 %ca, %cb
+  %r = select i1 %lt, i32 -1, i32 1
+  ret i32 %r
+ret_eq:
+  ret i32 0
+}
+
+; Surrogate-safe UTF-16 copy (never leaves an unpaired high surrogate if truncated)
+define dso_local i32 @lml_wstr_copy(ptr %dst, i32 %cap, ptr %src) minsize optsize {
+entry:
+  %bad = icmp sle i32 %cap, 0
+  br i1 %bad, label %ret0, label %chk_src
+chk_src:
+  %is_null = icmp eq ptr %src, null
+  br i1 %is_null, label %nul0, label %loop_init
+nul0:
+  store i16 0, ptr %dst, align 2
+  ret i32 0
+loop_init:
+  %max = sub i32 %cap, 1
+  br label %loop
+loop:
+  %i = phi i32 [ 0, %loop_init ], [ %next, %store_c ]
+  %at_max = icmp sge i32 %i, %max
+  br i1 %at_max, label %chk_surr, label %read_c
+read_c:
+  %idx = zext i32 %i to i64
+  %sp = getelementptr i16, ptr %src, i64 %idx
+  %c = load i16, ptr %sp, align 2
+  %end = icmp eq i16 %c, 0
+  br i1 %end, label %finish, label %store_c
+store_c:
+  %dp = getelementptr i16, ptr %dst, i64 %idx
+  store i16 %c, ptr %dp, align 2
+  %next = add i32 %i, 1
+  br label %loop
+chk_surr:
+  %has_prev = icmp sgt i32 %i, 0
+  br i1 %has_prev, label %chk_trunc, label %finish
+chk_trunc:
+  %tidx = zext i32 %i to i64
+  %tsp = getelementptr i16, ptr %src, i64 %tidx
+  %tch = load i16, ptr %tsp, align 2
+  %was_trunc = icmp ne i16 %tch, 0
+  br i1 %was_trunc, label %chk_hi, label %finish
+chk_hi:
+  %pm1 = sub i32 %i, 1
+  %pidx = zext i32 %pm1 to i64
+  %pdp = getelementptr i16, ptr %dst, i64 %pidx
+  %pch = load i16, ptr %pdp, align 2
+  %hi_lo = icmp uge i16 %pch, -10240 ; 0xD800
+  %hi_hi = icmp ule i16 %pch, -9217  ; 0xDBFF
+  %is_hi = and i1 %hi_lo, %hi_hi
+  %adj = select i1 %is_hi, i32 %pm1, i32 %i
+  br label %finish
+finish:
+  %fin_i = phi i32 [ %i, %read_c ], [ %i, %chk_surr ], [ %i, %chk_trunc ], [ %adj, %chk_hi ]
+  %fidx = zext i32 %fin_i to i64
+  %fp = getelementptr i16, ptr %dst, i64 %fidx
+  store i16 0, ptr %fp, align 2
+  ret i32 %fin_i
+ret0:
+  ret i32 0
+}
+
+define dso_local i32 @lml_wstr_append(ptr %dst, i32 %cap, ptr %src) minsize optsize {
+entry:
+  %cur = call i32 @lml_wstr_len(ptr %dst)
+  %rem = sub i32 %cap, %cur
+  %bad = icmp sle i32 %rem, 0
+  br i1 %bad, label %done, label %append
+append:
+  %idx = zext i32 %cur to i64
+  %dp = getelementptr i16, ptr %dst, i64 %idx
+  %added = call i32 @lml_wstr_copy(ptr %dp, i32 %rem, ptr %src)
+  %tot = add i32 %cur, %added
+  ret i32 %tot
+done:
+  ret i32 %cur
+}
+
+define dso_local i32 @lml_wstr_append_ch(ptr %dst, i32 %cap, i16 %ch) minsize optsize {
+entry:
+  %cur = call i32 @lml_wstr_len(ptr %dst)
+  %max = sub i32 %cap, 1
+  %ok = icmp slt i32 %cur, %max
+  br i1 %ok, label %write, label %done
+write:
+  %idx = zext i32 %cur to i64
+  %p = getelementptr i16, ptr %dst, i64 %idx
+  store i16 %ch, ptr %p, align 2
+  %nidx = add i64 %idx, 1
+  %np = getelementptr i16, ptr %dst, i64 %nidx
+  store i16 0, ptr %np, align 2
+  %nl = add i32 %cur, 1
+  ret i32 %nl
+done:
+  ret i32 %cur
+}
+
+define dso_local i32 @lml_wstr_from_u32(ptr %dst, i32 %cap, i32 %v) minsize optsize {
+entry:
+  %tmp = alloca [16 x i16], align 2
+  %bad = icmp sle i32 %cap, 1
+  br i1 %bad, label %ret0, label %chk_zero
+chk_zero:
+  %is_z = icmp eq i32 %v, 0
+  br i1 %is_z, label %zero, label %loop
+zero:
+  store i16 48, ptr %dst, align 2
+  %p1 = getelementptr i16, ptr %dst, i64 1
+  store i16 0, ptr %p1, align 2
+  ret i32 1
+loop:
+  %cur = phi i32 [ %v, %chk_zero ], [ %q, %loop ]
+  %cnt = phi i32 [ 0, %chk_zero ], [ %cnt1, %loop ]
+  %q = udiv i32 %cur, 10
+  %rem = urem i32 %cur, 10
+  %ch = add i32 %rem, 48
+  %ch16 = trunc i32 %ch to i16
+  %idx = sext i32 %cnt to i64
+  %tp = getelementptr i16, ptr %tmp, i64 %idx
+  store i16 %ch16, ptr %tp, align 2
+  %cnt1 = add i32 %cnt, 1
+  %more = icmp ne i32 %q, 0
+  br i1 %more, label %loop, label %rev
+rev:
+  %max = sub i32 %cap, 1
+  br label %rev_loop
+rev_loop:
+  %out_i = phi i32 [ 0, %rev ], [ %out1, %rev_store ]
+  %in_i = phi i32 [ %cnt1, %rev ], [ %in_prev, %rev_store ]
+  %done_in = icmp sle i32 %in_i, 0
+  %done_out = icmp sge i32 %out_i, %max
+  %stop = or i1 %done_in, %done_out
+  br i1 %stop, label %finish, label %rev_store
+rev_store:
+  %in_prev = sub i32 %in_i, 1
+  %in_idx = sext i32 %in_prev to i64
+  %out_idx = sext i32 %out_i to i64
+  %sp = getelementptr i16, ptr %tmp, i64 %in_idx
+  %dp = getelementptr i16, ptr %dst, i64 %out_idx
+  %cv = load i16, ptr %sp, align 2
+  store i16 %cv, ptr %dp, align 2
+  %out1 = add i32 %out_i, 1
+  br label %rev_loop
+finish:
+  %fidx = sext i32 %out_i to i64
+  %fp = getelementptr i16, ptr %dst, i64 %fidx
+  store i16 0, ptr %fp, align 2
+  ret i32 %out_i
+ret0:
+  ret i32 0
+}
+
+define dso_local void @lml_wstr_trim_inplace(ptr %s) minsize optsize {
+entry:
+  %len = call i32 @lml_wstr_len(ptr %s)
+  %empty = icmp sle i32 %len, 0
+  br i1 %empty, label %done, label %find_s
+find_s:
+  %st = phi i32 [ 0, %entry ], [ %st1, %skip_s ]
+  %at_end = icmp sge i32 %st, %len
+  br i1 %at_end, label %clear, label %chk_s
+chk_s:
+  %sidx = sext i32 %st to i64
+  %sp = getelementptr i16, ptr %s, i64 %sidx
+  %c = load i16, ptr %sp, align 2
+  %ws = icmp ule i16 %c, 32
+  br i1 %ws, label %skip_s, label %find_e
+skip_s:
+  %st1 = add i32 %st, 1
+  br label %find_s
+clear:
+  store i16 0, ptr %s, align 2
+  ret void
+find_e:
+  %en = phi i32 [ %len, %chk_s ], [ %en1, %skip_e ]
+  %en1 = sub i32 %en, 1
+  %eidx = sext i32 %en1 to i64
+  %ep = getelementptr i16, ptr %s, i64 %eidx
+  %ec = load i16, ptr %ep, align 2
+  %ews = icmp ule i16 %ec, 32
+  %gt = icmp sgt i32 %en1, %st
+  %keep = and i1 %ews, %gt
+  br i1 %keep, label %skip_e, label %finish
+skip_e:
+  br label %find_e
+finish:
+  %newlen = sub i32 %en, %st
+  %need_mv = icmp sgt i32 %st, 0
+  br i1 %need_mv, label %do_mv, label %term
+do_mv:
+  %st64 = sext i32 %st to i64
+  %nl64 = sext i32 %newlen to i64
+  %bytes = mul i64 %nl64, 2
+  %src = getelementptr i16, ptr %s, i64 %st64
+  %mv = call ptr @memmove(ptr %s, ptr %src, i64 %bytes)
+  br label %term
+term:
+  %tidx = sext i32 %newlen to i64
+  %tp = getelementptr i16, ptr %s, i64 %tidx
+  store i16 0, ptr %tp, align 2
+  br label %done
+done:
+  ret void
+}
+
+define dso_local i32 @lml_wstr_is_blank(ptr %s) minsize optsize {
+entry:
+  %is_null = icmp eq ptr %s, null
+  br i1 %is_null, label %blank, label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %next, %loop_next ]
+  %p = getelementptr i16, ptr %s, i64 %i
+  %c = load i16, ptr %p, align 2
+  %end = icmp eq i16 %c, 0
+  br i1 %end, label %blank, label %check_ws
+check_ws:
+  %is_sp = icmp eq i16 %c, 32
+  %is_tab = icmp eq i16 %c, 9
+  %is_nl = icmp eq i16 %c, 10
+  %is_cr = icmp eq i16 %c, 13
+  %is_nbsp = icmp eq i16 %c, 160
+  %is_ideog = icmp eq i16 %c, 12288
+  %w1 = or i1 %is_sp, %is_tab
+  %w2 = or i1 %is_nl, %is_cr
+  %w3 = or i1 %is_nbsp, %is_ideog
+  %w12 = or i1 %w1, %w2
+  %ws = or i1 %w12, %w3
+  br i1 %ws, label %loop_next, label %non_blank
+loop_next:
+  %next = add nuw i64 %i, 1
+  br label %loop
+blank:
+  ret i32 1
+non_blank:
+  ret i32 0
+}
+
+define dso_local i32 @lml_wstr_find_icase(ptr %haystack, ptr %needle) minsize optsize {
+entry:
+  %hbuf = alloca [128 x i16], align 2
+  %nbuf = alloca [128 x i16], align 2
+  %hlen0 = call i32 @lml_wstr_len(ptr %haystack)
+  %nlen0 = call i32 @lml_wstr_len(ptr %needle)
+  %n_empty = icmp eq i32 %nlen0, 0
+  br i1 %n_empty, label %ret_zero, label %clamp
+ret_zero:
+  ret i32 0
+clamp:
+  %h_gt = icmp sgt i32 %hlen0, 127
+  %n_gt = icmp sgt i32 %nlen0, 127
+  %hc0 = select i1 %h_gt, i32 127, i32 %hlen0
+  %nc0 = select i1 %n_gt, i32 127, i32 %nlen0
+  %lt_h = icmp slt i32 %hc0, %nc0
+  br i1 %lt_h, label %not_found, label %do_lower
+do_lower:
+  %hlen = call i32 @lml_wstr_tolower_buf(ptr %haystack, i32 %hc0, ptr %hbuf, i32 128)
+  %nlen = call i32 @lml_wstr_tolower_buf(ptr %needle, i32 %nc0, ptr %nbuf, i32 128)
+  %bad1 = icmp sle i32 %nlen, 0
+  %bad2 = icmp slt i32 %hlen, %nlen
+  %bad = or i1 %bad1, %bad2
+  br i1 %bad, label %not_found, label %prep_search
+prep_search:
+  %limit = sub i32 %hlen, %nlen
+  br label %outer
+outer:
+  %i = phi i32 [ 0, %prep_search ], [ %i1, %outer_next ]
+  %over = icmp sgt i32 %i, %limit
+  br i1 %over, label %not_found, label %inner
+inner:
+  %j = phi i32 [ 0, %outer ], [ %j1, %inner_match ]
+  %done_j = icmp sge i32 %j, %nlen
+  br i1 %done_j, label %found, label %cmp_ch
+cmp_ch:
+  %hi = add i32 %i, %j
+  %hidx = sext i32 %hi to i64
+  %nidx = sext i32 %j to i64
+  %hp = getelementptr i16, ptr %hbuf, i64 %hidx
+  %np = getelementptr i16, ptr %nbuf, i64 %nidx
+  %hc = load i16, ptr %hp, align 2
+  %nc = load i16, ptr %np, align 2
+  %eq = icmp eq i16 %hc, %nc
+  br i1 %eq, label %inner_match, label %outer_next
+inner_match:
+  %j1 = add i32 %j, 1
+  br label %inner
+outer_next:
+  %i1 = add i32 %i, 1
+  br label %outer
+found:
+  ret i32 %i
+not_found:
+  ret i32 -1
+}
+
+; ============================================================================
+; Pure OS-Independent UTF-8 <-> UTF-16 Conversions (RFC 3629, surrogate-safe)
+; ============================================================================
+
+; Internal UTF-8 -> UTF-16 converter.
+; When out_w == null, returns exact UTF-16 unit count needed (does not write).
+; When out_w != null, writes up to out_max units (never splitting a surrogate pair).
+define internal i32 @lml_utf8_to_utf16_raw(ptr %u8, i32 %u8_len, ptr %out_w, i32 %out_max) minsize optsize {
+entry:
+  %measuring = icmp eq ptr %out_w, null
+  br label %loop
+loop:
+  %i = phi i32 [ 0, %entry ], [ %i_next, %step ]
+  %o = phi i32 [ 0, %entry ], [ %o_next, %step ]
+  %done_in = icmp sge i32 %i, %u8_len
+  br i1 %done_in, label %done, label %decode
+decode:
+  %i64 = zext i32 %i to i64
+  %p0 = getelementptr i8, ptr %u8, i64 %i64
+  %b0_8 = load i8, ptr %p0, align 1
+  %b0 = zext i8 %b0_8 to i32
+  %is1 = icmp ult i32 %b0, 128
+  br i1 %is1, label %dec1, label %chk2
+dec1:
+  br label %emit
+chk2:
+  %m2 = and i32 %b0, 224
+  %h2 = icmp eq i32 %m2, 192
+  %i_p1 = add i32 %i, 1
+  %r2 = icmp slt i32 %i_p1, %u8_len
+  %ok2 = and i1 %h2, %r2
+  br i1 %ok2, label %dec2, label %chk3
+dec2:
+  %i1_64 = zext i32 %i_p1 to i64
+  %p1 = getelementptr i8, ptr %u8, i64 %i1_64
+  %b1_8 = load i8, ptr %p1, align 1
+  %b1 = zext i8 %b1_8 to i32
+  %c1m = and i32 %b1, 192
+  %c1ok = icmp eq i32 %c1m, 128
+  br i1 %c1ok, label %dec2_ok, label %dec_bad
+dec2_ok:
+  %hi2 = and i32 %b0, 31
+  %hi2s = shl i32 %hi2, 6
+  %lo2 = and i32 %b1, 63
+  %cp2 = or i32 %hi2s, %lo2
+  %over2 = icmp ult i32 %cp2, 128
+  br i1 %over2, label %dec_bad, label %emit
+chk3:
+  %m3 = and i32 %b0, 240
+  %h3 = icmp eq i32 %m3, 224
+  %i_p2 = add i32 %i, 2
+  %r3 = icmp slt i32 %i_p2, %u8_len
+  %ok3 = and i1 %h3, %r3
+  br i1 %ok3, label %dec3, label %chk4
+dec3:
+  %p3_1 = getelementptr i8, ptr %u8, i64 %i64
+  %p3a = getelementptr i8, ptr %p3_1, i64 1
+  %p3b = getelementptr i8, ptr %p3_1, i64 2
+  %v3a8 = load i8, ptr %p3a, align 1
+  %v3b8 = load i8, ptr %p3b, align 1
+  %v3a = zext i8 %v3a8 to i32
+  %v3b = zext i8 %v3b8 to i32
+  %c3a = and i32 %v3a, 192
+  %c3b = and i32 %v3b, 192
+  %ok3a = icmp eq i32 %c3a, 128
+  %ok3b = icmp eq i32 %c3b, 128
+  %ok3ab = and i1 %ok3a, %ok3b
+  br i1 %ok3ab, label %dec3_ok, label %dec_bad
+dec3_ok:
+  %t3a = and i32 %b0, 15
+  %t3as = shl i32 %t3a, 12
+  %t3b = and i32 %v3a, 63
+  %t3bs = shl i32 %t3b, 6
+  %t3c = and i32 %v3b, 63
+  %t3ab = or i32 %t3as, %t3bs
+  %cp3 = or i32 %t3ab, %t3c
+  %over3 = icmp ult i32 %cp3, 2048
+  %s3a = icmp uge i32 %cp3, 55296 ; 0xD800
+  %s3b = icmp ule i32 %cp3, 57343 ; 0xDFFF
+  %is_s3 = and i1 %s3a, %s3b
+  %bad3 = or i1 %over3, %is_s3
+  br i1 %bad3, label %dec_bad, label %emit
+chk4:
+  %m4 = and i32 %b0, 248
+  %h4 = icmp eq i32 %m4, 240
+  %i_p3 = add i32 %i, 3
+  %r4 = icmp slt i32 %i_p3, %u8_len
+  %ok4 = and i1 %h4, %r4
+  br i1 %ok4, label %dec4, label %dec_bad
+dec4:
+  %p4_0 = getelementptr i8, ptr %u8, i64 %i64
+  %p4a = getelementptr i8, ptr %p4_0, i64 1
+  %p4b = getelementptr i8, ptr %p4_0, i64 2
+  %p4c = getelementptr i8, ptr %p4_0, i64 3
+  %v4a8 = load i8, ptr %p4a, align 1
+  %v4b8 = load i8, ptr %p4b, align 1
+  %v4c8 = load i8, ptr %p4c, align 1
+  %v4a = zext i8 %v4a8 to i32
+  %v4b = zext i8 %v4b8 to i32
+  %v4c = zext i8 %v4c8 to i32
+  %c4a = and i32 %v4a, 192
+  %c4b = and i32 %v4b, 192
+  %c4c = and i32 %v4c, 192
+  %ok4a = icmp eq i32 %c4a, 128
+  %ok4b = icmp eq i32 %c4b, 128
+  %ok4c = icmp eq i32 %c4c, 128
+  %ok4ab = and i1 %ok4a, %ok4b
+  %ok4abc = and i1 %ok4ab, %ok4c
+  br i1 %ok4abc, label %dec4_ok, label %dec_bad
+dec4_ok:
+  %t4a = and i32 %b0, 7
+  %t4as = shl i32 %t4a, 18
+  %t4b = and i32 %v4a, 63
+  %t4bs = shl i32 %t4b, 12
+  %t4c = and i32 %v4b, 63
+  %t4cs = shl i32 %t4c, 6
+  %t4d = and i32 %v4c, 63
+  %t4ab = or i32 %t4as, %t4bs
+  %t4cd = or i32 %t4cs, %t4d
+  %cp4 = or i32 %t4ab, %t4cd
+  %over4 = icmp ult i32 %cp4, 65536
+  %too_hi = icmp ugt i32 %cp4, 1114111 ; 0x10FFFF
+  %bad4 = or i1 %over4, %too_hi
+  br i1 %bad4, label %dec_bad, label %emit
+dec_bad:
+  br label %emit
+emit:
+  %cp = phi i32 [ %b0, %dec1 ], [ %cp2, %dec2_ok ], [ %cp3, %dec3_ok ], [ %cp4, %dec4_ok ], [ 65533, %dec_bad ]
+  %adv = phi i32 [ 1, %dec1 ], [ 2, %dec2_ok ], [ 3, %dec3_ok ], [ 4, %dec4_ok ], [ 1, %dec_bad ]
+  %is_bmp = icmp ule i32 %cp, 65535
+  %need_u = select i1 %is_bmp, i32 1, i32 2
+  br i1 %measuring, label %meas_step, label %chk_cap
+meas_step:
+  %o_m = add i32 %o, %need_u
+  br label %step
+chk_cap:
+  %o_end = add i32 %o, %need_u
+  %fits = icmp sle i32 %o_end, %out_max
+  br i1 %fits, label %write_cp, label %done
+write_cp:
+  %o64 = zext i32 %o to i64
+  br i1 %is_bmp, label %write_bmp, label %write_surr
+write_bmp:
+  %u16 = trunc i32 %cp to i16
+  %wp = getelementptr i16, ptr %out_w, i64 %o64
+  store i16 %u16, ptr %wp, align 2
+  br label %step
+write_surr:
+  %sv = sub i32 %cp, 65536
+  %hi_s = lshr i32 %sv, 10
+  %hi_v = add i32 %hi_s, 55296 ; 0xD800
+  %lo_s = and i32 %sv, 1023
+  %lo_v = add i32 %lo_s, 56320 ; 0xDC00
+  %hi16 = trunc i32 %hi_v to i16
+  %lo16 = trunc i32 %lo_v to i16
+  %wp1 = getelementptr i16, ptr %out_w, i64 %o64
+  %wp2 = getelementptr i16, ptr %wp1, i64 1
+  store i16 %hi16, ptr %wp1, align 2
+  store i16 %lo16, ptr %wp2, align 2
+  br label %step
+step:
+  %o_next = phi i32 [ %o_m, %meas_step ], [ %o_end, %write_bmp ], [ %o_end, %write_surr ]
+  %i_next = add i32 %i, %adv
+  br label %loop
+done:
+  ret i32 %o
+}
+
+define dso_local i32 @lml_utf8_to_utf16_buf(ptr %utf8, i32 %utf8_len, ptr %out_w, i32 %out_cap) minsize optsize {
+entry:
+  %bad = icmp sle i32 %out_cap, 0
+  br i1 %bad, label %ret0, label %chk
+chk:
+  %is_null = icmp eq ptr %utf8, null
+  br i1 %is_null, label %empty_out, label %get_len
+get_len:
+  %neg = icmp slt i32 %utf8_len, 0
+  br i1 %neg, label %calc_len, label %have_len
+calc_len:
+  %sl = call i32 @lml_str_len(ptr %utf8)
+  br label %have_len
+have_len:
+  %elen = phi i32 [ %utf8_len, %get_len ], [ %sl, %calc_len ]
+  %is_z = icmp sle i32 %elen, 0
+  br i1 %is_z, label %empty_out, label %convert
+empty_out:
+  store i16 0, ptr %out_w, align 2
+  ret i32 0
+convert:
+  %max = sub i32 %out_cap, 1
+  %n = call i32 @lml_utf8_to_utf16_raw(ptr %utf8, i32 %elen, ptr %out_w, i32 %max)
+  %idx = zext i32 %n to i64
+  %nul_p = getelementptr i16, ptr %out_w, i64 %idx
+  store i16 0, ptr %nul_p, align 2
+  ret i32 %n
+ret0:
+  ret i32 0
+}
+
+define dso_local ptr @lml_utf8_to_utf16_alloc(ptr %utf8, i32 %utf8_len) minsize optsize {
+entry:
+  %is_null = icmp eq ptr %utf8, null
+  br i1 %is_null, label %alloc_empty, label %get_len
+get_len:
+  %neg = icmp slt i32 %utf8_len, 0
+  br i1 %neg, label %calc_len, label %have_len
+calc_len:
+  %sl = call i32 @lml_str_len(ptr %utf8)
+  br label %have_len
+have_len:
+  %elen = phi i32 [ %utf8_len, %get_len ], [ %sl, %calc_len ]
+  %is_z = icmp sle i32 %elen, 0
+  br i1 %is_z, label %alloc_empty, label %measure
+alloc_empty:
+  %e = call ptr @lml_alloc_zero(i64 2)
+  ret ptr %e
+measure:
+  %need = call i32 @lml_utf8_to_utf16_raw(ptr %utf8, i32 %elen, ptr null, i32 0)
+  %ok = icmp sgt i32 %need, 0
+  br i1 %ok, label %alloc, label %alloc_empty
+alloc:
+  %units = add i32 %need, 1
+  %units64 = zext i32 %units to i64
+  %bytes = mul i64 %units64, 2
+  %buf = call ptr @lml_alloc_zero(i64 %bytes)
+  %bn = icmp eq ptr %buf, null
+  br i1 %bn, label %ret_null, label %fill
+fill:
+  %w = call i32 @lml_utf8_to_utf16_raw(ptr %utf8, i32 %elen, ptr %buf, i32 %need)
+  %widx = zext i32 %w to i64
+  %np = getelementptr i16, ptr %buf, i64 %widx
+  store i16 0, ptr %np, align 2
+  ret ptr %buf
+ret_null:
+  ret ptr null
+}
+
+; Internal UTF-16 -> UTF-8 converter.
+; When out_u8 == null, returns exact UTF-8 byte count needed.
+define internal i32 @lml_utf16_to_utf8_raw(ptr %wstr, i32 %wlen, ptr %out_u8, i32 %out_max) minsize optsize {
+entry:
+  %measuring = icmp eq ptr %out_u8, null
+  br label %loop
+loop:
+  %i = phi i32 [ 0, %entry ], [ %i_next, %step ]
+  %o = phi i32 [ 0, %entry ], [ %o_next, %step ]
+  %done_in = icmp sge i32 %i, %wlen
+  br i1 %done_in, label %done, label %decode
+decode:
+  %i64 = zext i32 %i to i64
+  %p0 = getelementptr i16, ptr %wstr, i64 %i64
+  %u0_16 = load i16, ptr %p0, align 2
+  %u0 = zext i16 %u0_16 to i32
+  %hs1 = icmp uge i32 %u0, 55296 ; 0xD800
+  %hs2 = icmp ule i32 %u0, 56319 ; 0xDBFF
+  %is_hi = and i1 %hs1, %hs2
+  %ip1 = add i32 %i, 1
+  %has_next = icmp slt i32 %ip1, %wlen
+  %try_pair = and i1 %is_hi, %has_next
+  br i1 %try_pair, label %chk_lo, label %single
+chk_lo:
+  %p1 = getelementptr i16, ptr %p0, i64 1
+  %u1_16 = load i16, ptr %p1, align 2
+  %u1 = zext i16 %u1_16 to i32
+  %ls1 = icmp uge i32 %u1, 56320 ; 0xDC00
+  %ls2 = icmp ule i32 %u1, 57343 ; 0xDFFF
+  %is_lo = and i1 %ls1, %ls2
+  br i1 %is_lo, label %dec_pair, label %single
+dec_pair:
+  %hv = sub i32 %u0, 55296
+  %hvs = shl i32 %hv, 10
+  %lv = sub i32 %u1, 56320
+  %hl = add i32 %hvs, %lv
+  %cp_p = add i32 %hl, 65536
+  br label %emit
+single:
+  ; Unpaired surrogate -> U+FFFD
+  %bs1 = icmp uge i32 %u0, 55296
+  %bs2 = icmp ule i32 %u0, 57343
+  %bad_s = and i1 %bs1, %bs2
+  %cp_s = select i1 %bad_s, i32 65533, i32 %u0
+  br label %emit
+emit:
+  %cp = phi i32 [ %cp_p, %dec_pair ], [ %cp_s, %single ]
+  %adv = phi i32 [ 2, %dec_pair ], [ 1, %single ]
+  %lt80 = icmp ult i32 %cp, 128
+  %lt800 = icmp ult i32 %cp, 2048
+  %lt10000 = icmp ult i32 %cp, 65536
+  %n34 = select i1 %lt10000, i32 3, i32 4
+  %n234 = select i1 %lt800, i32 2, i32 %n34
+  %need_b = select i1 %lt80, i32 1, i32 %n234
+  br i1 %measuring, label %meas_step, label %chk_cap
+meas_step:
+  %o_m = add i32 %o, %need_b
+  br label %step
+chk_cap:
+  %o_end = add i32 %o, %need_b
+  %fits = icmp sle i32 %o_end, %out_max
+  br i1 %fits, label %write_cp, label %done
+write_cp:
+  %o64 = zext i32 %o to i64
+  %dst = getelementptr i8, ptr %out_u8, i64 %o64
+  br i1 %lt80, label %w1, label %chk_w2
+w1:
+  %b1_0 = trunc i32 %cp to i8
+  store i8 %b1_0, ptr %dst, align 1
+  br label %step
+chk_w2:
+  br i1 %lt800, label %w2, label %chk_w3
+w2:
+  %w2a0 = lshr i32 %cp, 6
+  %w2a1 = or i32 %w2a0, 192
+  %w2b0 = and i32 %cp, 63
+  %w2b1 = or i32 %w2b0, 128
+  %w2a = trunc i32 %w2a1 to i8
+  %w2b = trunc i32 %w2b1 to i8
+  store i8 %w2a, ptr %dst, align 1
+  %dst2 = getelementptr i8, ptr %dst, i64 1
+  store i8 %w2b, ptr %dst2, align 1
+  br label %step
+chk_w3:
+  br i1 %lt10000, label %w3, label %w4
+w3:
+  %w3a0 = lshr i32 %cp, 12
+  %w3a1 = or i32 %w3a0, 224
+  %w3b0 = lshr i32 %cp, 6
+  %w3b1 = and i32 %w3b0, 63
+  %w3b2 = or i32 %w3b1, 128
+  %w3c0 = and i32 %cp, 63
+  %w3c1 = or i32 %w3c0, 128
+  %w3a = trunc i32 %w3a1 to i8
+  %w3b = trunc i32 %w3b2 to i8
+  %w3c = trunc i32 %w3c1 to i8
+  store i8 %w3a, ptr %dst, align 1
+  %dst3b = getelementptr i8, ptr %dst, i64 1
+  %dst3c = getelementptr i8, ptr %dst, i64 2
+  store i8 %w3b, ptr %dst3b, align 1
+  store i8 %w3c, ptr %dst3c, align 1
+  br label %step
+w4:
+  %w4a0 = lshr i32 %cp, 18
+  %w4a1 = or i32 %w4a0, 240
+  %w4b0 = lshr i32 %cp, 12
+  %w4b1 = and i32 %w4b0, 63
+  %w4b2 = or i32 %w4b1, 128
+  %w4c0 = lshr i32 %cp, 6
+  %w4c1 = and i32 %w4c0, 63
+  %w4c2 = or i32 %w4c1, 128
+  %w4d0 = and i32 %cp, 63
+  %w4d1 = or i32 %w4d0, 128
+  %w4a = trunc i32 %w4a1 to i8
+  %w4b = trunc i32 %w4b2 to i8
+  %w4c = trunc i32 %w4c2 to i8
+  %w4d = trunc i32 %w4d1 to i8
+  store i8 %w4a, ptr %dst, align 1
+  %dst4b = getelementptr i8, ptr %dst, i64 1
+  %dst4c = getelementptr i8, ptr %dst, i64 2
+  %dst4d = getelementptr i8, ptr %dst, i64 3
+  store i8 %w4b, ptr %dst4b, align 1
+  store i8 %w4c, ptr %dst4c, align 1
+  store i8 %w4d, ptr %dst4d, align 1
+  br label %step
+step:
+  %o_next = phi i32 [ %o_m, %meas_step ], [ %o_end, %w1 ], [ %o_end, %w2 ], [ %o_end, %w3 ], [ %o_end, %w4 ]
+  %i_next = add i32 %i, %adv
+  br label %loop
+done:
+  ret i32 %o
+}
+
+define dso_local i32 @lml_utf16_to_utf8_buf(ptr %wstr, i32 %wlen, ptr %out_u8, i32 %out_cap) minsize optsize {
+entry:
+  %bad = icmp sle i32 %out_cap, 0
+  br i1 %bad, label %ret0, label %chk
+chk:
+  %is_null = icmp eq ptr %wstr, null
+  br i1 %is_null, label %empty_out, label %get_len
+get_len:
+  %neg = icmp slt i32 %wlen, 0
+  br i1 %neg, label %calc_len, label %have_len
+calc_len:
+  %wl = call i32 @lml_wstr_len(ptr %wstr)
+  br label %have_len
+have_len:
+  %elen = phi i32 [ %wlen, %get_len ], [ %wl, %calc_len ]
+  %is_z = icmp sle i32 %elen, 0
+  br i1 %is_z, label %empty_out, label %convert
+empty_out:
+  store i8 0, ptr %out_u8, align 1
+  ret i32 0
+convert:
+  %max = sub i32 %out_cap, 1
+  %n = call i32 @lml_utf16_to_utf8_raw(ptr %wstr, i32 %elen, ptr %out_u8, i32 %max)
+  %idx = zext i32 %n to i64
+  %nul_p = getelementptr i8, ptr %out_u8, i64 %idx
+  store i8 0, ptr %nul_p, align 1
+  ret i32 %n
+ret0:
+  ret i32 0
+}
+
+define dso_local ptr @lml_utf16_to_utf8_alloc(ptr %wstr, ptr %out_len) minsize optsize {
+entry:
+  %wlen = call i32 @lml_wstr_len(ptr %wstr)
+  %is_z = icmp sle i32 %wlen, 0
+  br i1 %is_z, label %alloc_empty, label %measure
+alloc_empty:
+  %e = call ptr @lml_alloc_zero(i64 1)
+  %has_o0 = icmp ne ptr %out_len, null
+  br i1 %has_o0, label %set_o0, label %ret_e
+set_o0:
+  store i32 0, ptr %out_len, align 4
+  br label %ret_e
+ret_e:
+  ret ptr %e
+measure:
+  %need = call i32 @lml_utf16_to_utf8_raw(ptr %wstr, i32 %wlen, ptr null, i32 0)
+  %ok = icmp sgt i32 %need, 0
+  br i1 %ok, label %alloc, label %alloc_empty
+alloc:
+  %bytes0 = add i32 %need, 1
+  %bytes = zext i32 %bytes0 to i64
+  %buf = call ptr @lml_alloc_zero(i64 %bytes)
+  %bn = icmp eq ptr %buf, null
+  br i1 %bn, label %ret_null, label %fill
+fill:
+  %w = call i32 @lml_utf16_to_utf8_raw(ptr %wstr, i32 %wlen, ptr %buf, i32 %need)
+  %idx = zext i32 %w to i64
+  %np = getelementptr i8, ptr %buf, i64 %idx
+  store i8 0, ptr %np, align 1
+  %has_o = icmp ne ptr %out_len, null
+  br i1 %has_o, label %set_o, label %ret_b
+set_o:
+  store i32 %w, ptr %out_len, align 4
+  br label %ret_b
+ret_b:
+  ret ptr %buf
+ret_null:
+  ret ptr null
+}
+
+attributes #0 = { "no-builtins" minsize optsize }

@@ -1,0 +1,35 @@
+; lml/core (Windows ARM64 arch backend) -- AArch64 __chkstk stack probe
+; (x15 = 16-byte unit count; preserves sp and x15) and arch identity helpers.
+
+@s_arch_name = private unnamed_addr constant [8 x i8] c"aarch64\00", align 1
+@s_win_triple = private unnamed_addr constant [24 x i8] c"aarch64-pc-windows-msvc\00", align 1
+
+; Standard Windows ARM64 stack probe (__chkstk) for stack frames >= 4 KB
+module asm ".text"
+module asm ".globl __chkstk"
+module asm ".p2align 2"
+module asm "__chkstk:"
+module asm "  lsl x16, x15, #4"
+module asm "  mov x17, sp"
+module asm "  sub x16, x17, x16"
+module asm "  and x16, x16, #-4096"
+module asm "  and x17, x17, #-4096"
+module asm "  cmp x17, x16"
+module asm "  b.ls .Llml_chkstk_done"
+module asm ".Llml_chkstk_loop:"
+module asm "  sub x17, x17, #4096"
+module asm "  ldr xzr, [x17]"
+module asm "  cmp x17, x16"
+module asm "  b.hi .Llml_chkstk_loop"
+module asm ".Llml_chkstk_done:"
+module asm "  ret"
+
+define dso_local ptr @lml_arch_name() minsize optsize {
+entry:
+  ret ptr @s_arch_name
+}
+
+define dso_local ptr @lml_arch_win_triple() minsize optsize {
+entry:
+  ret ptr @s_win_triple
+}

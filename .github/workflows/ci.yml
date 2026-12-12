@@ -1,0 +1,169 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build, zero-CRT check & run stdlib tests (Windows x64) + cross-link Windows ARM64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $base = "C:\Program Files (x86)\Windows Kits\10\Lib"
+
+          function Build-WinTarget([string]$Arch, [string]$Triple, [string]$Machine, [string]$CoreArch, [bool]$RunExe) {
+            $sdkLib = (Get-ChildItem -Directory $base | Sort-Object Name -Descending | ForEach-Object {
+              $um = Join-Path $_.FullName "um\$Arch"
+              if (Test-Path (Join-Path $um "kernel32.lib")) { $um }
+            } | Select-Object -First 1)
+            if (-not $sdkLib) { throw "Windows SDK um\$Arch not found" }
+
+            $objDir = "build\obj-$Arch"
+            New-Item -ItemType Directory -Force -Path $objDir | Out-Null
+            $srcs = @(
+              "core\core.ll", "core\core_win.ll", $CoreArch,
+              "json\json.ll",
+              "gfx\gfx_canvas.ll", "gfx\gfx_win.ll",
+              "win\win.ll", "tray\tray.ll", "http\http.ll",
+              "test\test.ll",
+              "tests\test_std.ll", "tests\test_win.ll"
+            )
+            $bcs = @()
+            for ($i = 0; $i -lt $srcs.Count; $i++) {
+              $bc = "$objDir\${i}_$([IO.Path]::GetFileNameWithoutExtension($srcs[$i])).bc"
+              clang -target $Triple -O1 -flto -fno-stack-protector -Wno-override-module -c $srcs[$i] -o $bc
+              if ($LASTEXITCODE -ne 0) { throw "clang failed on $($srcs[$i]) ($Triple)" }
+              $bcs += $bc
+            }
+            $outExe = "build\test_std_$Arch.exe"
+            $args = @(
+              "/NOLOGO", "/MACHINE:$Machine", "/NODEFAULTLIB",
+              "/SUBSYSTEM:CONSOLE", "/ENTRY:mainCRTStartup",
+              "/OUT:$outExe", "/LIBPATH:$sdkLib"
+            ) + $bcs + @(
+              "kernel32.lib", "user32.lib", "gdi32.lib", "advapi32.lib",
+              "shcore.lib", "dwmapi.lib", "shell32.lib", "winhttp.lib"
+            )
+            lld-link @args
+            if ($LASTEXITCODE -ne 0) { throw "lld-link failed ($Arch)" }
+
+            $imports = (llvm-readobj --coff-imports $outExe | Out-String)
+            if ($imports -match '(?i)(ucrt|vcruntime|msvcrt|api-ms-win-crt)') {
+              throw "ERROR: $outExe imports forbidden CRT DLL!"
+            }
+            $hdr = (llvm-readobj --file-headers $outExe | Out-String)
+            Write-Host "Built $outExe ($((Get-Item $outExe).Length) bytes, zero-CRT OK)"
+            if ($RunExe) {
+              & ".\$outExe"
+              if ($LASTEXITCODE -ne 0) { throw "Windows $Arch stdlib tests failed" }
+            }
+          }
+
+          Build-WinTarget "x64"   "x86_64-pc-windows-msvc"  "X64"   "core\core_win_x64.ll"   $true
+          Build-WinTarget "arm64" "aarch64-pc-windows-msvc" "ARM64" "core\core_win_arm64.ll" $false
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install LLVM toolchain & qemu-user (aarch64)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm qemu-user
+
+      - name: Build, zero-libc check & run stdlib tests (Linux x86_64 & aarch64)
+        run: |
+          set -eu
+          run_target() {
+            local arch="$1"
+            local triple="$2"
+            local core_arch="$3"
+            local test_arch="$4"
+            local runner="$5"
+
+            mkdir -p "build/obj-$arch"
+            local bcs=""
+            local idx=0
+            for src in core/core.ll core/core_linux.ll "$core_arch" json/json.ll gfx/gfx_canvas.ll test/test.ll tests/test_std.ll tests/test_linux.ll "$test_arch"; do
+              local bc="build/obj-$arch/${idx}_$(basename "$src" .ll).bc"
+              clang -target "$triple" -O1 -flto -fno-stack-protector -Wno-override-module -c "$src" -o "$bc"
+              bcs="$bcs $bc"
+              idx=$((idx + 1))
+            done
+            # shellcheck disable=SC2086
+            ld.lld -static -e _start -o "build/test_std_$arch" $bcs
+
+            local needed
+            needed=$(llvm-readobj --needed-libs "build/test_std_$arch" | awk '/NeededLibraries/,0' | tr '[:upper:]' '[:lower:]')
+            if printf '%s\n' "$needed" | grep -Eq '(libc\.|libstdc\+\+|libgcc|ld-linux)'; then
+              echo "ERROR: build/test_std_$arch links forbidden C/C++ runtime!" >&2
+              exit 1
+            fi
+
+            echo "=== Running stdlib tests ($arch) ==="
+            if [ -n "$runner" ]; then
+              "$runner" "./build/test_std_$arch"
+            else
+              "./build/test_std_$arch"
+            fi
+          }
+
+          run_target x86_64 x86_64-unknown-linux-gnu core/core_linux_x64.ll tests/test_linux_x64.ll ""
+          run_target aarch64 aarch64-unknown-linux-gnu core/core_linux_arm64.ll tests/test_linux_arm64.ll "qemu-aarch64"
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build, libSystem-only check & run stdlib tests (macOS arm64 & x86_64)
+        run: |
+          set -eu
+          run_macos() {
+            local arch="$1"
+            local triple="$2"
+            local core_arch="$3"
+            local run_it="$4"
+
+            mkdir -p "build/obj-macos-$arch"
+            local bcs=""
+            local idx=0
+            for src in core/core.ll core/core_macos.ll "$core_arch" json/json.ll gfx/gfx_canvas.ll test/test.ll tests/test_std.ll tests/test_macos.ll; do
+              local bc="build/obj-macos-$arch/${idx}_$(basename "$src" .ll).bc"
+              clang -target "$triple" -O1 -flto -fno-stack-protector -Wno-override-module -c "$src" -o "$bc"
+              bcs="$bcs $bc"
+              idx=$((idx + 1))
+            done
+            # shellcheck disable=SC2086
+            clang -target "$triple" -nostdlib -Wl,-dead_strip -Wl,-e,_main -o "build/test_std_macos_$arch" $bcs -lSystem
+
+            file "build/test_std_macos_$arch"
+            otool -L "build/test_std_macos_$arch"
+            local libs
+            libs=$(otool -L "build/test_std_macos_$arch" | tail -n +2 | tr '[:upper:]' '[:lower:]')
+            if printf '%s\n' "$libs" | grep -Eq '(libc\+\+|libstdc\+\+|libgcc|/opt/homebrew|/usr/local)'; then
+              echo "ERROR: build/test_std_macos_$arch links forbidden library!" >&2
+              exit 1
+            fi
+            if [ "$run_it" = "1" ]; then
+              echo "=== Running stdlib tests (macOS $arch) ==="
+              "./build/test_std_macos_$arch"
+            fi
+          }
+
+          run_macos arm64  arm64-apple-macos11  core/core_macos_arm64.ll 1
+          run_macos x86_64 x86_64-apple-macos11 core/core_macos_x64.ll   0

@@ -1,0 +1,11 @@
+{
+  "name": "lml/win",
+  "version": "0.0.1",
+  "description": "Zero-CRT Windows platform helpers: single-instance, DPI, monitors, placement, theme/accent, DWM, startup, and foreground",
+  "platforms": ["windows"],
+  "sources": ["win.ll"],
+  "winLibs": ["kernel32.lib", "user32.lib", "advapi32.lib", "shcore.lib", "dwmapi.lib"],
+  "dependencies": {
+    "lml/core": "path:../core"
+  }
+}

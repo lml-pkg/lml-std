@@ -1,0 +1,85 @@
+; lml/core (Linux x86_64 arch shim) -- Raw Linux x86_64 syscalls & arch metadata.
+; Syscall table indices (shared with core_linux.ll and cli/01_os_linux.ll):
+;  0:read(0), 1:write(1), 2:close(3), 3:mmap(9), 4:munmap(11), 5:mremap(25),
+;  6:clone(56), 7:execve(59), 8:wait4(61), 9:getcwd(79), 10:chdir(80),
+;  11:getdents64(217), 12:exit_group(231), 13:openat(257), 14:mkdirat(258),
+;  15:unlinkat(263), 16:dup3(292), 17:pipe2(293), 18:renameat2(316), 19:statx(332)
+
+@s_arch_x64 = private unnamed_addr constant [7 x i8] c"x86_64\00", align 1
+@s_triple_lx64 = private unnamed_addr constant [25 x i8] c"x86_64-unknown-linux-gnu\00", align 1
+
+@g_sys_nrs = private unnamed_addr constant [20 x i64] [
+  i64 0, i64 1, i64 3, i64 9, i64 11, i64 25,
+  i64 56, i64 59, i64 61, i64 79, i64 80,
+  i64 217, i64 231, i64 257, i64 258,
+  i64 263, i64 292, i64 293, i64 316, i64 332
+], align 8
+
+define dso_local ptr @lml_arch_name() minsize optsize {
+entry:
+  ret ptr @s_arch_x64
+}
+
+define dso_local ptr @lml_arch_linux_triple() minsize optsize {
+entry:
+  ret ptr @s_triple_lx64
+}
+
+define dso_local i32 @lml_sys_o_directory() minsize optsize {
+entry:
+  ret i32 65536 ; 0200000 on x86_64
+}
+
+define dso_local i64 @lml_sys1(i32 %id, i64 %a1) minsize optsize {
+entry:
+  %idx = zext i32 %id to i64
+  %p = getelementptr [20 x i64], ptr @g_sys_nrs, i64 0, i64 %idx
+  %nr = load i64, ptr %p, align 8
+  %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},~{rcx},~{r11},~{memory}"(i64 %nr, i64 %a1)
+  ret i64 %r
+}
+
+define dso_local i64 @lml_sys2(i32 %id, i64 %a1, i64 %a2) minsize optsize {
+entry:
+  %idx = zext i32 %id to i64
+  %p = getelementptr [20 x i64], ptr @g_sys_nrs, i64 0, i64 %idx
+  %nr = load i64, ptr %p, align 8
+  %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},~{rcx},~{r11},~{memory}"(i64 %nr, i64 %a1, i64 %a2)
+  ret i64 %r
+}
+
+define dso_local i64 @lml_sys3(i32 %id, i64 %a1, i64 %a2, i64 %a3) minsize optsize {
+entry:
+  %idx = zext i32 %id to i64
+  %p = getelementptr [20 x i64], ptr @g_sys_nrs, i64 0, i64 %idx
+  %nr = load i64, ptr %p, align 8
+  %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}"(i64 %nr, i64 %a1, i64 %a2, i64 %a3)
+  ret i64 %r
+}
+
+define dso_local i64 @lml_sys4(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4) minsize optsize {
+entry:
+  %idx = zext i32 %id to i64
+  %p = getelementptr [20 x i64], ptr @g_sys_nrs, i64 0, i64 %idx
+  %nr = load i64, ptr %p, align 8
+  %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},~{rcx},~{r11},~{memory}"(i64 %nr, i64 %a1, i64 %a2, i64 %a3, i64 %a4)
+  ret i64 %r
+}
+
+define dso_local i64 @lml_sys5(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5) minsize optsize {
+entry:
+  %idx = zext i32 %id to i64
+  %p = getelementptr [20 x i64], ptr @g_sys_nrs, i64 0, i64 %idx
+  %nr = load i64, ptr %p, align 8
+  %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},~{rcx},~{r11},~{memory}"(i64 %nr, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5)
+  ret i64 %r
+}
+
+define dso_local i64 @lml_sys6(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5, i64 %a6) minsize optsize {
+entry:
+  %idx = zext i32 %id to i64
+  %p = getelementptr [20 x i64], ptr @g_sys_nrs, i64 0, i64 %idx
+  %nr = load i64, ptr %p, align 8
+  %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 %nr, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5, i64 %a6)
+  ret i64 %r
+}

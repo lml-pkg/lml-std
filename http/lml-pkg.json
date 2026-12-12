@@ -1,0 +1,11 @@
+{
+  "name": "lml/http",
+  "version": "0.0.1",
+  "description": "Zero-CRT thread-safe WinHTTP client with lazy atomic session and automatic proxy fallback",
+  "platforms": ["windows"],
+  "sources": ["http.ll"],
+  "winLibs": ["kernel32.lib", "winhttp.lib"],
+  "dependencies": {
+    "lml/core": "path:../core"
+  }
+}

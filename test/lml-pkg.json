@@ -1,0 +1,10 @@
+{
+  "name": "lml/test",
+  "version": "0.0.1",
+  "description": "Cross-platform zero-CRT console unit test harness for LLVM IR projects",
+  "platforms": ["windows", "linux", "macos"],
+  "sources": ["test.ll"],
+  "dependencies": {
+    "lml/core": "path:../core"
+  }
+}

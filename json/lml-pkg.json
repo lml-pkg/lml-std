@@ -1,0 +1,10 @@
+{
+  "name": "lml/json",
+  "version": "0.0.1",
+  "description": "Cross-platform zero-CRT streaming JSON cursor, UTF-16 surrogate unescaper, and JSON serializer",
+  "platforms": ["windows", "linux", "macos"],
+  "sources": ["json.ll"],
+  "dependencies": {
+    "lml/core": "path:../core"
+  }
+}
