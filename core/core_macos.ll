@@ -14,7 +14,7 @@ declare ptr @__error()
 @g_lml_argv = internal global ptr null, align 8
 @g_lml_envp = internal global ptr null, align 8
 
-define dso_local void @lml_macos_save_startup(i32 %argc, ptr %argv, ptr %envp) minsize optsize {
+define dso_local void @lml_macos_save_startup(i32 %argc, ptr %argv, ptr %envp) minsize optsize nounwind {
 entry:
   store i32 %argc, ptr @g_lml_argc, align 4
   store ptr %argv, ptr @g_lml_argv, align 8
@@ -22,19 +22,19 @@ entry:
   ret void
 }
 
-define dso_local i32 @lml_os_argc() minsize optsize {
+define dso_local i32 @lml_os_argc() minsize optsize nounwind {
 entry:
   %v = load i32, ptr @g_lml_argc, align 4
   ret i32 %v
 }
 
-define dso_local ptr @lml_os_argv() minsize optsize {
+define dso_local ptr @lml_os_argv() minsize optsize nounwind {
 entry:
   %v = load ptr, ptr @g_lml_argv, align 8
   ret ptr %v
 }
 
-define dso_local ptr @lml_os_envp() minsize optsize {
+define dso_local ptr @lml_os_envp() minsize optsize nounwind {
 entry:
   %v = load ptr, ptr @g_lml_envp, align 8
   ret ptr %v
@@ -44,7 +44,7 @@ entry:
 ; Heap Allocators (libSystem.B.dylib)
 ; ============================================================================
 
-define dso_local ptr @lml_alloc_zero(i64 %bytes) minsize optsize {
+define dso_local ptr @lml_alloc_zero(i64 %bytes) minsize optsize nounwind {
 entry:
   %is_z = icmp eq i64 %bytes, 0
   %sz = select i1 %is_z, i64 1, i64 %bytes
@@ -52,7 +52,7 @@ entry:
   ret ptr %p
 }
 
-define dso_local ptr @lml_realloc(ptr %old, i64 %bytes) minsize optsize {
+define dso_local ptr @lml_realloc(ptr %old, i64 %bytes) minsize optsize nounwind {
 entry:
   %is_null = icmp eq ptr %old, null
   br i1 %is_null, label %fresh, label %grow
@@ -66,7 +66,7 @@ grow:
   ret ptr %p1
 }
 
-define dso_local void @lml_free(ptr %p) minsize optsize {
+define dso_local void @lml_free(ptr %p) minsize optsize nounwind {
 entry:
   %is_null = icmp eq ptr %p, null
   br i1 %is_null, label %done, label %do_free
@@ -81,7 +81,7 @@ done:
 ; Standard Output / Error & Process Exit
 ; ============================================================================
 
-define internal void @lml_macos_write_fd(i32 %fd, ptr %buf, i32 %len) minsize optsize {
+define internal void @lml_macos_write_fd(i32 %fd, ptr %buf, i32 %len) minsize optsize nounwind {
 entry:
   %bad = icmp sle i32 %len, 0
   br i1 %bad, label %done, label %loop
@@ -111,19 +111,19 @@ done:
   ret void
 }
 
-define dso_local void @lml_stdout_write(ptr %buf, i32 %len) minsize optsize {
+define dso_local void @lml_stdout_write(ptr %buf, i32 %len) minsize optsize nounwind {
 entry:
   call void @lml_macos_write_fd(i32 1, ptr %buf, i32 %len)
   ret void
 }
 
-define dso_local void @lml_stderr_write(ptr %buf, i32 %len) minsize optsize {
+define dso_local void @lml_stderr_write(ptr %buf, i32 %len) minsize optsize nounwind {
 entry:
   call void @lml_macos_write_fd(i32 2, ptr %buf, i32 %len)
   ret void
 }
 
-define dso_local void @lml_exit(i32 %code) minsize optsize {
+define dso_local void @lml_exit(i32 %code) minsize optsize nounwind {
 entry:
   call void @_exit(i32 %code)
   unreachable
@@ -133,7 +133,7 @@ entry:
 ; UTF-16 Case Folding (ASCII + Latin-1 Supplement)
 ; ============================================================================
 
-define dso_local i32 @lml_wstr_tolower_buf(ptr %src, i32 %len, ptr %dst, i32 %cap) minsize optsize {
+define dso_local i32 @lml_wstr_tolower_buf(ptr %src, i32 %len, ptr %dst, i32 %cap) minsize optsize nounwind {
 entry:
   %bad1 = icmp sle i32 %len, 0
   %bad2 = icmp sle i32 %cap, 0

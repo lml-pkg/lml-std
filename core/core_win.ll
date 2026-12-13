@@ -21,7 +21,7 @@ declare dllimport i32 @LCMapStringW(i32, i32, ptr, i32, ptr, i32)
 ; Process Heap Allocators
 ; ============================================================================
 
-define dso_local ptr @lml_alloc_zero(i64 %bytes) minsize optsize {
+define dso_local ptr @lml_alloc_zero(i64 %bytes) minsize optsize nounwind {
 entry:
   %is_z = icmp eq i64 %bytes, 0
   %sz = select i1 %is_z, i64 1, i64 %bytes
@@ -30,7 +30,7 @@ entry:
   ret ptr %p
 }
 
-define dso_local ptr @lml_realloc(ptr %old, i64 %bytes) minsize optsize {
+define dso_local ptr @lml_realloc(ptr %old, i64 %bytes) minsize optsize nounwind {
 entry:
   %is_null = icmp eq ptr %old, null
   br i1 %is_null, label %fresh, label %grow
@@ -46,7 +46,7 @@ grow:
   ret ptr %p1
 }
 
-define dso_local void @lml_free(ptr %p) minsize optsize {
+define dso_local void @lml_free(ptr %p) minsize optsize nounwind {
 entry:
   %is_null = icmp eq ptr %p, null
   br i1 %is_null, label %done, label %do_free
@@ -62,7 +62,7 @@ done:
 ; Standard Output / Error & Process Exit
 ; ============================================================================
 
-define internal void @lml_win_write_std(i32 %std_id, ptr %buf, i32 %len) minsize optsize {
+define internal void @lml_win_write_std(i32 %std_id, ptr %buf, i32 %len) minsize optsize nounwind {
 entry:
   %wr = alloca i32, align 4
   %bad = icmp sle i32 %len, 0
@@ -81,19 +81,19 @@ done:
   ret void
 }
 
-define dso_local void @lml_stdout_write(ptr %buf, i32 %len) minsize optsize {
+define dso_local void @lml_stdout_write(ptr %buf, i32 %len) minsize optsize nounwind {
 entry:
   call void @lml_win_write_std(i32 -11, ptr %buf, i32 %len)
   ret void
 }
 
-define dso_local void @lml_stderr_write(ptr %buf, i32 %len) minsize optsize {
+define dso_local void @lml_stderr_write(ptr %buf, i32 %len) minsize optsize nounwind {
 entry:
   call void @lml_win_write_std(i32 -12, ptr %buf, i32 %len)
   ret void
 }
 
-define dso_local void @lml_exit(i32 %code) minsize optsize {
+define dso_local void @lml_exit(i32 %code) minsize optsize nounwind {
 entry:
   call void @ExitProcess(i32 %code)
   unreachable
@@ -103,7 +103,7 @@ entry:
 ; Unicode Case Folding (LCMapStringW)
 ; ============================================================================
 
-define dso_local i32 @lml_wstr_tolower_buf(ptr %src, i32 %len, ptr %dst, i32 %cap) minsize optsize {
+define dso_local i32 @lml_wstr_tolower_buf(ptr %src, i32 %len, ptr %dst, i32 %cap) minsize optsize nounwind {
 entry:
   ; LOCALE_INVARIANT = 0x7F (127), LCMAP_LOWERCASE = 0x100 (256)
   %n = call i32 @LCMapStringW(i32 127, i32 256, ptr %src, i32 %len, ptr %dst, i32 %cap)

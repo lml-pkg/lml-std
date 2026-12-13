@@ -89,7 +89,7 @@ done:
 ; Dynamic ByteBuf
 ; ============================================================================
 
-define dso_local void @lml_buf_init(ptr %buf) minsize optsize {
+define dso_local void @lml_buf_init(ptr %buf) minsize optsize nounwind {
   %p0 = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 0
   %p1 = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 1
   %p2 = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 2
@@ -99,7 +99,7 @@ define dso_local void @lml_buf_init(ptr %buf) minsize optsize {
   ret void
 }
 
-define dso_local void @lml_buf_clear(ptr %buf) minsize optsize {
+define dso_local void @lml_buf_clear(ptr %buf) minsize optsize nounwind {
 entry:
   %p0 = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 0
   %p1 = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 1
@@ -114,7 +114,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_buf_free(ptr %buf) minsize optsize {
+define dso_local void @lml_buf_free(ptr %buf) minsize optsize nounwind {
   %p0 = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 0
   %data = load ptr, ptr %p0, align 8
   call void @lml_free(ptr %data)
@@ -122,7 +122,7 @@ define dso_local void @lml_buf_free(ptr %buf) minsize optsize {
   ret void
 }
 
-define dso_local i32 @lml_buf_reserve(ptr %buf, i32 %additional) minsize optsize {
+define dso_local i32 @lml_buf_reserve(ptr %buf, i32 %additional) minsize optsize nounwind {
 entry:
   %p_data = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 0
   %p_len = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 1
@@ -167,7 +167,7 @@ fail:
   ret i32 0
 }
 
-define dso_local i32 @lml_buf_push_u8(ptr %buf, i8 %b) minsize optsize {
+define dso_local i32 @lml_buf_push_u8(ptr %buf, i8 %b) minsize optsize nounwind {
 entry:
   %ok = call i32 @lml_buf_reserve(ptr %buf, i32 1)
   %fail = icmp eq i32 %ok, 0
@@ -190,7 +190,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_buf_push_bytes(ptr %buf, ptr %src, i32 %n) minsize optsize {
+define dso_local i32 @lml_buf_push_bytes(ptr %buf, ptr %src, i32 %n) minsize optsize nounwind {
 entry:
   %empty = icmp sle i32 %n, 0
   br i1 %empty, label %ret1, label %res
@@ -219,7 +219,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_buf_push_cstr(ptr %buf, ptr %s) minsize optsize {
+define dso_local i32 @lml_buf_push_cstr(ptr %buf, ptr %s) minsize optsize nounwind {
 entry:
   %is_null = icmp eq ptr %s, null
   br i1 %is_null, label %ret1, label %go
@@ -231,7 +231,7 @@ ret1:
   ret i32 1
 }
 
-define dso_local i32 @lml_buf_push_u32_dec(ptr %buf, i32 %v) minsize optsize {
+define dso_local i32 @lml_buf_push_u32_dec(ptr %buf, i32 %v) minsize optsize nounwind {
 entry:
   %tmp = alloca [16 x i8], align 1
   %is_z = icmp eq i32 %v, 0
@@ -270,7 +270,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_buf_push_u64_hex16(ptr %buf, i64 %v) minsize optsize {
+define dso_local i32 @lml_buf_push_u64_hex16(ptr %buf, i64 %v) minsize optsize nounwind {
 entry:
   %hex = alloca [16 x i8], align 1
   br label %loop
@@ -301,25 +301,25 @@ emit:
 ; CRT-Free Math & Point Helpers
 ; ============================================================================
 
-define dso_local float @lml_fmin(float %a, float %b) minsize optsize {
+define dso_local float @lml_fmin(float %a, float %b) minsize optsize nounwind {
   %lt = fcmp olt float %a, %b
   %r = select i1 %lt, float %a, float %b
   ret float %r
 }
 
-define dso_local float @lml_fmax(float %a, float %b) minsize optsize {
+define dso_local float @lml_fmax(float %a, float %b) minsize optsize nounwind {
   %gt = fcmp ogt float %a, %b
   %r = select i1 %gt, float %a, float %b
   ret float %r
 }
 
-define dso_local float @lml_fclamp(float %v, float %lo, float %hi) minsize optsize {
+define dso_local float @lml_fclamp(float %v, float %lo, float %hi) minsize optsize nounwind {
   %a = call float @lml_fmax(float %v, float %lo)
   %b = call float @lml_fmin(float %a, float %hi)
   ret float %b
 }
 
-define dso_local i32 @lml_iclamp(i32 %v, i32 %lo, i32 %hi) minsize optsize {
+define dso_local i32 @lml_iclamp(i32 %v, i32 %lo, i32 %hi) minsize optsize nounwind {
   %lt = icmp slt i32 %v, %lo
   %a = select i1 %lt, i32 %lo, i32 %v
   %gt = icmp sgt i32 %a, %hi
@@ -327,7 +327,7 @@ define dso_local i32 @lml_iclamp(i32 %v, i32 %lo, i32 %hi) minsize optsize {
   ret i32 %b
 }
 
-define dso_local i32 @lml_floor_i32(float %x) minsize optsize {
+define dso_local i32 @lml_floor_i32(float %x) minsize optsize nounwind {
   %ti = fptosi float %x to i32
   %tf = sitofp i32 %ti to float
   %gt = fcmp ogt float %tf, %x
@@ -336,7 +336,7 @@ define dso_local i32 @lml_floor_i32(float %x) minsize optsize {
   ret i32 %r
 }
 
-define dso_local i32 @lml_ceil_i32(float %x) minsize optsize {
+define dso_local i32 @lml_ceil_i32(float %x) minsize optsize nounwind {
   %ti = fptosi float %x to i32
   %tf = sitofp i32 %ti to float
   %lt = fcmp olt float %tf, %x
@@ -345,7 +345,7 @@ define dso_local i32 @lml_ceil_i32(float %x) minsize optsize {
   ret i32 %r
 }
 
-define dso_local i32 @lml_round_i32(float %x) minsize optsize {
+define dso_local i32 @lml_round_i32(float %x) minsize optsize nounwind {
   %neg = fcmp olt float %x, 0.0
   %half = select i1 %neg, float -5.000000e-01, float 5.000000e-01
   %s = fadd float %x, %half
@@ -354,7 +354,7 @@ define dso_local i32 @lml_round_i32(float %x) minsize optsize {
 }
 
 ; Packs two i32 coordinates into an x64 Win32 POINT passed by value as i64.
-define dso_local i64 @lml_pack_point(i32 %x, i32 %y) minsize optsize {
+define dso_local i64 @lml_pack_point(i32 %x, i32 %y) minsize optsize nounwind {
   %x64 = zext i32 %x to i64
   %y64 = zext i32 %y to i64
   %ys = shl i64 %y64, 32
@@ -366,7 +366,7 @@ define dso_local i64 @lml_pack_point(i32 %x, i32 %y) minsize optsize {
 ; ASCII / UTF-8 String Helpers (NUL-terminated i8*)
 ; ============================================================================
 
-define dso_local i8 @lml_ascii_lower(i8 %c) minsize optsize {
+define dso_local i8 @lml_ascii_lower(i8 %c) minsize optsize nounwind {
   %ge = icmp uge i8 %c, 65
   %le = icmp ule i8 %c, 90
   %is_up = and i1 %ge, %le
@@ -375,7 +375,7 @@ define dso_local i8 @lml_ascii_lower(i8 %c) minsize optsize {
   ret i8 %r
 }
 
-define dso_local i8 @lml_ascii_upper(i8 %c) minsize optsize {
+define dso_local i8 @lml_ascii_upper(i8 %c) minsize optsize nounwind {
   %ge = icmp uge i8 %c, 97
   %le = icmp ule i8 %c, 122
   %is_lo = and i1 %ge, %le
@@ -384,7 +384,7 @@ define dso_local i8 @lml_ascii_upper(i8 %c) minsize optsize {
   ret i8 %r
 }
 
-define dso_local i32 @lml_str_len(ptr %s) minsize optsize {
+define dso_local i32 @lml_str_len(ptr %s) minsize optsize nounwind {
 entry:
   %is_null = icmp eq ptr %s, null
   br i1 %is_null, label %zero, label %loop
@@ -402,7 +402,7 @@ done:
   ret i32 %i
 }
 
-define dso_local i32 @lml_str_eq(ptr %a, ptr %b) minsize optsize {
+define dso_local i32 @lml_str_eq(ptr %a, ptr %b) minsize optsize nounwind {
 entry:
   %an = icmp eq ptr %a, null
   %bn = icmp eq ptr %b, null
@@ -431,7 +431,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_str_eq_icase(ptr %a, ptr %b) minsize optsize {
+define dso_local i32 @lml_str_eq_icase(ptr %a, ptr %b) minsize optsize nounwind {
 entry:
   %an = icmp eq ptr %a, null
   %bn = icmp eq ptr %b, null
@@ -462,7 +462,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_str_cmp(ptr %a, ptr %b) minsize optsize {
+define dso_local i32 @lml_str_cmp(ptr %a, ptr %b) minsize optsize nounwind {
 entry:
   br label %loop
 loop:
@@ -487,7 +487,7 @@ ret_eq:
   ret i32 0
 }
 
-define dso_local i32 @lml_str_cmp_icase(ptr %a, ptr %b) minsize optsize {
+define dso_local i32 @lml_str_cmp_icase(ptr %a, ptr %b) minsize optsize nounwind {
 entry:
   br label %loop
 loop:
@@ -514,7 +514,7 @@ ret_eq:
   ret i32 0
 }
 
-define dso_local i32 @lml_str_starts_with(ptr %s, ptr %pfx) minsize optsize {
+define dso_local i32 @lml_str_starts_with(ptr %s, ptr %pfx) minsize optsize nounwind {
 entry:
   %sn = icmp eq ptr %s, null
   %pn = icmp eq ptr %pfx, null
@@ -540,7 +540,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_str_ends_with(ptr %s, ptr %sfx) minsize optsize {
+define dso_local i32 @lml_str_ends_with(ptr %s, ptr %sfx) minsize optsize nounwind {
 entry:
   %sn = icmp eq ptr %s, null
   %xn = icmp eq ptr %sfx, null
@@ -561,7 +561,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_str_find(ptr %hay, ptr %needle) minsize optsize {
+define dso_local i32 @lml_str_find(ptr %hay, ptr %needle) minsize optsize nounwind {
 entry:
   %hn = icmp eq ptr %hay, null
   %nn = icmp eq ptr %needle, null
@@ -610,7 +610,7 @@ not_found:
   ret i32 -1
 }
 
-define dso_local i32 @lml_str_copy(ptr %dst, i32 %cap, ptr %src) minsize optsize {
+define dso_local i32 @lml_str_copy(ptr %dst, i32 %cap, ptr %src) minsize optsize nounwind {
 entry:
   %bad = icmp sle i32 %cap, 0
   br i1 %bad, label %ret0, label %chk_src
@@ -645,7 +645,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_str_append(ptr %dst, i32 %cap, ptr %src) minsize optsize {
+define dso_local i32 @lml_str_append(ptr %dst, i32 %cap, ptr %src) minsize optsize nounwind {
 entry:
   %cur = call i32 @lml_str_len(ptr %dst)
   %rem = sub i32 %cap, %cur
@@ -661,7 +661,7 @@ done:
   ret i32 %cur
 }
 
-define dso_local void @lml_str_trim_inplace(ptr %s) minsize optsize {
+define dso_local void @lml_str_trim_inplace(ptr %s) minsize optsize nounwind {
 entry:
   %len = call i32 @lml_str_len(ptr %s)
   %empty = icmp sle i32 %len, 0
@@ -717,7 +717,7 @@ done:
 ; UTF-16 String Helpers (NUL-terminated i16*, surrogate-safe copy)
 ; ============================================================================
 
-define dso_local i32 @lml_wstr_len(ptr %s) minsize optsize {
+define dso_local i32 @lml_wstr_len(ptr %s) minsize optsize nounwind {
 entry:
   %is_null = icmp eq ptr %s, null
   br i1 %is_null, label %zero, label %loop
@@ -735,7 +735,7 @@ done:
   ret i32 %i
 }
 
-define dso_local i32 @lml_wstr_eq(ptr %a, ptr %b) minsize optsize {
+define dso_local i32 @lml_wstr_eq(ptr %a, ptr %b) minsize optsize nounwind {
 entry:
   %an = icmp eq ptr %a, null
   %bn = icmp eq ptr %b, null
@@ -764,7 +764,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i16 @lml_wch_upper_ascii(i16 %c) minsize optsize {
+define dso_local i16 @lml_wch_upper_ascii(i16 %c) minsize optsize nounwind {
   %ge = icmp uge i16 %c, 97
   %le = icmp ule i16 %c, 122
   %is_lo = and i1 %ge, %le
@@ -773,7 +773,7 @@ define dso_local i16 @lml_wch_upper_ascii(i16 %c) minsize optsize {
   ret i16 %r
 }
 
-define dso_local i32 @lml_wstr_eq_icase(ptr %a, ptr %b) minsize optsize {
+define dso_local i32 @lml_wstr_eq_icase(ptr %a, ptr %b) minsize optsize nounwind {
 entry:
   %an = icmp eq ptr %a, null
   %bn = icmp eq ptr %b, null
@@ -804,7 +804,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_wstr_cmp(ptr %a, ptr %b) minsize optsize {
+define dso_local i32 @lml_wstr_cmp(ptr %a, ptr %b) minsize optsize nounwind {
 entry:
   br label %loop
 loop:
@@ -830,7 +830,7 @@ ret_eq:
 }
 
 ; Surrogate-safe UTF-16 copy (never leaves an unpaired high surrogate if truncated)
-define dso_local i32 @lml_wstr_copy(ptr %dst, i32 %cap, ptr %src) minsize optsize {
+define dso_local i32 @lml_wstr_copy(ptr %dst, i32 %cap, ptr %src) minsize optsize nounwind {
 entry:
   %bad = icmp sle i32 %cap, 0
   br i1 %bad, label %ret0, label %chk_src
@@ -887,7 +887,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_wstr_append(ptr %dst, i32 %cap, ptr %src) minsize optsize {
+define dso_local i32 @lml_wstr_append(ptr %dst, i32 %cap, ptr %src) minsize optsize nounwind {
 entry:
   %cur = call i32 @lml_wstr_len(ptr %dst)
   %rem = sub i32 %cap, %cur
@@ -903,7 +903,7 @@ done:
   ret i32 %cur
 }
 
-define dso_local i32 @lml_wstr_append_ch(ptr %dst, i32 %cap, i16 %ch) minsize optsize {
+define dso_local i32 @lml_wstr_append_ch(ptr %dst, i32 %cap, i16 %ch) minsize optsize nounwind {
 entry:
   %cur = call i32 @lml_wstr_len(ptr %dst)
   %max = sub i32 %cap, 1
@@ -922,7 +922,7 @@ done:
   ret i32 %cur
 }
 
-define dso_local i32 @lml_wstr_from_u32(ptr %dst, i32 %cap, i32 %v) minsize optsize {
+define dso_local i32 @lml_wstr_from_u32(ptr %dst, i32 %cap, i32 %v) minsize optsize nounwind {
 entry:
   %tmp = alloca [16 x i16], align 2
   %bad = icmp sle i32 %cap, 1
@@ -977,7 +977,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local void @lml_wstr_trim_inplace(ptr %s) minsize optsize {
+define dso_local void @lml_wstr_trim_inplace(ptr %s) minsize optsize nounwind {
 entry:
   %len = call i32 @lml_wstr_len(ptr %s)
   %empty = icmp sle i32 %len, 0
@@ -1030,7 +1030,7 @@ done:
   ret void
 }
 
-define dso_local i32 @lml_wstr_is_blank(ptr %s) minsize optsize {
+define dso_local i32 @lml_wstr_is_blank(ptr %s) minsize optsize nounwind {
 entry:
   %is_null = icmp eq ptr %s, null
   br i1 %is_null, label %blank, label %loop
@@ -1062,7 +1062,7 @@ non_blank:
   ret i32 0
 }
 
-define dso_local i32 @lml_wstr_find_icase(ptr %haystack, ptr %needle) minsize optsize {
+define dso_local i32 @lml_wstr_find_icase(ptr %haystack, ptr %needle) minsize optsize nounwind {
 entry:
   %hbuf = alloca [128 x i16], align 2
   %nbuf = alloca [128 x i16], align 2
@@ -1126,7 +1126,7 @@ not_found:
 ; Internal UTF-8 -> UTF-16 converter.
 ; When out_w == null, returns exact UTF-16 unit count needed (does not write).
 ; When out_w != null, writes up to out_max units (never splitting a surrogate pair).
-define internal i32 @lml_utf8_to_utf16_raw(ptr %u8, i32 %u8_len, ptr %out_w, i32 %out_max) minsize optsize {
+define internal i32 @lml_utf8_to_utf16_raw(ptr %u8, i32 %u8_len, ptr %out_w, i32 %out_max) minsize optsize nounwind {
 entry:
   %measuring = icmp eq ptr %out_w, null
   br label %loop
@@ -1287,7 +1287,7 @@ done:
   ret i32 %o
 }
 
-define dso_local i32 @lml_utf8_to_utf16_buf(ptr %utf8, i32 %utf8_len, ptr %out_w, i32 %out_cap) minsize optsize {
+define dso_local i32 @lml_utf8_to_utf16_buf(ptr %utf8, i32 %utf8_len, ptr %out_w, i32 %out_cap) minsize optsize nounwind {
 entry:
   %bad = icmp sle i32 %out_cap, 0
   br i1 %bad, label %ret0, label %chk
@@ -1318,7 +1318,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local ptr @lml_utf8_to_utf16_alloc(ptr %utf8, i32 %utf8_len) minsize optsize {
+define dso_local ptr @lml_utf8_to_utf16_alloc(ptr %utf8, i32 %utf8_len) minsize optsize nounwind {
 entry:
   %is_null = icmp eq ptr %utf8, null
   br i1 %is_null, label %alloc_empty, label %get_len
@@ -1358,7 +1358,7 @@ ret_null:
 
 ; Internal UTF-16 -> UTF-8 converter.
 ; When out_u8 == null, returns exact UTF-8 byte count needed.
-define internal i32 @lml_utf16_to_utf8_raw(ptr %wstr, i32 %wlen, ptr %out_u8, i32 %out_max) minsize optsize {
+define internal i32 @lml_utf16_to_utf8_raw(ptr %wstr, i32 %wlen, ptr %out_u8, i32 %out_max) minsize optsize nounwind {
 entry:
   %measuring = icmp eq ptr %out_u8, null
   br label %loop
@@ -1489,7 +1489,7 @@ done:
   ret i32 %o
 }
 
-define dso_local i32 @lml_utf16_to_utf8_buf(ptr %wstr, i32 %wlen, ptr %out_u8, i32 %out_cap) minsize optsize {
+define dso_local i32 @lml_utf16_to_utf8_buf(ptr %wstr, i32 %wlen, ptr %out_u8, i32 %out_cap) minsize optsize nounwind {
 entry:
   %bad = icmp sle i32 %out_cap, 0
   br i1 %bad, label %ret0, label %chk
@@ -1520,7 +1520,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local ptr @lml_utf16_to_utf8_alloc(ptr %wstr, ptr %out_len) minsize optsize {
+define dso_local ptr @lml_utf16_to_utf8_alloc(ptr %wstr, ptr %out_len) minsize optsize nounwind {
 entry:
   %wlen = call i32 @lml_wstr_len(ptr %wstr)
   %is_z = icmp sle i32 %wlen, 0
@@ -1560,4 +1560,4 @@ ret_null:
   ret ptr null
 }
 
-attributes #0 = { "no-builtins" minsize optsize }
+attributes #0 = { nounwind  "no-builtins" minsize optsize }

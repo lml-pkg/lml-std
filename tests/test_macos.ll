@@ -10,7 +10,7 @@ declare i32 @std_test_run()
 
 @t_mac_mem = private unnamed_addr constant [23 x i8] c"macos/alloc_realloc_ok\00", align 1
 
-define dso_local void @test_std_platform_extra() minsize optsize {
+define dso_local void @test_std_platform_extra() minsize optsize nounwind {
 entry:
   %p_sm = call ptr @lml_alloc_zero(i64 48)
   %sm_ok = icmp ne ptr %p_sm, null
@@ -39,7 +39,7 @@ fail:
   ret void
 }
 
-define dso_local i32 @main(i32 %argc, ptr %argv, ptr %envp) minsize optsize {
+define dso_local i32 @main(i32 %argc, ptr %argv, ptr %envp) minsize optsize nounwind {
 entry:
   call void @lml_macos_save_startup(i32 %argc, ptr %argv, ptr %envp)
   %rc = call i32 @std_test_run()

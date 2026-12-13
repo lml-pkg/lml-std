@@ -30,7 +30,7 @@ declare dllimport i32 @GetModuleFileNameW(ptr, ptr, i32)
 @s_fs_env_localapp = private unnamed_addr constant [13 x i8] c"LOCALAPPDATA\00", align 1
 @s_fs_env_temp = private unnamed_addr constant [5 x i8] c"TEMP\00", align 1
 
-define internal void @fs_store_err(ptr %out_err, i32 %err) minsize optsize {
+define internal void @fs_store_err(ptr %out_err, i32 %err) minsize optsize nounwind {
 entry:
   %has = icmp ne ptr %out_err, null
   br i1 %has, label %do_st, label %done
@@ -41,7 +41,7 @@ done:
   ret void
 }
 
-define internal void @fs_norm_slashes(ptr %buf) minsize optsize {
+define internal void @fs_norm_slashes(ptr %buf) minsize optsize nounwind {
 entry:
   br label %loop
 loop:
@@ -63,7 +63,7 @@ done:
   ret void
 }
 
-define dso_local i32 @lml_fs_exists(ptr %path_u8) minsize optsize {
+define dso_local i32 @lml_fs_exists(ptr %path_u8) minsize optsize nounwind {
 entry:
   %pw = alloca [1024 x i16], align 2
   %okp = icmp ne ptr %path_u8, null
@@ -79,7 +79,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_fs_is_dir(ptr %path_u8) minsize optsize {
+define dso_local i32 @lml_fs_is_dir(ptr %path_u8) minsize optsize nounwind {
 entry:
   %pw = alloca [1024 x i16], align 2
   %okp = icmp ne ptr %path_u8, null
@@ -98,7 +98,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_fs_mkdir_p(ptr %dir_u8, i32 %mode) minsize optsize {
+define dso_local i32 @lml_fs_mkdir_p(ptr %dir_u8, i32 %mode) minsize optsize nounwind {
 entry:
   %buf = alloca [1024 x i8], align 1
   %pw = alloca [1024 x i16], align 2
@@ -145,7 +145,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_fs_remove(ptr %path_u8) minsize optsize {
+define dso_local i32 @lml_fs_remove(ptr %path_u8) minsize optsize nounwind {
 entry:
   %pw = alloca [1024 x i16], align 2
   %okp = icmp ne ptr %path_u8, null
@@ -161,7 +161,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_fs_rename(ptr %src_u8, ptr %dst_u8) minsize optsize {
+define dso_local i32 @lml_fs_rename(ptr %src_u8, ptr %dst_u8) minsize optsize nounwind {
 entry:
   %sw = alloca [1024 x i16], align 2
   %dw = alloca [1024 x i16], align 2
@@ -182,7 +182,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_fs_read_file(ptr %path_u8, ptr %out_buf, i32 %max_bytes, ptr %out_err) minsize optsize {
+define dso_local i32 @lml_fs_read_file(ptr %path_u8, ptr %out_buf, i32 %max_bytes, ptr %out_err) minsize optsize nounwind {
 entry:
   %pw = alloca [1024 x i16], align 2
   %chunk = alloca [4096 x i8], align 1
@@ -246,7 +246,7 @@ fail_read:
   ret i32 0
 }
 
-define dso_local i32 @lml_fs_write_file_atomic(ptr %path_u8, ptr %data, i32 %len, i32 %mode, ptr %out_err) minsize optsize {
+define dso_local i32 @lml_fs_write_file_atomic(ptr %path_u8, ptr %data, i32 %len, i32 %mode, ptr %out_err) minsize optsize nounwind {
 entry:
   %tmp = alloca [1040 x i8], align 1
   %tw = alloca [1040 x i16], align 2
@@ -312,7 +312,7 @@ ret1:
   ret i32 1
 }
 
-define dso_local i32 @lml_fs_get_env(ptr %name_u8, ptr %out_u8, i32 %cap) minsize optsize {
+define dso_local i32 @lml_fs_get_env(ptr %name_u8, ptr %out_u8, i32 %cap) minsize optsize nounwind {
 entry:
   %nw = alloca [128 x i16], align 2
   %vw = alloca [1024 x i16], align 2
@@ -338,7 +338,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_fs_user_config_dir(ptr %out_u8, i32 %cap) minsize optsize {
+define dso_local i32 @lml_fs_user_config_dir(ptr %out_u8, i32 %cap) minsize optsize nounwind {
 entry:
   %a = call i32 @lml_fs_get_env(ptr @s_fs_env_appdata, ptr %out_u8, i32 %cap)
   %ha = icmp ne i32 %a, 0
@@ -350,7 +350,7 @@ ret1:
   ret i32 1
 }
 
-define dso_local i32 @lml_fs_user_runtime_dir(ptr %out_u8, i32 %cap) minsize optsize {
+define dso_local i32 @lml_fs_user_runtime_dir(ptr %out_u8, i32 %cap) minsize optsize nounwind {
 entry:
   %a = call i32 @lml_fs_get_env(ptr @s_fs_env_localapp, ptr %out_u8, i32 %cap)
   %ha = icmp ne i32 %a, 0
@@ -362,7 +362,7 @@ ret1:
   ret i32 1
 }
 
-define dso_local i32 @lml_fs_exe_path(ptr %out_u8, i32 %cap) minsize optsize {
+define dso_local i32 @lml_fs_exe_path(ptr %out_u8, i32 %cap) minsize optsize nounwind {
 entry:
   %ew = alloca [1024 x i16], align 2
   %ok1 = icmp ne ptr %out_u8, null

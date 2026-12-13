@@ -70,7 +70,7 @@ declare i32 @SSL_get_error(ptr, i32)
 
 @g_http_sess_lock = internal global i32 0, align 4
 
-define internal void @http_sess_lock() minsize optsize {
+define internal void @http_sess_lock() minsize optsize nounwind {
 entry:
   br label %spin
 spin:
@@ -81,13 +81,13 @@ done:
   ret void
 }
 
-define internal void @http_sess_unlock() minsize optsize {
+define internal void @http_sess_unlock() minsize optsize nounwind {
 entry:
   store atomic i32 0, ptr @g_http_sess_lock release, align 4
   ret void
 }
 
-define dso_local void @lml_http_session_init(ptr %sess) minsize optsize {
+define dso_local void @lml_http_session_init(ptr %sess) minsize optsize nounwind {
 entry:
   %hp = getelementptr %struct.LmlHttpSession, ptr %sess, i64 0, i32 0
   store ptr null, ptr %hp, align 8
@@ -98,7 +98,7 @@ entry:
 ; When add_ref != 0, bumps the OpenSSL refcount under the lock so concurrent
 ; lml_http_session_close() cannot free the SSL_CTX before SSL_new() runs;
 ; the caller must release that reference with SSL_CTX_free().
-define internal ptr @http_session_acquire(ptr %sess, i32 %add_ref) minsize optsize {
+define internal ptr @http_session_acquire(ptr %sess, i32 %add_ref) minsize optsize nounwind {
 entry:
   %hp = getelementptr %struct.LmlHttpSession, ptr %sess, i64 0, i32 0
   call void @http_sess_lock()
@@ -163,13 +163,13 @@ ret_null:
   ret ptr null
 }
 
-define dso_local ptr @lml_http_session_get(ptr %sess, ptr %user_agent_w) minsize optsize {
+define dso_local ptr @lml_http_session_get(ptr %sess, ptr %user_agent_w) minsize optsize nounwind {
 entry:
   %ctx = call ptr @http_session_acquire(ptr %sess, i32 0)
   ret ptr %ctx
 }
 
-define dso_local void @lml_http_session_close(ptr %sess) minsize optsize {
+define dso_local void @lml_http_session_close(ptr %sess) minsize optsize nounwind {
 entry:
   %hp = getelementptr %struct.LmlHttpSession, ptr %sess, i64 0, i32 0
   call void @http_sess_lock()
@@ -189,7 +189,7 @@ done:
 ; Internal Helpers: ASCII lower, TCP connect with timeout, Chunked Decoder
 ; ============================================================================
 
-define internal i8 @http_ascii_lo(i8 %c) minsize optsize {
+define internal i8 @http_ascii_lo(i8 %c) minsize optsize nounwind {
 entry:
   %g1 = icmp uge i8 %c, 65
   %g2 = icmp ule i8 %c, 90
@@ -200,7 +200,7 @@ entry:
 }
 
 ; Case-insensitive substring search in [hay, hay + hlen) for NUL-terminated needle.
-define internal i32 @http_find_icase(ptr %hay, i32 %hlen, ptr %needle) minsize optsize {
+define internal i32 @http_find_icase(ptr %hay, i32 %hlen, ptr %needle) minsize optsize nounwind {
 entry:
   %nlen = call i32 @lml_str_len(ptr %needle)
   %empty_n = icmp sle i32 %nlen, 0
@@ -243,7 +243,7 @@ not_found:
 }
 
 ; Finds "\r\n\r\n" in [buf, buf+len). Returns offset of first '\r' or -1.
-define internal i32 @http_find_hdr_end(ptr %buf, i32 %len) minsize optsize {
+define internal i32 @http_find_hdr_end(ptr %buf, i32 %len) minsize optsize nounwind {
 entry:
   %small = icmp slt i32 %len, 4
   br i1 %small, label %not_found, label %prep
@@ -283,7 +283,7 @@ not_found:
 }
 
 ; Parses HTTP status code from "HTTP/1.x NNN ...". Returns 0 if invalid.
-define internal i32 @http_parse_status(ptr %buf, i32 %hdr_end) minsize optsize {
+define internal i32 @http_parse_status(ptr %buf, i32 %hdr_end) minsize optsize nounwind {
 entry:
   br label %find_sp
 find_sp:
@@ -346,7 +346,7 @@ ret0:
 }
 
 ; Checks whether response headers contain "Transfer-Encoding: ... chunked".
-define internal i32 @http_is_chunked(ptr %hdr, i32 %hdr_len) minsize optsize {
+define internal i32 @http_is_chunked(ptr %hdr, i32 %hdr_len) minsize optsize nounwind {
 entry:
   %pos = call i32 @http_find_icase(ptr %hdr, i32 %hdr_len, ptr @s_http_te)
   %found = icmp sge i32 %pos, 0
@@ -381,7 +381,7 @@ ret0:
 
 ; Decodes HTTP/1.1 Transfer-Encoding: chunked payload into out_body.
 ; Returns 1 on valid terminating 0-chunk, 0 on malformed/truncated/overflow, -1 on OOM.
-define internal i32 @http_decode_chunked(ptr %src, i32 %slen, ptr %out_body) minsize optsize {
+define internal i32 @http_decode_chunked(ptr %src, i32 %slen, ptr %out_body) minsize optsize nounwind {
 entry:
   br label %chunk_loop
 chunk_loop:
@@ -496,7 +496,7 @@ ret_oom:
 
 ; Connects TCP socket to host:port with 8s connect timeout.
 ; Returns fd >= 0 on success, or -1 on error (sets out_err to 12007/12002/12029).
-define internal i32 @http_tcp_connect(ptr %host_u8, ptr %port_str, i32 %recv_timeout_ms, ptr %out_err) minsize optsize {
+define internal i32 @http_tcp_connect(ptr %host_u8, ptr %port_str, i32 %recv_timeout_ms, ptr %out_err) minsize optsize nounwind {
 entry:
   %hints = alloca [48 x i8], align 8
   %res_ptr = alloca ptr, align 8
@@ -632,7 +632,7 @@ fail_conn:
 }
 
 ; Writes all bytes over TLS (if ssl != null) or plain TCP fd.
-define internal i32 @http_write_all(ptr %ssl, i32 %fd, ptr %data, i32 %len, ptr %out_err) minsize optsize {
+define internal i32 @http_write_all(ptr %ssl, i32 %fd, ptr %data, i32 %len, ptr %out_err) minsize optsize nounwind {
 entry:
   br label %loop
 loop:
@@ -688,7 +688,7 @@ ret1:
 ; UTF-8 Native HTTP/HTTPS Request
 ; ============================================================================
 
-define dso_local i32 @lml_http_request_u8(ptr %sess, ptr %user_agent_u8, ptr %verb_u8, ptr %host_u8, i16 %port, i32 %secure, ptr %path_u8, ptr %headers_u8, ptr %req_body, i32 %req_len, i32 %recv_timeout_ms, ptr %out_body, ptr %out_status, ptr %out_err) minsize optsize {
+define dso_local i32 @lml_http_request_u8(ptr %sess, ptr %user_agent_u8, ptr %verb_u8, ptr %host_u8, i16 %port, i32 %secure, ptr %path_u8, ptr %headers_u8, ptr %req_body, i32 %req_len, i32 %recv_timeout_ms, ptr %out_body, ptr %out_status, ptr %out_err) minsize optsize nounwind {
 entry:
   %port_buf = alloca %struct.LmlByteBuf, align 8
   %req_buf = alloca %struct.LmlByteBuf, align 8
@@ -1023,7 +1023,7 @@ ret0:
 ; Cross-platform UTF-16 API Wrapper (matches Windows lml/http exactly)
 ; ============================================================================
 
-define dso_local i32 @lml_http_request(ptr %sess, ptr %user_agent_w, ptr %verb_w, ptr %host_w, i16 %port, i32 %secure, ptr %path_w, ptr %headers_w, ptr %req_body, i32 %req_len, i32 %recv_timeout_ms, ptr %out_body, ptr %out_status, ptr %out_win_err) minsize optsize {
+define dso_local i32 @lml_http_request(ptr %sess, ptr %user_agent_w, ptr %verb_w, ptr %host_w, i16 %port, i32 %secure, ptr %path_w, ptr %headers_w, ptr %req_body, i32 %req_len, i32 %recv_timeout_ms, ptr %out_body, ptr %out_status, ptr %out_win_err) minsize optsize nounwind {
 entry:
   %ua_u8 = alloca [256 x i8], align 1
   %vb_u8 = alloca [32 x i8], align 1

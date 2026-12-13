@@ -21,7 +21,7 @@ declare i32 @lml_str_copy(ptr, i32, ptr)
 ; Serializer
 ; ============================================================================
 
-define dso_local i32 @lml_json_append_escaped_string(ptr %buf, ptr %utf8, i32 %len) minsize optsize {
+define dso_local i32 @lml_json_append_escaped_string(ptr %buf, ptr %utf8, i32 %len) minsize optsize nounwind {
 entry:
   %u = alloca [6 x i8], align 1
   %ok0 = call i32 @lml_buf_push_u8(ptr %buf, i8 34)
@@ -102,7 +102,7 @@ fail:
 ; Streaming Cursor Primitives
 ; ============================================================================
 
-define dso_local void @lml_json_init(ptr %jc, ptr %data, i32 %len) minsize optsize {
+define dso_local void @lml_json_init(ptr %jc, ptr %data, i32 %len) minsize optsize nounwind {
   %p0 = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 0
   %p1 = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 1
   %p2 = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 2
@@ -112,7 +112,7 @@ define dso_local void @lml_json_init(ptr %jc, ptr %data, i32 %len) minsize optsi
   ret void
 }
 
-define dso_local i32 @lml_json_peek(ptr %jc) minsize optsize {
+define dso_local i32 @lml_json_peek(ptr %jc) minsize optsize nounwind {
 entry:
   %p_pos = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 2
   %p_len = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 1
@@ -132,7 +132,7 @@ ret_eof:
   ret i32 -1
 }
 
-define dso_local void @lml_json_adv(ptr %jc) minsize optsize {
+define dso_local void @lml_json_adv(ptr %jc) minsize optsize nounwind {
   %p_pos = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 2
   %pos = load i32, ptr %p_pos, align 4
   %next = add i32 %pos, 1
@@ -140,7 +140,7 @@ define dso_local void @lml_json_adv(ptr %jc) minsize optsize {
   ret void
 }
 
-define dso_local void @lml_json_skip_ws(ptr %jc) minsize optsize {
+define dso_local void @lml_json_skip_ws(ptr %jc) minsize optsize nounwind {
 entry:
   br label %loop
 loop:
@@ -160,7 +160,7 @@ done:
   ret void
 }
 
-define dso_local i32 @lml_json_expect_char(ptr %jc, i32 %ch) minsize optsize {
+define dso_local i32 @lml_json_expect_char(ptr %jc, i32 %ch) minsize optsize nounwind {
 entry:
   call void @lml_json_skip_ws(ptr %jc)
   %c = call i32 @lml_json_peek(ptr %jc)
@@ -173,7 +173,7 @@ miss:
   ret i32 0
 }
 
-define dso_local i32 @lml_json_match_lit(ptr %jc, ptr %lit) minsize optsize {
+define dso_local i32 @lml_json_match_lit(ptr %jc, ptr %lit) minsize optsize nounwind {
 entry:
   br label %loop
 loop:
@@ -197,7 +197,7 @@ fail:
   ret i32 0
 }
 
-define internal i32 @hex_digit(i32 %c) minsize optsize {
+define internal i32 @hex_digit(i32 %c) minsize optsize nounwind {
 entry:
   %d0 = icmp sge i32 %c, 48
   %d9 = icmp sle i32 %c, 57
@@ -226,7 +226,7 @@ bad:
   ret i32 -1
 }
 
-define internal i32 @parse_hex4(ptr %jc, ptr %out) minsize optsize {
+define internal i32 @parse_hex4(ptr %jc, ptr %out) minsize optsize nounwind {
 entry:
   br label %loop
 loop:
@@ -252,7 +252,7 @@ fail:
   ret i32 0
 }
 
-define internal i32 @push_utf8_cp(ptr %buf, i32 %cp) minsize optsize {
+define internal i32 @push_utf8_cp(ptr %buf, i32 %cp) minsize optsize nounwind {
 entry:
   %b1 = icmp ule i32 %cp, 127
   br i1 %b1, label %one, label %chk2
@@ -320,7 +320,7 @@ four:
   ret i32 %r4
 }
 
-define dso_local i32 @lml_json_parse_string(ptr %jc, ptr %out_buf) minsize optsize {
+define dso_local i32 @lml_json_parse_string(ptr %jc, ptr %out_buf) minsize optsize nounwind {
 entry:
   %u1 = alloca i32, align 4
   %u2 = alloca i32, align 4
@@ -446,7 +446,7 @@ fail:
   ret i32 0
 }
 
-define dso_local i32 @lml_json_parse_string_cstr(ptr %jc, ptr %dst, i32 %cap) minsize optsize {
+define dso_local i32 @lml_json_parse_string_cstr(ptr %jc, ptr %dst, i32 %cap) minsize optsize nounwind {
 entry:
   %b = alloca %struct.LmlByteBuf, align 8
   call void @lml_buf_init(ptr %b)
@@ -464,7 +464,7 @@ fail:
   ret i32 0
 }
 
-define dso_local i32 @lml_json_parse_bool(ptr %jc, ptr %out) minsize optsize {
+define dso_local i32 @lml_json_parse_bool(ptr %jc, ptr %out) minsize optsize nounwind {
 entry:
   call void @lml_json_skip_ws(ptr %jc)
   %c = call i32 @lml_json_peek(ptr %jc)
@@ -491,7 +491,7 @@ fail:
   ret i32 0
 }
 
-define dso_local i32 @lml_json_parse_i64(ptr %jc, ptr %out) minsize optsize {
+define dso_local i32 @lml_json_parse_i64(ptr %jc, ptr %out) minsize optsize nounwind {
 entry:
   call void @lml_json_skip_ws(ptr %jc)
   %c0 = call i32 @lml_json_peek(ptr %jc)
@@ -530,7 +530,7 @@ fail:
   ret i32 0
 }
 
-define dso_local i32 @lml_json_skip_value(ptr %jc, i32 %depth) minsize optsize {
+define dso_local i32 @lml_json_skip_value(ptr %jc, i32 %depth) minsize optsize nounwind {
 entry:
   %too_deep = icmp sgt i32 %depth, 32
   br i1 %too_deep, label %fail, label %skip

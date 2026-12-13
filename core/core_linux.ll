@@ -16,7 +16,7 @@ declare i64 @lml_sys6(i32, i64, i64, i64, i64, i64, i64)
 @g_lml_argv = internal global ptr null, align 8
 @g_lml_envp = internal global ptr null, align 8
 
-define dso_local void @lml_linux_save_startup(i64 %argc, ptr %argv, ptr %envp) minsize optsize {
+define dso_local void @lml_linux_save_startup(i64 %argc, ptr %argv, ptr %envp) minsize optsize nounwind {
 entry:
   %ac32 = trunc i64 %argc to i32
   store i32 %ac32, ptr @g_lml_argc, align 4
@@ -25,19 +25,19 @@ entry:
   ret void
 }
 
-define dso_local i32 @lml_os_argc() minsize optsize {
+define dso_local i32 @lml_os_argc() minsize optsize nounwind {
 entry:
   %v = load i32, ptr @g_lml_argc, align 4
   ret i32 %v
 }
 
-define dso_local ptr @lml_os_argv() minsize optsize {
+define dso_local ptr @lml_os_argv() minsize optsize nounwind {
 entry:
   %v = load ptr, ptr @g_lml_argv, align 8
   ret ptr %v
 }
 
-define dso_local ptr @lml_os_envp() minsize optsize {
+define dso_local ptr @lml_os_envp() minsize optsize nounwind {
 entry:
   %v = load ptr, ptr @g_lml_envp, align 8
   ret ptr %v
@@ -60,7 +60,7 @@ entry:
   i64 32, i64 64, i64 128, i64 256, i64 512, i64 1024, i64 2048
 ], align 8
 
-define internal void @heap_lock() minsize optsize {
+define internal void @heap_lock() minsize optsize nounwind {
 entry:
   br label %spin
 spin:
@@ -71,13 +71,13 @@ done:
   ret void
 }
 
-define internal void @heap_unlock() minsize optsize {
+define internal void @heap_unlock() minsize optsize nounwind {
 entry:
   store atomic i32 0, ptr @g_heap_lock release, align 4
   ret void
 }
 
-define internal ptr @sys_mmap_anon(i64 %total_bytes) minsize optsize {
+define internal ptr @sys_mmap_anon(i64 %total_bytes) minsize optsize nounwind {
 entry:
   ; sys id 3 = mmap(0, len, PROT_READ|PROT_WRITE(3), MAP_PRIVATE|MAP_ANONYMOUS(34), -1, 0)
   %r = call i64 @lml_sys6(i32 3, i64 0, i64 %total_bytes, i64 3, i64 34, i64 -1, i64 0)
@@ -91,7 +91,7 @@ fail:
 }
 
 ; Returns bucket index 0..6 for bytes <= 2048, or 7 for large mmap.
-define internal i32 @pick_bucket(i64 %bytes) minsize optsize {
+define internal i32 @pick_bucket(i64 %bytes) minsize optsize nounwind {
 entry:
   br label %loop
 loop:
@@ -111,7 +111,7 @@ large:
   ret i32 7
 }
 
-define dso_local ptr @lml_alloc_zero(i64 %bytes_in) minsize optsize {
+define dso_local ptr @lml_alloc_zero(i64 %bytes_in) minsize optsize nounwind {
 entry:
   %is_z = icmp eq i64 %bytes_in, 0
   %bytes = select i1 %is_z, i64 1, i64 %bytes_in
@@ -191,7 +191,7 @@ ret_null:
   ret ptr null
 }
 
-define dso_local void @lml_free(ptr %p) minsize optsize {
+define dso_local void @lml_free(ptr %p) minsize optsize nounwind {
 entry:
   %is_null = icmp eq ptr %p, null
   br i1 %is_null, label %done, label %inspect
@@ -218,7 +218,7 @@ done:
   ret void
 }
 
-define dso_local ptr @lml_realloc(ptr %old, i64 %bytes_in) minsize optsize {
+define dso_local ptr @lml_realloc(ptr %old, i64 %bytes_in) minsize optsize nounwind {
 entry:
   %is_null = icmp eq ptr %old, null
   br i1 %is_null, label %fresh, label %inspect
@@ -282,7 +282,7 @@ ret_null:
 ; Standard Output / Error & Process Exit (write / exit_group syscalls)
 ; ============================================================================
 
-define internal void @lml_linux_write_fd(i64 %fd, ptr %buf, i32 %len) minsize optsize {
+define internal void @lml_linux_write_fd(i64 %fd, ptr %buf, i32 %len) minsize optsize nounwind {
 entry:
   %bad = icmp sle i32 %len, 0
   br i1 %bad, label %done, label %loop
@@ -313,19 +313,19 @@ done:
   ret void
 }
 
-define dso_local void @lml_stdout_write(ptr %buf, i32 %len) minsize optsize {
+define dso_local void @lml_stdout_write(ptr %buf, i32 %len) minsize optsize nounwind {
 entry:
   call void @lml_linux_write_fd(i64 1, ptr %buf, i32 %len)
   ret void
 }
 
-define dso_local void @lml_stderr_write(ptr %buf, i32 %len) minsize optsize {
+define dso_local void @lml_stderr_write(ptr %buf, i32 %len) minsize optsize nounwind {
 entry:
   call void @lml_linux_write_fd(i64 2, ptr %buf, i32 %len)
   ret void
 }
 
-define dso_local void @lml_exit(i32 %code) minsize optsize {
+define dso_local void @lml_exit(i32 %code) minsize optsize nounwind {
 entry:
   %c64 = sext i32 %code to i64
   %r = call i64 @lml_sys1(i32 12, i64 %c64) ; exit_group
@@ -336,7 +336,7 @@ entry:
 ; UTF-16 Case Folding (ASCII + Latin-1)
 ; ============================================================================
 
-define dso_local i32 @lml_wstr_tolower_buf(ptr %src, i32 %len, ptr %dst, i32 %cap) minsize optsize {
+define dso_local i32 @lml_wstr_tolower_buf(ptr %src, i32 %len, ptr %dst, i32 %cap) minsize optsize nounwind {
 entry:
   %bad1 = icmp sle i32 %len, 0
   %bad2 = icmp sle i32 %cap, 0

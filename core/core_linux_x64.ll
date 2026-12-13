@@ -17,22 +17,22 @@
   i64 91, i64 267, i64 107
 ], align 8
 
-define dso_local ptr @lml_arch_name() minsize optsize {
+define dso_local ptr @lml_arch_name() minsize optsize nounwind {
 entry:
   ret ptr @s_arch_x64
 }
 
-define dso_local ptr @lml_arch_linux_triple() minsize optsize {
+define dso_local ptr @lml_arch_linux_triple() minsize optsize nounwind {
 entry:
   ret ptr @s_triple_lx64
 }
 
-define dso_local i32 @lml_sys_o_directory() minsize optsize {
+define dso_local i32 @lml_sys_o_directory() minsize optsize nounwind {
 entry:
   ret i32 65536 ; 0200000 on x86_64
 }
 
-define dso_local i64 @lml_sys1(i32 %id, i64 %a1) minsize optsize {
+define dso_local i64 @lml_sys1(i32 %id, i64 %a1) minsize optsize nounwind {
 entry:
   %idx = zext i32 %id to i64
   %p = getelementptr [23 x i64], ptr @g_sys_nrs, i64 0, i64 %idx
@@ -41,7 +41,7 @@ entry:
   ret i64 %r
 }
 
-define dso_local i64 @lml_sys2(i32 %id, i64 %a1, i64 %a2) minsize optsize {
+define dso_local i64 @lml_sys2(i32 %id, i64 %a1, i64 %a2) minsize optsize nounwind {
 entry:
   %idx = zext i32 %id to i64
   %p = getelementptr [23 x i64], ptr @g_sys_nrs, i64 0, i64 %idx
@@ -50,7 +50,7 @@ entry:
   ret i64 %r
 }
 
-define dso_local i64 @lml_sys3(i32 %id, i64 %a1, i64 %a2, i64 %a3) minsize optsize {
+define dso_local i64 @lml_sys3(i32 %id, i64 %a1, i64 %a2, i64 %a3) minsize optsize nounwind {
 entry:
   %idx = zext i32 %id to i64
   %p = getelementptr [23 x i64], ptr @g_sys_nrs, i64 0, i64 %idx
@@ -59,7 +59,7 @@ entry:
   ret i64 %r
 }
 
-define dso_local i64 @lml_sys4(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4) minsize optsize {
+define dso_local i64 @lml_sys4(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4) minsize optsize nounwind {
 entry:
   %idx = zext i32 %id to i64
   %p = getelementptr [23 x i64], ptr @g_sys_nrs, i64 0, i64 %idx
@@ -68,7 +68,7 @@ entry:
   ret i64 %r
 }
 
-define dso_local i64 @lml_sys5(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5) minsize optsize {
+define dso_local i64 @lml_sys5(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5) minsize optsize nounwind {
 entry:
   %idx = zext i32 %id to i64
   %p = getelementptr [23 x i64], ptr @g_sys_nrs, i64 0, i64 %idx
@@ -77,7 +77,7 @@ entry:
   ret i64 %r
 }
 
-define dso_local i64 @lml_sys6(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5, i64 %a6) minsize optsize {
+define dso_local i64 @lml_sys6(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5, i64 %a6) minsize optsize nounwind {
 entry:
   %idx = zext i32 %id to i64
   %p = getelementptr [23 x i64], ptr @g_sys_nrs, i64 0, i64 %idx

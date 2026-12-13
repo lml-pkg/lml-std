@@ -14,7 +14,7 @@ declare void @lml_http_session_close(ptr)
 
 @t_http = private unnamed_addr constant [22 x i8] c"http/session_atomic_r\00", align 1
 
-define dso_local void @test_std_platform_extra() minsize optsize {
+define dso_local void @test_std_platform_extra() minsize optsize nounwind {
 entry:
   %sess = alloca %struct.LmlHttpSession, align 8
 
@@ -34,7 +34,7 @@ entry:
   ret void
 }
 
-define dso_local void @mainCRTStartup() minsize optsize {
+define dso_local void @mainCRTStartup() minsize optsize nounwind {
 entry:
   %cp = call i32 @SetConsoleOutputCP(i32 65001)
   %rc = call i32 @std_test_run()

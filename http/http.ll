@@ -26,14 +26,14 @@ declare dllimport i32 @WinHttpCloseHandle(ptr)
 ; Default User-Agent: "lml-http/0.1"
 @w_lml_default_ua = private unnamed_addr constant [13 x i16] [i16 108, i16 109, i16 108, i16 45, i16 104, i16 116, i16 116, i16 112, i16 47, i16 48, i16 46, i16 49, i16 0], align 2
 
-define dso_local void @lml_http_session_init(ptr %sess) minsize optsize {
+define dso_local void @lml_http_session_init(ptr %sess) minsize optsize nounwind {
 entry:
   %hp = getelementptr %struct.LmlHttpSession, ptr %sess, i64 0, i32 0
   store ptr null, ptr %hp, align 8
   ret void
 }
 
-define dso_local ptr @lml_http_session_get(ptr %sess, ptr %user_agent_w) minsize optsize {
+define dso_local ptr @lml_http_session_get(ptr %sess, ptr %user_agent_w) minsize optsize nounwind {
 entry:
   %hp = getelementptr %struct.LmlHttpSession, ptr %sess, i64 0, i32 0
   %s0 = load atomic ptr, ptr %hp acquire, align 8
@@ -69,7 +69,7 @@ ret_null:
   ret ptr null
 }
 
-define dso_local void @lml_http_session_close(ptr %sess) minsize optsize {
+define dso_local void @lml_http_session_close(ptr %sess) minsize optsize nounwind {
 entry:
   %hp = getelementptr %struct.LmlHttpSession, ptr %sess, i64 0, i32 0
   %old = atomicrmw xchg ptr %hp, ptr null seq_cst, align 8
@@ -97,7 +97,7 @@ done:
 ; - out_status: optional ptr to i32 HTTP status code
 ; - out_win_err: optional ptr to i32 Win32 error code on failure
 ; Returns 1 if an HTTP response was received, 0 on transport error.
-define dso_local i32 @lml_http_request(ptr %sess, ptr %user_agent_w, ptr %verb_w, ptr %host_w, i16 %port, i32 %secure, ptr %path_w, ptr %headers_w, ptr %req_body, i32 %req_len, i32 %recv_timeout_ms, ptr %out_body, ptr %out_status, ptr %out_win_err) minsize optsize {
+define dso_local i32 @lml_http_request(ptr %sess, ptr %user_agent_w, ptr %verb_w, ptr %host_w, i16 %port, i32 %secure, ptr %path_w, ptr %headers_w, ptr %req_body, i32 %req_len, i32 %recv_timeout_ms, ptr %out_body, ptr %out_status, ptr %out_win_err) minsize optsize nounwind {
 entry:
   %st = alloca i32, align 4
   %st_sz = alloca i32, align 4

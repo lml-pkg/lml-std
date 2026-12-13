@@ -94,7 +94,7 @@ declare void @test_std_platform_extra()
 @d_fs_p1 = private unnamed_addr constant [14 x i8] c"hello atomic!\00", align 1
 @d_fs_p2 = private unnamed_addr constant [3 x i8] c"v2\00", align 1
 
-define internal void @test_core() minsize optsize {
+define internal void @test_core() minsize optsize nounwind {
 entry:
   %buf = alloca %struct.LmlByteBuf, align 8
   %sbuf = alloca [32 x i8], align 1
@@ -173,7 +173,7 @@ entry:
   ret void
 }
 
-define internal void @test_json() minsize optsize {
+define internal void @test_json() minsize optsize nounwind {
 entry:
   %buf = alloca %struct.LmlByteBuf, align 8
   %jc = alloca %struct.LmlJsonCursor, align 8
@@ -250,7 +250,7 @@ entry:
   ret void
 }
 
-define internal void @test_fs() minsize optsize {
+define internal void @test_fs() minsize optsize nounwind {
 entry:
   %cfg = alloca [1024 x i8], align 1
   %run = alloca [1024 x i8], align 1
@@ -362,7 +362,7 @@ entry:
   ret void
 }
 
-define dso_local i32 @std_test_run() minsize optsize {
+define dso_local i32 @std_test_run() minsize optsize nounwind {
 entry:
   call void @lml_test_reset()
   call void @test_core()
