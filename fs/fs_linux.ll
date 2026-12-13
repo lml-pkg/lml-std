@@ -14,6 +14,7 @@ declare i32 @lml_str_len(ptr)
 declare i32 @lml_str_copy(ptr, i32, ptr)
 declare i32 @lml_str_append(ptr, i32, ptr)
 declare ptr @lml_os_envp()
+@environ = extern_weak global ptr
 declare i64 @lml_sys1(i32, i64)
 declare i64 @lml_sys2(i32, i64, i64)
 declare i64 @lml_sys3(i32, i64, i64, i64)
@@ -397,11 +398,19 @@ prep:
   %npos = icmp sgt i32 %nlen, 0
   br i1 %npos, label %chk_envp, label %ret0
 chk_envp:
-  %envp = call ptr @lml_os_envp()
-  %has_ep = icmp ne ptr %envp, null
-  br i1 %has_ep, label %ep_loop, label %read_proc
+  %envp0 = call ptr @lml_os_envp()
+  %has_ep0 = icmp ne ptr %envp0, null
+  br i1 %has_ep0, label %ep_loop, label %chk_weak_env
+chk_weak_env:
+  %has_w = icmp ne ptr @environ, null
+  br i1 %has_w, label %load_weak_env, label %read_proc
+load_weak_env:
+  %w_envp = load ptr, ptr @environ, align 8
+  %has_we = icmp ne ptr %w_envp, null
+  br i1 %has_we, label %ep_loop, label %read_proc
 ep_loop:
-  %idx = phi i64 [ 0, %chk_envp ], [ %idx1, %ep_next ]
+  %envp = phi ptr [ %envp0, %chk_envp ], [ %w_envp, %load_weak_env ], [ %envp, %ep_next ]
+  %idx = phi i64 [ 0, %chk_envp ], [ 0, %load_weak_env ], [ %idx1, %ep_next ]
   %slot = getelementptr ptr, ptr %envp, i64 %idx
   %es = load ptr, ptr %slot, align 8
   %has_e = icmp ne ptr %es, null
