@@ -10,6 +10,6 @@ System tray icon wrapper (`NOTIFYICONDATAW` v4 with taskbar recovery on Windows;
 ## Key Types & APIs
 
 - **Windows**: `%struct.LmlRect`, `%struct.LmlTray`, `@lml_tray_init`, `@lml_tray_add`, `@lml_tray_remove`, `@lml_tray_set_icon`, `@lml_tray_set_tooltip`, `@lml_tray_get_rect`, `@lml_tray_register_taskbar_msg`
-- **Linux**: `@lml_tray_linux_create`, `@lml_tray_linux_destroy`, `@lml_tray_linux_set_icon`, `@lml_tray_linux_set_tooltip`, `@lml_tray_linux_set_menu_labels`, `@lml_tray_linux_set_callbacks`
+- **Linux**: `%struct.LmlTrayMenuItem`, `@lml_tray_linux_create`, `@lml_tray_linux_destroy`, `@lml_tray_linux_set_icon_argb_be`, `@lml_tray_linux_set_tooltip`, `@lml_tray_linux_set_menu` (flat top-level DBusMenu items & separators)
 
 Run `lml decls` in your project to generate exact LLVM IR `declare` signatures.
