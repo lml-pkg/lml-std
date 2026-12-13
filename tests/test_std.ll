@@ -1,10 +1,9 @@
 ; tests/test_std.ll -- Cross-platform unit tests for
-; lml-pkg/lml-std packages (core, json, gfx portable canvas, test), plus platform
+; lml-pkg/lml-std packages (core, json, fs, test), plus platform
 ; hook @test_std_platform_extra (tests/test_win.ll, tests/test_linux.ll, or tests/test_macos.ll).
 
 %struct.LmlByteBuf = type { ptr, i32, i32 }
 %struct.LmlJsonCursor = type { ptr, i32, i32 }
-%struct.LmlCanvas = type { ptr, i32, i32, i32, i32, i32, i32, i32 }
 
 ; lml/test
 declare void @lml_test_reset()
@@ -29,6 +28,7 @@ declare i32 @lml_str_starts_with(ptr, ptr)
 declare i32 @lml_str_ends_with(ptr, ptr)
 declare i32 @lml_str_find(ptr, ptr)
 declare i32 @lml_str_copy(ptr, i32, ptr)
+declare i32 @lml_str_append(ptr, i32, ptr)
 declare void @lml_str_trim_inplace(ptr)
 declare i32 @lml_wstr_copy(ptr, i32, ptr)
 declare i32 @lml_utf8_to_utf16_buf(ptr, i32, ptr, i32)
@@ -43,16 +43,17 @@ declare i32 @lml_json_parse_bool(ptr, ptr)
 declare i32 @lml_json_parse_i64(ptr, ptr)
 declare i32 @lml_json_skip_value(ptr, i32)
 
-; lml/gfx (portable SDF canvas)
-declare i32 @lml_color_to_colorref(i32)
-declare i32 @lml_color_scaled(i32, float)
-declare i32 @lml_color_over(i32, float, i32)
-declare float @lml_relative_luminance(i32)
-declare void @lml_canvas_init(ptr, ptr, i32, i32, i32)
-declare void @lml_canvas_set_clip(ptr, i32, i32, i32, i32)
-declare void @lml_canvas_clear(ptr, i32)
-declare void @lml_canvas_fill_rect(ptr, float, float, float, float, i32, float)
-declare void @lml_canvas_stroke_rrect(ptr, float, float, float, float, float, float, i32, float)
+; lml/fs
+declare i32 @lml_fs_exists(ptr)
+declare i32 @lml_fs_is_dir(ptr)
+declare i32 @lml_fs_mkdir_p(ptr, i32)
+declare i32 @lml_fs_remove(ptr)
+declare i32 @lml_fs_rename(ptr, ptr)
+declare i32 @lml_fs_read_file(ptr, ptr, i32, ptr)
+declare i32 @lml_fs_write_file_atomic(ptr, ptr, i32, i32, ptr)
+declare i32 @lml_fs_user_config_dir(ptr, i32)
+declare i32 @lml_fs_user_runtime_dir(ptr, i32)
+declare i32 @lml_fs_exe_path(ptr, i32)
 
 declare void @test_std_platform_extra()
 
@@ -64,9 +65,8 @@ declare void @test_std_platform_extra()
 @t_json_esc = private unnamed_addr constant [19 x i8] c"json/escape_string\00", align 1
 @t_json_prs = private unnamed_addr constant [24 x i8] c"json/parse_surr_num_skp\00", align 1
 @t_json_lsr = private unnamed_addr constant [25 x i8] c"json/lone_surrogate_fffd\00", align 1
-@t_gfx_col = private unnamed_addr constant [19 x i8] c"gfx/color_lum_math\00", align 1
-@t_gfx_sdf = private unnamed_addr constant [23 x i8] c"gfx/sdf_canvas_clipped\00", align 1
-@t_gfx_r0  = private unnamed_addr constant [20 x i8] c"gfx/stroke_rrect_r0\00", align 1
+@t_fs_dirs = private unnamed_addr constant [16 x i8] c"fs/env_and_dirs\00", align 1
+@t_fs_io = private unnamed_addr constant [24 x i8] c"fs/mkdir_atomic_read_io\00", align 1
 
 @d_val = private unnamed_addr constant [4 x i8] c"val\00", align 1
 @d_eq = private unnamed_addr constant [4 x i8] c"=0x\00", align 1
@@ -87,6 +87,12 @@ declare void @test_std_platform_extra()
 @d_jstr_ex = private unnamed_addr constant [6 x i8] c"A\F0\9F\98\80\00", align 1
 @d_jlsr_in = private unnamed_addr constant [16 x i8] c"\22\\uD800A\\uDC00\22\00", align 1
 @d_jlsr_ex = private unnamed_addr constant [8 x i8] c"\EF\BF\BDA\EF\BF\BD\00", align 1
+
+@d_fs_sub = private unnamed_addr constant [17 x i8] c"/lml_fs_test/sub\00", align 1
+@d_fs_fa = private unnamed_addr constant [7 x i8] c"/a.txt\00", align 1
+@d_fs_fb = private unnamed_addr constant [7 x i8] c"/b.txt\00", align 1
+@d_fs_p1 = private unnamed_addr constant [14 x i8] c"hello atomic!\00", align 1
+@d_fs_p2 = private unnamed_addr constant [3 x i8] c"v2\00", align 1
 
 define internal void @test_core() minsize optsize {
 entry:
@@ -244,65 +250,115 @@ entry:
   ret void
 }
 
-define internal void @test_gfx() minsize optsize {
+define internal void @test_fs() minsize optsize {
 entry:
-  %pixels = alloca [1024 x i32], align 4
-  %cv = alloca %struct.LmlCanvas, align 8
+  %cfg = alloca [1024 x i8], align 1
+  %run = alloca [1024 x i8], align 1
+  %exe = alloca [1024 x i8], align 1
+  %dir = alloca [1024 x i8], align 1
+  %fa = alloca [1024 x i8], align 1
+  %fb = alloca [1024 x i8], align 1
+  %rbuf = alloca %struct.LmlByteBuf, align 8
+  %rbuf2 = alloca %struct.LmlByteBuf, align 8
+  %rbuf3 = alloca %struct.LmlByteBuf, align 8
+  %err = alloca i32, align 4
 
-  %cr = call i32 @lml_color_to_colorref(i32 1122867)
-  %sc = call i32 @lml_color_scaled(i32 8405024, float 5.000000e-01)
-  %ov = call i32 @lml_color_over(i32 16777215, float 5.000000e-01, i32 0)
-  %l0 = call float @lml_relative_luminance(i32 0)
-  %l1 = call float @lml_relative_luminance(i32 16777215)
-  %k1 = icmp eq i32 %cr, 3351057
-  %k2 = icmp eq i32 %sc, 4202512
-  %k3 = icmp eq i32 %ov, 8421504
-  %k4 = fcmp oeq float %l0, 0.0
-  %k5 = fcmp ogt float %l1, 0x3FEE666660000000
-  %ka = and i1 %k1, %k2
-  %kb = and i1 %k3, %k4
-  %kc = and i1 %ka, %kb
-  %kok = and i1 %kc, %k5
-  %koki = zext i1 %kok to i32
-  call void @lml_test_record(ptr @t_gfx_col, i32 %koki)
+  %rc = call i32 @lml_fs_user_config_dir(ptr %cfg, i32 1024)
+  %rr = call i32 @lml_fs_user_runtime_dir(ptr %run, i32 1024)
+  %re = call i32 @lml_fs_exe_path(ptr %exe, i32 1024)
+  %ex_e = call i32 @lml_fs_exists(ptr %exe)
+  %d1 = icmp ne i32 %rc, 0
+  %d2 = icmp ne i32 %rr, 0
+  %d3 = icmp ne i32 %re, 0
+  %d4 = icmp ne i32 %ex_e, 0
+  %da = and i1 %d1, %d2
+  %db = and i1 %d3, %d4
+  %dok = and i1 %da, %db
+  %doki = zext i1 %dok to i32
+  call void @lml_test_record(ptr @t_fs_dirs, i32 %doki)
 
-  call void @lml_canvas_init(ptr %cv, ptr %pixels, i32 24, i32 24, i32 32)
-  call void @lml_canvas_clear(ptr %cv, i32 0)
-  call void @lml_canvas_stroke_rrect(ptr %cv, float 2.0, float 2.0, float 22.0, float 22.0, float 4.0, float 2.0, i32 16777215, float 1.0)
-  %p_ctr = getelementptr i32, ptr %pixels, i64 396
-  %v_ctr = load i32, ptr %p_ctr, align 4
-  %p_edg = getelementptr i32, ptr %pixels, i64 76
-  %v_edg = load i32, ptr %p_edg, align 4
-  call void @lml_canvas_set_clip(ptr %cv, i32 0, i32 0, i32 8, i32 8)
-  call void @lml_canvas_fill_rect(ptr %cv, float 0.0, float 0.0, float 24.0, float 24.0, i32 16711680, float 1.0)
-  %v_ctr2 = load i32, ptr %p_ctr, align 4
-  %p_in = getelementptr i32, ptr %pixels, i64 33
-  %v_in = load i32, ptr %p_in, align 4
-  %g1 = icmp eq i32 %v_ctr, -16777216
-  %g2 = icmp eq i32 %v_edg, -1
-  %g3 = icmp eq i32 %v_ctr2, -16777216
-  %g4 = icmp eq i32 %v_in, -65536
-  %ga = and i1 %g1, %g2
-  %gb = and i1 %g3, %g4
-  %gok = and i1 %ga, %gb
-  %goki = zext i1 %gok to i32
-  call void @lml_test_record(ptr @t_gfx_sdf, i32 %goki)
+  %c1 = call i32 @lml_str_copy(ptr %dir, i32 1024, ptr %run)
+  %c2 = call i32 @lml_str_append(ptr %dir, i32 1024, ptr @d_fs_sub)
+  %mk = call i32 @lml_fs_mkdir_p(ptr %dir, i32 448)
+  %isd = call i32 @lml_fs_is_dir(ptr %dir)
 
-  ; Regression: stroke_rrect with r=0 (< margin) must draw top & bottom edge centers
-  call void @lml_canvas_init(ptr %cv, ptr %pixels, i32 24, i32 24, i32 32)
-  call void @lml_canvas_clear(ptr %cv, i32 0)
-  call void @lml_canvas_stroke_rrect(ptr %cv, float 2.0, float 2.0, float 22.0, float 22.0, float 0.0, float 2.0, i32 16777215, float 1.0)
-  %r0_top = load i32, ptr %p_edg, align 4 ; (12, 2)
-  %p_bot = getelementptr i32, ptr %pixels, i64 684 ; (12, 21)
-  %r0_bot = load i32, ptr %p_bot, align 4
-  %r0_mid = load i32, ptr %p_ctr, align 4 ; (12, 12)
-  %rk1 = icmp eq i32 %r0_top, -1
-  %rk2 = icmp eq i32 %r0_bot, -1
-  %rk3 = icmp eq i32 %r0_mid, -16777216
-  %rka = and i1 %rk1, %rk2
-  %rkok = and i1 %rka, %rk3
-  %rkoki = zext i1 %rkok to i32
-  call void @lml_test_record(ptr @t_gfx_r0, i32 %rkoki)
+  %ca1 = call i32 @lml_str_copy(ptr %fa, i32 1024, ptr %dir)
+  %ca2 = call i32 @lml_str_append(ptr %fa, i32 1024, ptr @d_fs_fa)
+  %cb1 = call i32 @lml_str_copy(ptr %fb, i32 1024, ptr %dir)
+  %cb2 = call i32 @lml_str_append(ptr %fb, i32 1024, ptr @d_fs_fb)
+
+  %w1 = call i32 @lml_fs_write_file_atomic(ptr %fa, ptr @d_fs_p1, i32 13, i32 384, ptr %err)
+  %e1 = load i32, ptr %err, align 4
+  %exa = call i32 @lml_fs_exists(ptr %fa)
+  %da0 = call i32 @lml_fs_is_dir(ptr %fa)
+
+  call void @lml_buf_init(ptr %rbuf)
+  %rd1 = call i32 @lml_fs_read_file(ptr %fa, ptr %rbuf, i32 64, ptr %err)
+  %rp1 = getelementptr %struct.LmlByteBuf, ptr %rbuf, i64 0, i32 0
+  %rs1 = load ptr, ptr %rp1, align 8
+  %eq1 = call i32 @lml_str_eq(ptr %rs1, ptr @d_fs_p1)
+  call void @lml_buf_free(ptr %rbuf)
+
+  ; Verify max_bytes cap rejects oversized reads with non-zero error
+  call void @lml_buf_init(ptr %rbuf2)
+  %rd_cap = call i32 @lml_fs_read_file(ptr %fa, ptr %rbuf2, i32 4, ptr %err)
+  %ecap = load i32, ptr %err, align 4
+  call void @lml_buf_free(ptr %rbuf2)
+
+  ; Atomic overwrite + rename + remove
+  %w2 = call i32 @lml_fs_write_file_atomic(ptr %fa, ptr @d_fs_p2, i32 2, i32 384, ptr null)
+  %rn = call i32 @lml_fs_rename(ptr %fa, ptr %fb)
+  %exa2 = call i32 @lml_fs_exists(ptr %fa)
+  %exb = call i32 @lml_fs_exists(ptr %fb)
+
+  call void @lml_buf_init(ptr %rbuf3)
+  %rd2 = call i32 @lml_fs_read_file(ptr %fb, ptr %rbuf3, i32 64, ptr null)
+  %rp3 = getelementptr %struct.LmlByteBuf, ptr %rbuf3, i64 0, i32 0
+  %rs3 = load ptr, ptr %rp3, align 8
+  %eq2 = call i32 @lml_str_eq(ptr %rs3, ptr @d_fs_p2)
+  call void @lml_buf_free(ptr %rbuf3)
+
+  %rm = call i32 @lml_fs_remove(ptr %fb)
+  %exb2 = call i32 @lml_fs_exists(ptr %fb)
+
+  %k1 = icmp ne i32 %mk, 0
+  %k2 = icmp ne i32 %isd, 0
+  %k3 = icmp ne i32 %w1, 0
+  %k4 = icmp eq i32 %e1, 0
+  %k5 = icmp ne i32 %exa, 0
+  %k6 = icmp eq i32 %da0, 0
+  %k7 = icmp ne i32 %rd1, 0
+  %k8 = icmp ne i32 %eq1, 0
+  %k9 = icmp eq i32 %rd_cap, 0
+  %k10 = icmp ne i32 %ecap, 0
+  %k11 = icmp ne i32 %w2, 0
+  %k12 = icmp ne i32 %rn, 0
+  %k13 = icmp eq i32 %exa2, 0
+  %k14 = icmp ne i32 %exb, 0
+  %k15 = icmp ne i32 %rd2, 0
+  %k16 = icmp ne i32 %eq2, 0
+  %k17 = icmp ne i32 %rm, 0
+  %k18 = icmp eq i32 %exb2, 0
+
+  %g1 = and i1 %k1, %k2
+  %g2 = and i1 %k3, %k4
+  %g3 = and i1 %k5, %k6
+  %g4 = and i1 %k7, %k8
+  %g5 = and i1 %k9, %k10
+  %g6 = and i1 %k11, %k12
+  %g7 = and i1 %k13, %k14
+  %g8 = and i1 %k15, %k16
+  %g9 = and i1 %k17, %k18
+  %h1 = and i1 %g1, %g2
+  %h2 = and i1 %g3, %g4
+  %h3 = and i1 %g5, %g6
+  %h4 = and i1 %g7, %g8
+  %i1 = and i1 %h1, %h2
+  %i2 = and i1 %h3, %h4
+  %i3 = and i1 %i1, %i2
+  %fok = and i1 %i3, %g9
+  %foki = zext i1 %fok to i32
+  call void @lml_test_record(ptr @t_fs_io, i32 %foki)
   ret void
 }
 
@@ -311,7 +367,7 @@ entry:
   call void @lml_test_reset()
   call void @test_core()
   call void @test_json()
-  call void @test_gfx()
+  call void @test_fs()
   call void @test_std_platform_extra()
   %rc = call i32 @lml_test_finish()
   ret i32 %rc

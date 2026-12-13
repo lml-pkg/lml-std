@@ -8,7 +8,7 @@
   "devDependencies": {
     "lml/core": "path:core",
     "lml/json": "path:json",
-    "lml/gfx": "path:gfx",
+    "lml/fs": "path:fs",
     "lml/test": "path:test"
   },
   "targets": {
@@ -20,8 +20,6 @@
         "kernel32.lib"
       ],
       "devDependencies": {
-        "lml/win": "path:win",
-        "lml/tray": "path:tray",
         "lml/http": "path:http"
       }
     },

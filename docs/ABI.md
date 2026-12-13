@@ -33,13 +33,4 @@ Portable `.ll` modules omit hardcoded `target datalayout` and `target triple` he
 |---|---|---|---|
 | `lml/core` | `%struct.LmlByteBuf` | `{ ptr, i32, i32 }` (`data`, `len`, `cap`) | 16 B |
 | `lml/json` | `%struct.LmlJsonCursor` | `{ ptr, i32, i32 }` (`data`, `len`, `pos`) | 16 B |
-| `lml/gfx`, `lml/win`, `lml/tray` | `%struct.LmlRect` | `{ i32, i32, i32, i32 }` (`left`, `top`, `right`, `bottom`) | 16 B |
-| `lml/win` | `%struct.LmlPoint` | `{ i32, i32 }` (`x`, `y`) | 8 B |
-| `lml/win` | `%struct.LmlWorkArea` | `{ i32, i32, i32, i32, float, i32 }` (`l,t,r,b,scale,valid`) | 24 B |
-| `lml/gfx` | `%struct.LmlCanvas` | `{ ptr, i32, i32, i32, i32, i32, i32, i32 }` (`pixels,w,h,stride,cl,ct,cr,cb`) | 40 B |
-| `lml/gfx` | `%struct.LmlDib` | `{ ptr, ptr, ptr, ptr, i32, i32 }` (`dc,bmp,old,bits,w,h`) | 40 B |
-| `lml/gfx` | `%struct.LmlFontSpec` | `{ ptr, float, i32 }` (`family_w,dip_size,weight`) | 16 B |
-| `lml/gfx` | `%struct.LmlFontSet` | `{ i32, [8 x ptr] }` (`dpi,hfonts[8]`) | 72 B |
-| `lml/gfx` | `%struct.LmlFontCache` | `{ i32, i32, [4 x %struct.LmlFontSet] }` (`set_cnt,spec_cnt,sets[4]`) | 296 B |
-| `lml/tray` | `%struct.LmlTray` | `{ ptr, i32, i32, i32, i32, ptr, [128 x i16] }` | 288 B |
-| `lml/http` | `%struct.LmlHttpSession` | `{ ptr }` (atomic `HINTERNET`) | 8 B |
+| `lml/http` | `%struct.LmlHttpSession` | `{ ptr }` (atomic `HINTERNET` on Windows; `SSL_CTX*` on Linux) | 8 B |

@@ -34,8 +34,8 @@ jobs:
             $srcs = @(
               "core\core.ll", "core\core_win.ll", $CoreArch,
               "json\json.ll",
-              "gfx\gfx_canvas.ll", "gfx\gfx_win.ll",
-              "win\win.ll", "tray\tray.ll", "http\http.ll",
+              "fs\fs_win.ll",
+              "http\http.ll",
               "test\test.ll",
               "tests\test_std.ll", "tests\test_win.ll"
             )
@@ -52,8 +52,7 @@ jobs:
               "/SUBSYSTEM:CONSOLE", "/ENTRY:mainCRTStartup",
               "/OUT:$outExe", "/LIBPATH:$sdkLib"
             ) + $bcs + @(
-              "kernel32.lib", "user32.lib", "gdi32.lib", "advapi32.lib",
-              "shcore.lib", "dwmapi.lib", "shell32.lib", "winhttp.lib"
+              "kernel32.lib", "winhttp.lib"
             )
             lld-link @args
             if ($LASTEXITCODE -ne 0) { throw "lld-link failed ($Arch)" }
@@ -79,10 +78,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Install LLVM toolchain & qemu-user (aarch64)
+      - name: Install LLVM toolchain, OpenSSL dev & qemu-user (aarch64)
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld llvm qemu-user
+          sudo apt-get install -y clang lld llvm libssl-dev qemu-user
 
       - name: Build, zero-libc check & run stdlib tests (Linux x86_64 & aarch64)
         run: |
@@ -97,7 +96,7 @@ jobs:
             mkdir -p "build/obj-$arch"
             local bcs=""
             local idx=0
-            for src in core/core.ll core/core_linux.ll "$core_arch" json/json.ll gfx/gfx_canvas.ll test/test.ll tests/test_std.ll tests/test_linux.ll "$test_arch"; do
+            for src in core/core.ll core/core_linux.ll "$core_arch" json/json.ll fs/fs_linux.ll test/test.ll tests/test_std.ll tests/test_linux.ll "$test_arch"; do
               local bc="build/obj-$arch/${idx}_$(basename "$src" .ll).bc"
               clang -target "$triple" -O1 -flto -fno-stack-protector -Wno-override-module -c "$src" -o "$bc"
               bcs="$bcs $bc"
@@ -124,6 +123,9 @@ jobs:
           run_target x86_64 x86_64-unknown-linux-gnu core/core_linux_x64.ll tests/test_linux_x64.ll ""
           run_target aarch64 aarch64-unknown-linux-gnu core/core_linux_arm64.ll tests/test_linux_arm64.ll "qemu-aarch64"
 
+          # Also verify Linux dynamic HTTP backend compiles cleanly
+          clang -target x86_64-unknown-linux-gnu -O1 -fno-stack-protector -Wno-override-module -c http/http_linux.ll -o build/http_linux.o
+
   macos:
     runs-on: macos-latest
     steps:
@@ -142,7 +144,7 @@ jobs:
             mkdir -p "build/obj-macos-$arch"
             local bcs=""
             local idx=0
-            for src in core/core.ll core/core_macos.ll "$core_arch" json/json.ll gfx/gfx_canvas.ll test/test.ll tests/test_std.ll tests/test_macos.ll; do
+            for src in core/core.ll core/core_macos.ll "$core_arch" json/json.ll fs/fs_macos.ll test/test.ll tests/test_std.ll tests/test_macos.ll; do
               local bc="build/obj-macos-$arch/${idx}_$(basename "$src" .ll).bc"
               clang -target "$triple" -O1 -flto -fno-stack-protector -Wno-override-module -c "$src" -o "$bc"
               bcs="$bcs $bc"

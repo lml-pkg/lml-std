@@ -1,0 +1,21 @@
+{
+  "name": "lml/fs",
+  "version": "0.0.1",
+  "description": "Cross-platform zero-CRT/zero-libc filesystem, atomic file write, environment variables, and standard user directories",
+  "platforms": ["windows", "linux", "macos"],
+  "dependencies": {
+    "lml/core": "path:../core"
+  },
+  "targets": {
+    "windows": {
+      "sources": ["fs_win.ll"],
+      "winLibs": ["kernel32.lib"]
+    },
+    "linux": {
+      "sources": ["fs_linux.ll"]
+    },
+    "macos": {
+      "sources": ["fs_macos.ll"]
+    }
+  }
+}

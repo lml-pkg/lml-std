@@ -2,22 +2,22 @@
 
 Zero-CRT / zero-libc LLVM IR standard library packages for [`lml`](https://github.com/lml-pkg/lml).
 
+Desktop, GUI, graphics, and platform-specific ecosystem packages live in [`lml-pkg/lml-ext`](https://github.com/lml-pkg/lml-ext).
+
 ## Packages
 
 | Package | Platforms | Description |
 |---|---|---|
 | [`lml/core`](core/README.md) | Windows, Linux, macOS | Runtime primitives, heap, `LmlByteBuf`, math, strings, UTF-8/UTF-16 |
 | [`lml/json`](json/README.md) | Windows, Linux, macOS | Streaming RFC 8259 JSON parser & string escaper |
-| [`lml/gfx`](gfx/README.md) | Windows, Linux, macOS | Software SDF 2D canvas (+ Windows GDI DIB & font cache) |
-| [`lml/test`](test/README.md) | Windows, Linux, macOS | Console unit test harness |
-| [`lml/win`](win/README.md) | Windows | DPI, monitors, placement, theme/DWM, startup, single-instance |
-| [`lml/tray`](tray/README.md) | Windows, Linux | System tray icon (`NOTIFYICONDATAW` v4 on Windows; SNI + DBusMenu over GDBus on Linux) |
+| [`lml/fs`](fs/README.md) | Windows, Linux, macOS | Filesystem, atomic file I/O, environment variables, and standard user directories |
 | [`lml/http`](http/README.md) | Windows, Linux | Thread-safe HTTP/HTTPS client (WinHTTP on Windows; OpenSSL 3 + POSIX sockets on Linux) |
+| [`lml/test`](test/README.md) | Windows, Linux, macOS | Console unit test harness |
 
 ## Supported Targets
 
 - **Windows** (`x64`, `arm64`): `/NODEFAULTLIB`, Win32 system DLLs only
-- **Linux** (`x86_64`, `aarch64`): static zero-libc ELF via direct syscalls
+- **Linux** (`x86_64`, `aarch64`): static zero-libc ELF via direct syscalls (`lml/http` links OpenSSL dynamically)
 - **macOS** (`arm64`, `x86_64`): `-nostdlib`, `/usr/lib/libSystem.B.dylib` only
 
 ## Usage
