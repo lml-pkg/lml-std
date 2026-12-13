@@ -1,0 +1,10 @@
+{
+  "name": "lml/compress",
+  "version": "0.0.1",
+  "description": "Cross-platform zero-CRT CRC32, Adler-32, RFC 1951 DEFLATE inflate/deflate, zlib, and gzip compression/decompression",
+  "platforms": ["windows", "linux", "macos"],
+  "sources": ["deflate.ll"],
+  "dependencies": {
+    "lml/core": "path:../core"
+  }
+}

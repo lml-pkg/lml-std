@@ -1,9 +1,9 @@
 {
   "name": "lml/core",
   "version": "0.0.1",
-  "description": "Cross-platform zero-CRT / zero-libc runtime: memops, heap, ByteBuf, math, UTF-8/UTF-16 codec, stdout/stderr, syscalls",
+  "description": "Cross-platform zero-CRT / zero-libc runtime: memops, heap, arena, ByteBuf, fmt, hash, rng, UTF-8/UTF-16 codec, stdout/stderr, syscalls",
   "platforms": ["windows", "linux", "macos"],
-  "sources": ["core.ll"],
+  "sources": ["core.ll", "fmt.ll", "arena.ll", "hash.ll", "rng.ll"],
   "targets": {
     "windows": {
       "sources": ["core_win.ll"],

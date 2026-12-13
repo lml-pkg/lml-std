@@ -1,0 +1,204 @@
+; lml/thread (Linux backend) -- Zero-libc OS threads (clone + CLONE_CHILD_CLEARTID),
+; futex wait/wake, CPU affinity count, monotonic clock, and sleep via @lml_sys1..6.
+
+%struct.LmlThread = type { ptr, i64, i32, i32 }
+; 0: stack_base (ptr), 1: stack_size (i64), 2: ctid_futex (i32), 3: ptid (i32)
+
+declare i64 @lml_sys1(i32, i64)
+declare i64 @lml_sys2(i32, i64, i64)
+declare i64 @lml_sys3(i32, i64, i64, i64)
+declare i64 @lml_sys6(i32, i64, i64, i64, i64, i64, i64)
+declare i64 @lml_x64_clone_thread(i64, ptr, ptr, ptr, ptr, ptr)
+declare i64 @llvm.ctpop.i64(i64)
+
+; ---------------------------------------------------------------------------
+; Monotonic clock & sleep (syscalls 28=clock_gettime, 29=nanosleep)
+; ---------------------------------------------------------------------------
+
+define dso_local i64 @lml_time_now_ns() nounwind {
+entry:
+  %ts = alloca [2 x i64], align 8
+  %p0 = getelementptr [2 x i64], ptr %ts, i64 0, i64 0
+  %p1 = getelementptr [2 x i64], ptr %ts, i64 0, i64 1
+  store i64 0, ptr %p0, align 8
+  store i64 0, ptr %p1, align 8
+  %tp = ptrtoint ptr %ts to i64
+  ; CLOCK_MONOTONIC = 1
+  %r = call i64 @lml_sys2(i32 28, i64 1, i64 %tp)
+  %sec = load i64, ptr %p0, align 8
+  %nsec = load i64, ptr %p1, align 8
+  %s_ns = mul i64 %sec, 1000000000
+  %tot = add i64 %s_ns, %nsec
+  ret i64 %tot
+}
+
+define dso_local double @lml_time_now_sec() nounwind {
+entry:
+  %ns = call i64 @lml_time_now_ns()
+  %d = sitofp i64 %ns to double
+  %s = fmul double %d, 0x3E112E0BE826D695 ; 1e-9
+  ret double %s
+}
+
+define dso_local void @lml_time_sleep_ns(i64 %ns) nounwind {
+entry:
+  %req = alloca [2 x i64], align 8
+  %rem = alloca [2 x i64], align 8
+  %nonpos = icmp sle i64 %ns, 0
+  br i1 %nonpos, label %done, label %prep
+prep:
+  %sec = sdiv i64 %ns, 1000000000
+  %nsec = srem i64 %ns, 1000000000
+  %p0 = getelementptr [2 x i64], ptr %req, i64 0, i64 0
+  %p1 = getelementptr [2 x i64], ptr %req, i64 0, i64 1
+  store i64 %sec, ptr %p0, align 8
+  store i64 %nsec, ptr %p1, align 8
+  %reqi = ptrtoint ptr %req to i64
+  %remi = ptrtoint ptr %rem to i64
+  br label %loop
+loop:
+  %cur_req = phi i64 [ %reqi, %prep ], [ %remi, %loop ]
+  %r = call i64 @lml_sys2(i32 29, i64 %cur_req, i64 %remi)
+  %eintr = icmp eq i64 %r, -4
+  br i1 %eintr, label %loop, label %done
+done:
+  ret void
+}
+
+; ---------------------------------------------------------------------------
+; CPU count, yield, futex wait/wake (syscalls 25=sched_yield, 26=futex, 27=sched_getaffinity)
+; ---------------------------------------------------------------------------
+
+define dso_local i32 @lml_thread_num_cpus() nounwind {
+entry:
+  %mask = alloca [16 x i64], align 8
+  br label %zloop
+zloop:
+  %zi = phi i64 [ 0, %entry ], [ %zi1, %zloop ]
+  %zp = getelementptr [16 x i64], ptr %mask, i64 0, i64 %zi
+  store i64 0, ptr %zp, align 8
+  %zi1 = add i64 %zi, 1
+  %zmore = icmp ult i64 %zi1, 16
+  br i1 %zmore, label %zloop, label %do_sys
+do_sys:
+  %mp = ptrtoint ptr %mask to i64
+  %r = call i64 @lml_sys3(i32 27, i64 0, i64 128, i64 %mp)
+  %bad = icmp sle i64 %r, 0
+  br i1 %bad, label %ret1, label %loop
+loop:
+  %i = phi i64 [ 0, %do_sys ], [ %i1, %loop ]
+  %sum = phi i64 [ 0, %do_sys ], [ %sum1, %loop ]
+  %wp = getelementptr [16 x i64], ptr %mask, i64 0, i64 %i
+  %w = load i64, ptr %wp, align 8
+  %pc = call i64 @llvm.ctpop.i64(i64 %w)
+  %sum1 = add i64 %sum, %pc
+  %i1 = add i64 %i, 1
+  %more = icmp ult i64 %i1, 16
+  br i1 %more, label %loop, label %finish
+finish:
+  %z = icmp sle i64 %sum1, 0
+  %cnt = select i1 %z, i64 1, i64 %sum1
+  %c32 = trunc i64 %cnt to i32
+  ret i32 %c32
+ret1:
+  ret i32 1
+}
+
+define dso_local void @lml_thread_yield() nounwind {
+entry:
+  %r = call i64 @lml_sys1(i32 25, i64 0)
+  ret void
+}
+
+define dso_local void @lml_futex_wait(ptr %addr, i32 %expected) nounwind {
+entry:
+  %ai = ptrtoint ptr %addr to i64
+  %ev = zext i32 %expected to i64
+  ; FUTEX_WAIT_PRIVATE = 128
+  %r = call i64 @lml_sys6(i32 26, i64 %ai, i64 128, i64 %ev, i64 0, i64 0, i64 0)
+  ret void
+}
+
+define dso_local void @lml_futex_wake(ptr %addr, i32 %count) nounwind {
+entry:
+  %ai = ptrtoint ptr %addr to i64
+  %cv = zext i32 %count to i64
+  ; FUTEX_WAKE_PRIVATE = 129
+  %r = call i64 @lml_sys6(i32 26, i64 %ai, i64 129, i64 %cv, i64 0, i64 0, i64 0)
+  ret void
+}
+
+; ---------------------------------------------------------------------------
+; OS Threads: stack_bytes (<=0 -> 4 MiB) + 4 KiB guard page + clone()
+; ---------------------------------------------------------------------------
+
+define dso_local i32 @lml_thread_spawn(ptr %out_thread, ptr %fn_ptr, ptr %arg_ptr, i64 %stack_bytes) nounwind {
+entry:
+  %use_def = icmp sle i64 %stack_bytes, 0
+  %req = select i1 %use_def, i64 4194304, i64 %stack_bytes
+  %req1 = add i64 %req, 4095
+  %req_pg = and i64 %req1, -4096
+  %total = add i64 %req_pg, 4096
+  ; 3 = mmap(0, total, PROT_READ|PROT_WRITE=3, MAP_PRIVATE|MAP_ANONYMOUS=34, -1, 0)
+  %raw = call i64 @lml_sys6(i32 3, i64 0, i64 %total, i64 3, i64 34, i64 -1, i64 0)
+  %bad_m = icmp ugt i64 %raw, -4096
+  br i1 %bad_m, label %fail, label %got_stack
+got_stack:
+  %stk = inttoptr i64 %raw to ptr
+  ; 24 = mprotect(stk, 4096, PROT_NONE=0) guard page
+  %mp = call i64 @lml_sys3(i32 24, i64 %raw, i64 4096, i64 0)
+  %f0 = getelementptr %struct.LmlThread, ptr %out_thread, i64 0, i32 0
+  %f1 = getelementptr %struct.LmlThread, ptr %out_thread, i64 0, i32 1
+  %f2 = getelementptr %struct.LmlThread, ptr %out_thread, i64 0, i32 2
+  %f3 = getelementptr %struct.LmlThread, ptr %out_thread, i64 0, i32 3
+  store ptr %stk, ptr %f0, align 8
+  store i64 %total, ptr %f1, align 8
+  store atomic i32 1, ptr %f2 release, align 4
+  store i32 0, ptr %f3, align 4
+  %stk_top = getelementptr i8, ptr %stk, i64 %total
+  ; CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|
+  ; CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID = 0x01350F00 = 20254464
+  %tid = call i64 @lml_x64_clone_thread(i64 20254464, ptr %stk_top, ptr %f3, ptr %f2, ptr %fn_ptr, ptr %arg_ptr)
+  %ok = icmp sgt i64 %tid, 0
+  br i1 %ok, label %ret_ok, label %fail_unmap
+ret_ok:
+  ret i32 1
+fail_unmap:
+  %u = call i64 @lml_sys2(i32 4, i64 %raw, i64 %total)
+  store ptr null, ptr %f0, align 8
+  store i64 0, ptr %f1, align 8
+  store atomic i32 0, ptr %f2 release, align 4
+  ret i32 0
+fail:
+  ret i32 0
+}
+
+define dso_local void @lml_thread_join(ptr %handle) nounwind {
+entry:
+  %f0 = getelementptr %struct.LmlThread, ptr %handle, i64 0, i32 0
+  %f1 = getelementptr %struct.LmlThread, ptr %handle, i64 0, i32 1
+  %f2 = getelementptr %struct.LmlThread, ptr %handle, i64 0, i32 2
+  %stk0 = load ptr, ptr %f0, align 8
+  %is_null = icmp eq ptr %stk0, null
+  br i1 %is_null, label %done, label %wait_loop
+wait_loop:
+  %cur = load atomic i32, ptr %f2 acquire, align 4
+  %exited = icmp eq i32 %cur, 0
+  br i1 %exited, label %cleanup, label %do_wait
+do_wait:
+  ; Kernel CLONE_CHILD_CLEARTID wakes using shared FUTEX_WAKE (non-private),
+  ; so join MUST wait with FUTEX_WAIT (op=0), not FUTEX_WAIT_PRIVATE (128).
+  %ct_addr = ptrtoint ptr %f2 to i64
+  %ct_val = zext i32 %cur to i64
+  %fw = call i64 @lml_sys6(i32 26, i64 %ct_addr, i64 0, i64 %ct_val, i64 0, i64 0, i64 0)
+  br label %wait_loop
+cleanup:
+  %sz = load i64, ptr %f1, align 8
+  %si = ptrtoint ptr %stk0 to i64
+  %u = call i64 @lml_sys2(i32 4, i64 %si, i64 %sz)
+  store ptr null, ptr %f0, align 8
+  store i64 0, ptr %f1, align 8
+  br label %done
+done:
+  ret void
+}

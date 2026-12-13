@@ -3,10 +3,13 @@
   "version": "0.0.1",
   "platforms": ["windows", "linux", "macos"],
   "testSources": [
-    "tests/test_std.ll"
+    "tests/test_std.ll",
+    "tests/test_math_compress.ll"
   ],
   "devDependencies": {
     "lml/core": "path:core",
+    "lml/math": "path:math",
+    "lml/compress": "path:compress",
     "lml/json": "path:json",
     "lml/fs": "path:fs",
     "lml/test": "path:test"
@@ -30,8 +33,12 @@
     },
     "linux-x86_64": {
       "testSources": [
-        "tests/test_linux_x64.ll"
-      ]
+        "tests/test_linux_x64.ll",
+        "tests/test_thread_x64.ll"
+      ],
+      "devDependencies": {
+        "lml/thread": "path:thread"
+      }
     },
     "linux-aarch64": {
       "testSources": [

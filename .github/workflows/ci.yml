@@ -32,12 +32,15 @@ jobs:
             $objDir = "build\obj-$Arch"
             New-Item -ItemType Directory -Force -Path $objDir | Out-Null
             $srcs = @(
-              "core\core.ll", "core\core_win.ll", $CoreArch,
+              "core\core.ll", "core\fmt.ll", "core\arena.ll", "core\hash.ll", "core\rng.ll",
+              "core\core_win.ll", $CoreArch,
+              "math\libm_f64.ll", "math\libm_f32.ll", "math\float_bits.ll",
+              "compress\deflate.ll",
               "json\json.ll",
               "fs\fs_win.ll",
               "http\http.ll",
               "test\test.ll",
-              "tests\test_std.ll", "tests\test_win.ll"
+              "tests\test_std.ll", "tests\test_math_compress.ll", "tests\test_win.ll"
             )
             $bcs = @()
             for ($i = 0; $i -lt $srcs.Count; $i++) {
@@ -93,10 +96,11 @@ jobs:
             local test_arch="$4"
             local runner="$5"
 
+            local extra_srcs="$6"
             mkdir -p "build/obj-$arch"
             local bcs=""
             local idx=0
-            for src in core/core.ll core/core_linux.ll "$core_arch" json/json.ll fs/fs_linux.ll test/test.ll tests/test_std.ll tests/test_linux.ll "$test_arch"; do
+            for src in core/core.ll core/fmt.ll core/arena.ll core/hash.ll core/rng.ll core/core_linux.ll "$core_arch" math/libm_f64.ll math/libm_f32.ll math/float_bits.ll compress/deflate.ll json/json.ll fs/fs_linux.ll test/test.ll tests/test_std.ll tests/test_math_compress.ll tests/test_linux.ll "$test_arch" $extra_srcs; do
               local bc="build/obj-$arch/${idx}_$(basename "$src" .ll).bc"
               clang -target "$triple" -O1 -flto -fno-stack-protector -Wno-override-module -c "$src" -o "$bc"
               bcs="$bcs $bc"
@@ -120,8 +124,8 @@ jobs:
             fi
           }
 
-          run_target x86_64 x86_64-unknown-linux-gnu core/core_linux_x64.ll tests/test_linux_x64.ll ""
-          run_target aarch64 aarch64-unknown-linux-gnu core/core_linux_arm64.ll tests/test_linux_arm64.ll "qemu-aarch64"
+          run_target x86_64 x86_64-unknown-linux-gnu core/core_linux_x64.ll tests/test_linux_x64.ll "" "thread/thread_linux_x64.ll thread/thread_linux.ll thread/thread_pool.ll tests/test_thread_x64.ll"
+          run_target aarch64 aarch64-unknown-linux-gnu core/core_linux_arm64.ll tests/test_linux_arm64.ll "qemu-aarch64" ""
 
           # Also verify Linux dynamic HTTP backend compiles cleanly
           clang -target x86_64-unknown-linux-gnu -O1 -fno-stack-protector -Wno-override-module -c http/http_linux.ll -o build/http_linux.o
@@ -144,7 +148,7 @@ jobs:
             mkdir -p "build/obj-macos-$arch"
             local bcs=""
             local idx=0
-            for src in core/core.ll core/core_macos.ll "$core_arch" json/json.ll fs/fs_macos.ll test/test.ll tests/test_std.ll tests/test_macos.ll; do
+            for src in core/core.ll core/fmt.ll core/arena.ll core/hash.ll core/rng.ll core/core_macos.ll "$core_arch" math/libm_f64.ll math/libm_f32.ll math/float_bits.ll compress/deflate.ll json/json.ll fs/fs_macos.ll test/test.ll tests/test_std.ll tests/test_math_compress.ll tests/test_macos.ll; do
               local bc="build/obj-macos-$arch/${idx}_$(basename "$src" .ll).bc"
               clang -target "$triple" -O1 -flto -fno-stack-protector -Wno-override-module -c "$src" -o "$bc"
               bcs="$bcs $bc"

@@ -13,3 +13,8 @@ module asm "  mov x29, #0"
 module asm "  mov x30, #0"
 module asm "  bl std_linux_start"
 module asm "  brk #0"
+
+define dso_local void @test_linux_arch_extra() nounwind {
+entry:
+  ret void
+}

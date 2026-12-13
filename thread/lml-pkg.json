@@ -1,0 +1,14 @@
+{
+  "name": "lml/thread",
+  "version": "0.0.1",
+  "description": "Zero-CRT / zero-libc threads, futex wait/wake, monotonic clock, CPU count, and lock-free ParallelFor / ParallelFor2D thread pool (Linux x86_64)",
+  "platforms": ["linux"],
+  "dependencies": {
+    "lml/core": "path:../core"
+  },
+  "targets": {
+    "linux-x86_64": {
+      "sources": ["thread_linux_x64.ll", "thread_linux.ll", "thread_pool.ll"]
+    }
+  }
+}

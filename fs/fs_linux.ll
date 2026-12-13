@@ -533,3 +533,126 @@ term:
 ret0:
   ret i32 0
 }
+
+; ---------------------------------------------------------------------------
+; Streaming file descriptor I/O (Linux x86_64 & aarch64)
+; flags: 0=O_RDONLY, 1=O_WRONLY|O_CREAT|O_TRUNC, 2=O_RDWR|O_CREAT,
+;        3=O_WRONLY|O_CREAT|O_APPEND
+; mode <= 0 defaults to 0644 (420). Returns fd >= 0 or negative -errno.
+; ---------------------------------------------------------------------------
+
+define dso_local i64 @lml_fs_open(ptr %path, i32 %flags, i32 %mode) nounwind {
+entry:
+  %null_p = icmp eq ptr %path, null
+  br i1 %null_p, label %bad_arg, label %sel_flags
+bad_arg:
+  ret i64 -22 ; -EINVAL
+sel_flags:
+  %is_w = icmp eq i32 %flags, 1
+  %is_rw = icmp eq i32 %flags, 2
+  %is_ap = icmp eq i32 %flags, 3
+  %f0 = select i1 %is_w, i64 577, i64 0       ; O_WRONLY|O_CREAT|O_TRUNC
+  %f1 = select i1 %is_rw, i64 66, i64 %f0     ; O_RDWR|O_CREAT
+  %of = select i1 %is_ap, i64 1089, i64 %f1   ; O_WRONLY|O_CREAT|O_APPEND
+  %def_m = icmp sle i32 %mode, 0
+  %m32 = select i1 %def_m, i32 420, i32 %mode ; 0644
+  %m64 = zext i32 %m32 to i64
+  %pi = ptrtoint ptr %path to i64
+  br label %retry
+retry:
+  ; 13 = openat(AT_FDCWD=-100, path, oflags, mode)
+  %r = call i64 @lml_sys4(i32 13, i64 -100, i64 %pi, i64 %of, i64 %m64)
+  %eintr = icmp eq i64 %r, -4
+  br i1 %eintr, label %retry, label %done
+done:
+  ret i64 %r
+}
+
+define dso_local i64 @lml_fs_read(i64 %fd, ptr %buf, i64 %len) nounwind {
+entry:
+  %bad_fd = icmp slt i64 %fd, 0
+  %bad_buf = icmp eq ptr %buf, null
+  %bad_len = icmp slt i64 %len, 0
+  %b0 = or i1 %bad_fd, %bad_buf
+  %b1 = or i1 %b0, %bad_len
+  br i1 %b1, label %bad_arg, label %chk_zero
+bad_arg:
+  ret i64 -22 ; -EINVAL
+chk_zero:
+  %is_z = icmp eq i64 %len, 0
+  br i1 %is_z, label %ret_z, label %prep
+ret_z:
+  ret i64 0
+prep:
+  %bi = ptrtoint ptr %buf to i64
+  br label %loop
+loop:
+  %r = call i64 @lml_sys3(i32 0, i64 %fd, i64 %bi, i64 %len)
+  %eintr = icmp eq i64 %r, -4
+  br i1 %eintr, label %loop, label %done
+done:
+  ret i64 %r
+}
+
+define dso_local i64 @lml_fs_write(i64 %fd, ptr %buf, i64 %len) nounwind {
+entry:
+  %bad_fd = icmp slt i64 %fd, 0
+  %bad_buf = icmp eq ptr %buf, null
+  %bad_len = icmp slt i64 %len, 0
+  %b0 = or i1 %bad_fd, %bad_buf
+  %b1 = or i1 %b0, %bad_len
+  br i1 %b1, label %bad_arg, label %loop
+bad_arg:
+  ret i64 -22 ; -EINVAL
+loop:
+  %off = phi i64 [ 0, %entry ], [ %off_n, %next ]
+  %done = icmp sge i64 %off, %len
+  br i1 %done, label %ret_ok, label %do_wr
+do_wr:
+  %p = getelementptr i8, ptr %buf, i64 %off
+  %pi = ptrtoint ptr %p to i64
+  %rem = sub i64 %len, %off
+  %r = call i64 @lml_sys3(i32 1, i64 %fd, i64 %pi, i64 %rem)
+  %eintr = icmp eq i64 %r, -4
+  br i1 %eintr, label %retry, label %chk_err
+retry:
+  br label %next
+chk_err:
+  %bad = icmp sle i64 %r, 0
+  br i1 %bad, label %ret_err, label %adv
+adv:
+  %off_adv = add i64 %off, %r
+  br label %next
+next:
+  %off_n = phi i64 [ %off, %retry ], [ %off_adv, %adv ]
+  br label %loop
+ret_ok:
+  ret i64 %len
+ret_err:
+  ret i64 %r
+}
+
+define dso_local i64 @lml_fs_seek(i64 %fd, i64 %offset, i32 %whence) nounwind {
+entry:
+  %bad_fd = icmp slt i64 %fd, 0
+  br i1 %bad_fd, label %bad_arg, label %do_seek
+bad_arg:
+  ret i64 -9 ; -EBADF
+do_seek:
+  %w64 = sext i32 %whence to i64
+  ; 23 = lseek
+  %r = call i64 @lml_sys3(i32 23, i64 %fd, i64 %offset, i64 %w64)
+  ret i64 %r
+}
+
+define dso_local i32 @lml_fs_close(i64 %fd) nounwind {
+entry:
+  %bad = icmp slt i64 %fd, 0
+  br i1 %bad, label %ret_bad, label %do_cl
+ret_bad:
+  ret i32 -9 ; -EBADF
+do_cl:
+  %r = call i64 @lml_sys1(i32 2, i64 %fd)
+  %r32 = trunc i64 %r to i32
+  ret i32 %r32
+}

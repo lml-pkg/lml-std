@@ -56,6 +56,7 @@ declare i32 @lml_fs_user_runtime_dir(ptr, i32)
 declare i32 @lml_fs_exe_path(ptr, i32)
 
 declare void @test_std_platform_extra()
+declare void @test_math_compress_all()
 
 @t_core_buf = private unnamed_addr constant [17 x i8] c"core/bytebuf_hex\00", align 1
 @t_core_math = private unnamed_addr constant [15 x i8] c"core/math_pack\00", align 1
@@ -368,6 +369,7 @@ entry:
   call void @test_core()
   call void @test_json()
   call void @test_fs()
+  call void @test_math_compress_all()
   call void @test_std_platform_extra()
   %rc = call i32 @lml_test_finish()
   ret i32 %rc
