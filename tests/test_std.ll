@@ -4,6 +4,8 @@
 
 %struct.LmlByteBuf = type { ptr, i32, i32 }
 %struct.LmlJsonCursor = type { ptr, i32, i32 }
+%struct.LmlArena = type { ptr, ptr, i64, i64 }
+%struct.LmlRng = type { i64, i64 }
 
 ; lml/test
 declare void @lml_test_reset()
@@ -14,6 +16,7 @@ declare i32 @lml_test_finish()
 declare void @lml_buf_init(ptr)
 declare void @lml_buf_free(ptr)
 declare i32 @lml_buf_push_cstr(ptr, ptr)
+declare i32 @lml_buf_push_bytes(ptr, ptr, i32)
 declare i32 @lml_buf_push_u32_dec(ptr, i32)
 declare i32 @lml_buf_push_u64_hex16(ptr, i64)
 declare i32 @lml_iclamp(i32, i32, i32)
@@ -31,13 +34,26 @@ declare i32 @lml_str_copy(ptr, i32, ptr)
 declare i32 @lml_str_append(ptr, i32, ptr)
 declare void @lml_str_trim_inplace(ptr)
 declare i32 @lml_wstr_copy(ptr, i32, ptr)
+declare i32 @lml_wstr_find_icase(ptr, ptr)
 declare i32 @lml_utf8_to_utf16_buf(ptr, i32, ptr, i32)
 declare i32 @lml_utf16_to_utf8_buf(ptr, i32, ptr, i32)
+declare i32 @lml_parse_i64(ptr, ptr, ptr)
+declare i32 @lml_parse_i64_n(ptr, i64, ptr, ptr)
+declare i32 @lml_parse_f64(ptr, ptr, ptr)
+declare i32 @lml_parse_f64_n(ptr, i64, ptr, ptr)
+declare void @lml_fmt_f64(ptr, double, i32)
+declare void @lml_rng_init_default(ptr)
+declare i32 @lml_rng_uniform_u32_bound(ptr, i32)
+declare void @lml_arena_init(ptr, i64)
+declare ptr @lml_arena_alloc(ptr, i64, i64)
+declare void @lml_arena_free(ptr)
+declare i64 @lml_murmur_hash64a(ptr, i64, i64)
 
 ; lml/json
 declare i32 @lml_json_append_escaped_string(ptr, ptr, i32)
 declare void @lml_json_init(ptr, ptr, i32)
 declare i32 @lml_json_expect_char(ptr, i32)
+declare i32 @lml_json_match_lit(ptr, ptr)
 declare i32 @lml_json_parse_string(ptr, ptr)
 declare i32 @lml_json_parse_bool(ptr, ptr)
 declare i32 @lml_json_parse_i64(ptr, ptr)
@@ -54,20 +70,31 @@ declare i32 @lml_fs_write_file_atomic(ptr, ptr, i32, i32, ptr)
 declare i32 @lml_fs_user_config_dir(ptr, i32)
 declare i32 @lml_fs_user_runtime_dir(ptr, i32)
 declare i32 @lml_fs_exe_path(ptr, i32)
+declare i64 @lml_fs_open(ptr, i32, i32)
+declare i64 @lml_fs_read(i64, ptr, i64)
+declare i64 @lml_fs_write(i64, ptr, i64)
+declare i64 @lml_fs_seek(i64, i64, i32)
+declare i32 @lml_fs_close(i64)
 
 declare void @test_std_platform_extra()
 declare void @test_math_compress_all()
 
 @t_core_buf = private unnamed_addr constant [17 x i8] c"core/bytebuf_hex\00", align 1
 @t_core_math = private unnamed_addr constant [15 x i8] c"core/math_pack\00", align 1
+@t_core_m1 = private unnamed_addr constant [21 x i8] c"core/m1_round_bounds\00", align 1
 @t_core_str = private unnamed_addr constant [16 x i8] c"core/str_basics\00", align 1
+@t_core_m2 = private unnamed_addr constant [21 x i8] c"core/m2_wstr_icase_n\00", align 1
+@t_core_m4 = private unnamed_addr constant [22 x i8] c"core/m4_fmt_bounded_n\00", align 1
+@t_core_m5l1 = private unnamed_addr constant [22 x i8] c"core/m5_rng_l1_arena\00\00", align 1
 @t_core_utf = private unnamed_addr constant [21 x i8] c"core/utf8_utf16_surr\00", align 1
 @t_core_bad = private unnamed_addr constant [24 x i8] c"core/utf8_overlong_surr\00", align 1
 @t_json_esc = private unnamed_addr constant [19 x i8] c"json/escape_string\00", align 1
 @t_json_prs = private unnamed_addr constant [24 x i8] c"json/parse_surr_num_skp\00", align 1
 @t_json_lsr = private unnamed_addr constant [25 x i8] c"json/lone_surrogate_fffd\00", align 1
+@t_json_m6 = private unnamed_addr constant [20 x i8] c"json/m6_rfc8259_reg\00", align 1
 @t_fs_dirs = private unnamed_addr constant [16 x i8] c"fs/env_and_dirs\00", align 1
 @t_fs_io = private unnamed_addr constant [24 x i8] c"fs/mkdir_atomic_read_io\00", align 1
+@t_fs_stream = private unnamed_addr constant [22 x i8] c"fs/xr6_stream_h1_edge\00", align 1
 
 @d_val = private unnamed_addr constant [4 x i8] c"val\00", align 1
 @d_eq = private unnamed_addr constant [4 x i8] c"=0x\00", align 1
@@ -89,19 +116,53 @@ declare void @test_math_compress_all()
 @d_jlsr_in = private unnamed_addr constant [16 x i8] c"\22\\uD800A\\uDC00\22\00", align 1
 @d_jlsr_ex = private unnamed_addr constant [8 x i8] c"\EF\BF\BDA\EF\BF\BD\00", align 1
 
+; M4 / XR-5 fmt strings
+@d_i64_slice = private unnamed_addr constant [6 x i8] c"12345\00", align 1
+@d_i64_max = private unnamed_addr constant [20 x i8] c"9223372036854775807\00", align 1
+@d_i64_ovf = private unnamed_addr constant [20 x i8] c"9223372036854775808\00", align 1
+@d_i64_min = private unnamed_addr constant [21 x i8] c"-9223372036854775808\00", align 1
+@d_i64_unf = private unnamed_addr constant [21 x i8] c"-9223372036854775809\00", align 1
+@d_f64_sub = private unnamed_addr constant [25 x i8] c"5.00000000000000000e-324\00", align 1
+@d_f64_nan = private unnamed_addr constant [7 x i8] c" -nAn!\00", align 1
+@d_f64_inf = private unnamed_addr constant [11 x i8] c"+Infinity!\00", align 1
+@d_f64_sci_ex = private unnamed_addr constant [9 x i8] c"1.00e+21\00", align 1
+
+; M6 json strict strings
+@d_j_trux = private unnamed_addr constant [5 x i8] c"trux\00", align 1
+@d_j_true = private unnamed_addr constant [5 x i8] c"true\00", align 1
+@d_j_ctrl_lf = private unnamed_addr constant [6 x i8] c"\22a\0Ab\22\00", align 1
+@d_j_ctrl_nul = private unnamed_addr constant [5 x i8] c"\22a\00b\22", align 1
+@d_j_badnum1 = private unnamed_addr constant [10 x i8] c"-..++ee--\00", align 1
+@d_j_badnum2 = private unnamed_addr constant [3 x i8] c"01\00", align 1
+@d_j_badnum3 = private unnamed_addr constant [3 x i8] c"1.\00", align 1
+@d_j_ovf_i64 = private unnamed_addr constant [21 x i8] c"99999999999999999999\00", align 1
+@d_j_goodnum = private unnamed_addr constant [8 x i8] c"-0.5e+2\00", align 1
+
+@d_fs_base = private unnamed_addr constant [13 x i8] c"/lml_fs_test\00", align 1
 @d_fs_sub = private unnamed_addr constant [17 x i8] c"/lml_fs_test/sub\00", align 1
 @d_fs_fa = private unnamed_addr constant [7 x i8] c"/a.txt\00", align 1
 @d_fs_fb = private unnamed_addr constant [7 x i8] c"/b.txt\00", align 1
+@d_fs_fs = private unnamed_addr constant [7 x i8] c"/s.bin\00", align 1
 @d_fs_p1 = private unnamed_addr constant [14 x i8] c"hello atomic!\00", align 1
 @d_fs_p2 = private unnamed_addr constant [3 x i8] c"v2\00", align 1
+@d_fs_digits = private unnamed_addr constant [11 x i8] c"0123456789\00", align 1
 
 define internal void @test_core() minsize optsize nounwind {
 entry:
   %buf = alloca %struct.LmlByteBuf, align 8
+  %fbuf = alloca %struct.LmlByteBuf, align 8
   %sbuf = alloca [32 x i8], align 1
   %wbuf = alloca [16 x i16], align 2
   %wcut = alloca [4 x i16], align 2
   %u8out = alloca [16 x i8], align 1
+  %hay = alloca [144 x i16], align 2
+  %ndl1 = alloca [132 x i16], align 2
+  %ndl2 = alloca [4 x i16], align 2
+  %endp = alloca ptr, align 8
+  %iv = alloca i64, align 8
+  %dv = alloca double, align 8
+  %rng = alloca %struct.LmlRng, align 8
+  %arena = alloca %struct.LmlArena, align 8
 
   call void @lml_buf_init(ptr %buf)
   %b1 = call i32 @lml_buf_push_cstr(ptr %buf, ptr @d_val)
@@ -131,6 +192,41 @@ entry:
   %moki = zext i1 %mok to i32
   call void @lml_test_record(ptr @t_core_math, i32 %moki)
 
+  ; M1 regression: NaN/Inf/range guard + exact 0.49999997f & odd [2^23, 2^24)
+  %fnan = bitcast i32 2143289344 to float
+  %finf = bitcast i32 2139095040 to float
+  %fninf = bitcast i32 -8388608 to float
+  %f499 = bitcast i32 1056964607 to float ; 0.49999997f
+  %fn499 = bitcast i32 -1090519041 to float ; -0.49999997f
+  %r_nan1 = call i32 @lml_floor_i32(float %fnan)
+  %r_nan2 = call i32 @lml_ceil_i32(float %fnan)
+  %r_nan3 = call i32 @lml_round_i32(float %fnan)
+  %r_inf = call i32 @lml_floor_i32(float %finf)
+  %r_ninf = call i32 @lml_ceil_i32(float %fninf)
+  %r_499 = call i32 @lml_round_i32(float %f499)
+  %r_n499 = call i32 @lml_round_i32(float %fn499)
+  %r_odd = call i32 @lml_round_i32(float 8388609.0)
+  %r_nodd = call i32 @lml_round_i32(float -8388609.0)
+  %z1 = icmp eq i32 %r_nan1, 0
+  %z2 = icmp eq i32 %r_nan2, 0
+  %z3 = icmp eq i32 %r_nan3, 0
+  %z4 = icmp eq i32 %r_inf, 2147483647
+  %z5 = icmp eq i32 %r_ninf, -2147483648
+  %z6 = icmp eq i32 %r_499, 0
+  %z7 = icmp eq i32 %r_n499, 0
+  %z8 = icmp eq i32 %r_odd, 8388609
+  %z9 = icmp eq i32 %r_nodd, -8388609
+  %za = and i1 %z1, %z2
+  %zb = and i1 %z3, %z4
+  %zc = and i1 %z5, %z6
+  %zd = and i1 %z7, %z8
+  %ze = and i1 %za, %zb
+  %zf = and i1 %zc, %zd
+  %zg = and i1 %ze, %zf
+  %zok = and i1 %zg, %z9
+  %zoki = zext i1 %zok to i32
+  call void @lml_test_record(ptr @t_core_m1, i32 %zoki)
+
   %sc = call i32 @lml_str_copy(ptr %sbuf, i32 32, ptr @d_trim_in)
   call void @lml_str_trim_inplace(ptr %sbuf)
   %s1 = call i32 @lml_str_eq(ptr %sbuf, ptr @d_trim_ex)
@@ -145,6 +241,150 @@ entry:
   %sab = and i32 %sa, %sb
   %sok = and i32 %sab, %s5i
   call void @lml_test_record(ptr @t_core_str, i32 %sok)
+
+  ; M2 regression: arbitrary-length wstr_find_icase (> 127 UTF-16 units)
+  br label %fill_hay
+fill_hay:
+  %hi = phi i64 [ 0, %entry ], [ %hi1, %fill_hay ]
+  %hp = getelementptr [144 x i16], ptr %hay, i64 0, i64 %hi
+  store i16 97, ptr %hp, align 2 ; 'a'
+  %hi1 = add i64 %hi, 1
+  %hm = icmp ult i64 %hi1, 135
+  br i1 %hm, label %fill_hay, label %fin_hay
+fin_hay:
+  %h135 = getelementptr [144 x i16], ptr %hay, i64 0, i64 135
+  %h136 = getelementptr [144 x i16], ptr %hay, i64 0, i64 136
+  %h137 = getelementptr [144 x i16], ptr %hay, i64 0, i64 137
+  %h138 = getelementptr [144 x i16], ptr %hay, i64 0, i64 138
+  store i16 88, ptr %h135, align 2 ; 'X'
+  store i16 89, ptr %h136, align 2 ; 'Y'
+  store i16 90, ptr %h137, align 2 ; 'Z'
+  store i16 0, ptr %h138, align 2
+  br label %fill_n1
+fill_n1:
+  %ni = phi i64 [ 0, %fin_hay ], [ %ni1, %fill_n1 ]
+  %np = getelementptr [132 x i16], ptr %ndl1, i64 0, i64 %ni
+  store i16 97, ptr %np, align 2
+  %ni1 = add i64 %ni, 1
+  %nm = icmp ult i64 %ni1, 127
+  br i1 %nm, label %fill_n1, label %fin_n1
+fin_n1:
+  %n127 = getelementptr [132 x i16], ptr %ndl1, i64 0, i64 127
+  %n128 = getelementptr [132 x i16], ptr %ndl1, i64 0, i64 128
+  store i16 81, ptr %n127, align 2 ; 'Q'
+  store i16 0, ptr %n128, align 2
+  %q0 = getelementptr [4 x i16], ptr %ndl2, i64 0, i64 0
+  %q1 = getelementptr [4 x i16], ptr %ndl2, i64 0, i64 1
+  %q2 = getelementptr [4 x i16], ptr %ndl2, i64 0, i64 2
+  %q3 = getelementptr [4 x i16], ptr %ndl2, i64 0, i64 3
+  store i16 120, ptr %q0, align 2 ; 'x'
+  store i16 121, ptr %q1, align 2 ; 'y'
+  store i16 122, ptr %q2, align 2 ; 'z'
+  store i16 0, ptr %q3, align 2
+  %fi1 = call i32 @lml_wstr_find_icase(ptr %hay, ptr %ndl1)
+  %fi2 = call i32 @lml_wstr_find_icase(ptr %hay, ptr %ndl2)
+  %m2a = icmp eq i32 %fi1, -1
+  %m2b = icmp eq i32 %fi2, 135
+  %m2ok = and i1 %m2a, %m2b
+  %m2i = zext i1 %m2ok to i32
+  call void @lml_test_record(ptr @t_core_m2, i32 %m2i)
+
+  ; M4 + XR-5 regression: bounded slice parsers, i64 overflow, f64 subnormals/NaN/Inf, sci fmt
+  %p_null = call i32 @lml_parse_i64_n(ptr null, i64 5, ptr %endp, ptr %iv)
+  %p_zlen = call i32 @lml_parse_i64_n(ptr @d_i64_slice, i64 0, ptr %endp, ptr %iv)
+  %p_part = call i32 @lml_parse_i64_n(ptr @d_i64_slice, i64 3, ptr %endp, ptr %iv)
+  %iv_part = load i64, ptr %iv, align 8
+  %ep_part = load ptr, ptr %endp, align 8
+  %exp_ep = getelementptr i8, ptr @d_i64_slice, i64 3
+  %p_imax = call i32 @lml_parse_i64(ptr @d_i64_max, ptr null, ptr %iv)
+  %iv_max = load i64, ptr %iv, align 8
+  %p_iovf = call i32 @lml_parse_i64(ptr @d_i64_ovf, ptr null, ptr %iv)
+  %p_imin = call i32 @lml_parse_i64(ptr @d_i64_min, ptr null, ptr %iv)
+  %iv_min = load i64, ptr %iv, align 8
+  %p_iunf = call i32 @lml_parse_i64(ptr @d_i64_unf, ptr null, ptr %iv)
+  %p_sub = call i32 @lml_parse_f64(ptr @d_f64_sub, ptr null, ptr %dv)
+  %dv_sub = load double, ptr %dv, align 8
+  %dv_sub_b = bitcast double %dv_sub to i64
+  %p_nan = call i32 @lml_parse_f64_n(ptr @d_f64_nan, i64 5, ptr %endp, ptr %dv)
+  %dv_nan = load double, ptr %dv, align 8
+  %p_inf = call i32 @lml_parse_f64_n(ptr @d_f64_inf, i64 9, ptr %endp, ptr %dv)
+  %dv_inf = load double, ptr %dv, align 8
+  call void @lml_buf_init(ptr %fbuf)
+  call void @lml_fmt_f64(ptr %fbuf, double 9.999000e+20, i32 2)
+  %fdp = getelementptr %struct.LmlByteBuf, ptr %fbuf, i64 0, i32 0
+  %fstr = load ptr, ptr %fdp, align 8
+  %fsci_eq = call i32 @lml_str_eq(ptr %fstr, ptr @d_f64_sci_ex)
+  call void @lml_buf_free(ptr %fbuf)
+  %f1 = icmp eq i32 %p_null, 0
+  %f2 = icmp eq i32 %p_zlen, 0
+  %f3 = icmp eq i32 %p_part, 1
+  %f4 = icmp eq i64 %iv_part, 123
+  %f5 = icmp eq ptr %ep_part, %exp_ep
+  %f6 = icmp eq i32 %p_imax, 1
+  %f7 = icmp eq i64 %iv_max, 9223372036854775807
+  %f8 = icmp eq i32 %p_iovf, 0
+  %f9 = icmp eq i32 %p_imin, 1
+  %f10 = icmp eq i64 %iv_min, -9223372036854775808
+  %f11 = icmp eq i32 %p_iunf, 0
+  %f12 = icmp eq i32 %p_sub, 1
+  %f13 = icmp eq i64 %dv_sub_b, 1
+  %f14 = icmp eq i32 %p_nan, 1
+  %f15 = fcmp uno double %dv_nan, %dv_nan
+  %f16 = icmp eq i32 %p_inf, 1
+  %f17 = fcmp oeq double %dv_inf, 0x7FF0000000000000
+  %f18 = icmp ne i32 %fsci_eq, 0
+  %fa1 = and i1 %f1, %f2
+  %fa2 = and i1 %f3, %f4
+  %fa3 = and i1 %f5, %f6
+  %fa4 = and i1 %f7, %f8
+  %fa5 = and i1 %f9, %f10
+  %fa6 = and i1 %f11, %f12
+  %fa7 = and i1 %f13, %f14
+  %fa8 = and i1 %f15, %f16
+  %fa9 = and i1 %f17, %f18
+  %fb1 = and i1 %fa1, %fa2
+  %fb2 = and i1 %fa3, %fa4
+  %fb3 = and i1 %fa5, %fa6
+  %fb4 = and i1 %fa7, %fa8
+  %fc1 = and i1 %fb1, %fb2
+  %fc2 = and i1 %fb3, %fb4
+  %fc3 = and i1 %fc1, %fc2
+  %fok = and i1 %fc3, %fa9
+  %foki = zext i1 %fok to i32
+  call void @lml_test_record(ptr @t_core_m4, i32 %foki)
+
+  ; M5 (rng bound 0) + L1 (buf_push_bytes n<0, arena non-pow2 & align>64, hash)
+  call void @lml_rng_init_default(ptr %rng)
+  %rb0 = call i32 @lml_rng_uniform_u32_bound(ptr %rng, i32 0)
+  %rb1 = call i32 @lml_rng_uniform_u32_bound(ptr %rng, i32 1)
+  call void @lml_buf_init(ptr %buf)
+  %pb_neg = call i32 @lml_buf_push_bytes(ptr %buf, ptr @d_val, i32 -5)
+  %pb_z = call i32 @lml_buf_push_bytes(ptr %buf, ptr @d_val, i32 0)
+  call void @lml_buf_free(ptr %buf)
+  call void @lml_arena_init(ptr %arena, i64 4096)
+  %ar_bad = call ptr @lml_arena_alloc(ptr %arena, i64 32, i64 3)
+  %ar_256 = call ptr @lml_arena_alloc(ptr %arena, i64 64, i64 256)
+  %ar_256_i = ptrtoint ptr %ar_256 to i64
+  %ar_rem = and i64 %ar_256_i, 255
+  call void @lml_arena_free(ptr %arena)
+  %h64 = call i64 @lml_murmur_hash64a(ptr @d_val, i64 3, i64 0)
+  %r1 = icmp eq i32 %rb0, 0
+  %r2 = icmp eq i32 %rb1, 0
+  %r3 = icmp eq i32 %pb_neg, 0
+  %r4 = icmp eq i32 %pb_z, 1
+  %r5 = icmp eq ptr %ar_bad, null
+  %r6 = icmp ne ptr %ar_256, null
+  %r7 = icmp eq i64 %ar_rem, 0
+  %r8 = icmp ne i64 %h64, 0
+  %ra1 = and i1 %r1, %r2
+  %ra2 = and i1 %r3, %r4
+  %ra3 = and i1 %r5, %r6
+  %ra4 = and i1 %r7, %r8
+  %rb_a = and i1 %ra1, %ra2
+  %rb_b = and i1 %ra3, %ra4
+  %rok = and i1 %rb_a, %rb_b
+  %roki = zext i1 %rok to i32
+  call void @lml_test_record(ptr @t_core_m5l1, i32 %roki)
 
   %wl = call i32 @lml_utf8_to_utf16_buf(ptr @d_utf8_emoji, i32 6, ptr %wbuf, i32 16)
   %u8l = call i32 @lml_utf16_to_utf8_buf(ptr %wbuf, i32 %wl, ptr %u8out, i32 16)
@@ -248,6 +488,49 @@ entry:
   %ls_both = and i32 %ls_ok, %ls_eq
   call void @lml_test_record(ptr @t_json_lsr, i32 %ls_both)
   call void @lml_buf_free(ptr %sbuf)
+
+  ; M6 regression: match_lit cursor preservation, raw controls, strict numbers, i64 overflow/leading-0
+  %pos_p = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 2
+  call void @lml_json_init(ptr %jc, ptr @d_j_trux, i32 4)
+  %ml_r = call i32 @lml_json_match_lit(ptr %jc, ptr @d_j_true)
+  %ml_pos = load i32, ptr %pos_p, align 4
+  call void @lml_json_init(ptr %jc, ptr @d_j_ctrl_lf, i32 5)
+  %ct_lf = call i32 @lml_json_parse_string(ptr %jc, ptr null)
+  call void @lml_json_init(ptr %jc, ptr @d_j_ctrl_nul, i32 5)
+  %ct_nul = call i32 @lml_json_parse_string(ptr %jc, ptr null)
+  call void @lml_json_init(ptr %jc, ptr @d_j_badnum1, i32 9)
+  %bn1 = call i32 @lml_json_skip_value(ptr %jc, i32 0)
+  call void @lml_json_init(ptr %jc, ptr @d_j_badnum2, i32 2)
+  %bn2 = call i32 @lml_json_skip_value(ptr %jc, i32 0)
+  call void @lml_json_init(ptr %jc, ptr @d_j_badnum3, i32 2)
+  %bn3 = call i32 @lml_json_skip_value(ptr %jc, i32 0)
+  call void @lml_json_init(ptr %jc, ptr @d_j_ovf_i64, i32 20)
+  %ji_ovf = call i32 @lml_json_parse_i64(ptr %jc, ptr %ival)
+  call void @lml_json_init(ptr %jc, ptr @d_j_badnum2, i32 2)
+  %ji_lz = call i32 @lml_json_parse_i64(ptr %jc, ptr %ival)
+  call void @lml_json_init(ptr %jc, ptr @d_j_goodnum, i32 7)
+  %gn_ok = call i32 @lml_json_skip_value(ptr %jc, i32 0)
+  %m6_1 = icmp eq i32 %ml_r, 0
+  %m6_2 = icmp eq i32 %ml_pos, 0
+  %m6_3 = icmp eq i32 %ct_lf, 0
+  %m6_4 = icmp eq i32 %ct_nul, 0
+  %m6_5 = icmp eq i32 %bn1, 0
+  %m6_6 = icmp eq i32 %bn2, 0
+  %m6_7 = icmp eq i32 %bn3, 0
+  %m6_8 = icmp eq i32 %ji_ovf, 0
+  %m6_9 = icmp eq i32 %ji_lz, 0
+  %m6_10 = icmp eq i32 %gn_ok, 1
+  %q1 = and i1 %m6_1, %m6_2
+  %q2 = and i1 %m6_3, %m6_4
+  %q3 = and i1 %m6_5, %m6_6
+  %q4 = and i1 %m6_7, %m6_8
+  %q5 = and i1 %m6_9, %m6_10
+  %qa = and i1 %q1, %q2
+  %qb = and i1 %q3, %q4
+  %qc = and i1 %qa, %qb
+  %m6ok = and i1 %qc, %q5
+  %m6i = zext i1 %m6ok to i32
+  call void @lml_test_record(ptr @t_json_m6, i32 %m6i)
   ret void
 }
 
@@ -256,9 +539,12 @@ entry:
   %cfg = alloca [1024 x i8], align 1
   %run = alloca [1024 x i8], align 1
   %exe = alloca [1024 x i8], align 1
+  %base = alloca [1024 x i8], align 1
   %dir = alloca [1024 x i8], align 1
   %fa = alloca [1024 x i8], align 1
   %fb = alloca [1024 x i8], align 1
+  %fs = alloca [1024 x i8], align 1
+  %sbuf = alloca [16 x i8], align 8
   %rbuf = alloca %struct.LmlByteBuf, align 8
   %rbuf2 = alloca %struct.LmlByteBuf, align 8
   %rbuf3 = alloca %struct.LmlByteBuf, align 8
@@ -278,6 +564,8 @@ entry:
   %doki = zext i1 %dok to i32
   call void @lml_test_record(ptr @t_fs_dirs, i32 %doki)
 
+  %b0 = call i32 @lml_str_copy(ptr %base, i32 1024, ptr %run)
+  %b1 = call i32 @lml_str_append(ptr %base, i32 1024, ptr @d_fs_base)
   %c1 = call i32 @lml_str_copy(ptr %dir, i32 1024, ptr %run)
   %c2 = call i32 @lml_str_append(ptr %dir, i32 1024, ptr @d_fs_sub)
   %mk = call i32 @lml_fs_mkdir_p(ptr %dir, i32 448)
@@ -287,6 +575,8 @@ entry:
   %ca2 = call i32 @lml_str_append(ptr %fa, i32 1024, ptr @d_fs_fa)
   %cb1 = call i32 @lml_str_copy(ptr %fb, i32 1024, ptr %dir)
   %cb2 = call i32 @lml_str_append(ptr %fb, i32 1024, ptr @d_fs_fb)
+  %cs1 = call i32 @lml_str_copy(ptr %fs, i32 1024, ptr %dir)
+  %cs2 = call i32 @lml_str_append(ptr %fs, i32 1024, ptr @d_fs_fs)
 
   %w1 = call i32 @lml_fs_write_file_atomic(ptr %fa, ptr @d_fs_p1, i32 13, i32 384, ptr %err)
   %e1 = load i32, ptr %err, align 4
@@ -360,6 +650,63 @@ entry:
   %fok = and i1 %i3, %g9
   %foki = zext i1 %fok to i32
   call void @lml_test_record(ptr @t_fs_io, i32 %foki)
+
+  ; XR-6 + M7 + H1 cross-platform streaming FD API + atomic write bad-arg preservation
+  %bad_fl = call i64 @lml_fs_open(ptr %fs, i32 999, i32 0)
+  %fdw = call i64 @lml_fs_open(ptr %fs, i32 1, i32 0)
+  %nw = call i64 @lml_fs_write(i64 %fdw, ptr @d_fs_digits, i64 10)
+  %cw = call i32 @lml_fs_close(i64 %fdw)
+  %fdr = call i64 @lml_fs_open(ptr %fs, i32 0, i32 0)
+  %bad_wh = call i64 @lml_fs_seek(i64 %fdr, i64 0, i32 99)
+  %sk = call i64 @lml_fs_seek(i64 %fdr, i64 4, i32 0)
+  %nr = call i64 @lml_fs_read(i64 %fdr, ptr %sbuf, i64 6)
+  %cr = call i32 @lml_fs_close(i64 %fdr)
+  ; Failed atomic write (null data with len > 0) must fail & keep existing file intact
+  %w_bad = call i32 @lml_fs_write_file_atomic(ptr %fs, ptr null, i32 10, i32 384, ptr %err)
+  %e_bad = load i32, ptr %err, align 4
+  %still_ex = call i32 @lml_fs_exists(ptr %fs)
+  %rm_s = call i32 @lml_fs_remove(ptr %fs)
+  ; L1 cleanup: remove temp directories lml_fs_test/sub and lml_fs_test
+  %rm_sub = call i32 @lml_fs_remove(ptr %dir)
+  %rm_base = call i32 @lml_fs_remove(ptr %base)
+  %sb0 = load i8, ptr %sbuf, align 1
+  %sp5 = getelementptr [16 x i8], ptr %sbuf, i64 0, i64 5
+  %sb5 = load i8, ptr %sp5, align 1
+  %st1 = icmp eq i64 %bad_fl, -22
+  %st2 = icmp sge i64 %fdw, 0
+  %st3 = icmp eq i64 %nw, 10
+  %st4 = icmp eq i32 %cw, 0
+  %st5 = icmp sge i64 %fdr, 0
+  %st6 = icmp eq i64 %bad_wh, -22
+  %st7 = icmp eq i64 %sk, 4
+  %st8 = icmp eq i64 %nr, 6
+  %st9 = icmp eq i32 %cr, 0
+  %st10 = icmp eq i8 %sb0, 52 ; '4'
+  %st11 = icmp eq i8 %sb5, 57 ; '9'
+  %st12 = icmp eq i32 %w_bad, 0
+  %st13 = icmp ne i32 %e_bad, 0
+  %st14 = icmp ne i32 %still_ex, 0
+  %st15 = icmp ne i32 %rm_s, 0
+  %st16 = icmp ne i32 %rm_sub, 0
+  %st17 = icmp ne i32 %rm_base, 0
+  %sa1 = and i1 %st1, %st2
+  %sa2 = and i1 %st3, %st4
+  %sa3 = and i1 %st5, %st6
+  %sa4 = and i1 %st7, %st8
+  %sa5 = and i1 %st9, %st10
+  %sa6 = and i1 %st11, %st12
+  %sa7 = and i1 %st13, %st14
+  %sa8 = and i1 %st15, %st16
+  %sb_1 = and i1 %sa1, %sa2
+  %sb_2 = and i1 %sa3, %sa4
+  %sb_3 = and i1 %sa5, %sa6
+  %sb_4 = and i1 %sa7, %sa8
+  %sc_1 = and i1 %sb_1, %sb_2
+  %sc_2 = and i1 %sb_3, %sb_4
+  %sc_3 = and i1 %sc_1, %sc_2
+  %stok = and i1 %sc_3, %st17
+  %stoki = zext i1 %stok to i32
+  call void @lml_test_record(ptr @t_fs_stream, i32 %stoki)
   ret void
 }
 

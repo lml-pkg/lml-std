@@ -27,3 +27,11 @@ module asm "  syscall"
 module asm "  ud2"
 module asm "1:"
 module asm "  ret"
+
+; Linux x86_64 gettid() syscall (nr=186) for identifying thread-pool callers.
+define dso_local i32 @lml_x64_gettid() nounwind {
+entry:
+  %r = call i64 asm sideeffect "syscall", "={rax},{rax},~{rcx},~{r11},~{memory}"(i64 186)
+  %t = trunc i64 %r to i32
+  ret i32 %t
+}

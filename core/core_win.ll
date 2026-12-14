@@ -65,18 +65,35 @@ done:
 define internal void @lml_win_write_std(i32 %std_id, ptr %buf, i32 %len) minsize optsize nounwind {
 entry:
   %wr = alloca i32, align 4
-  %bad = icmp sle i32 %len, 0
+  %bad1 = icmp sle i32 %len, 0
+  %bad2 = icmp eq ptr %buf, null
+  %bad = or i1 %bad1, %bad2
   br i1 %bad, label %done, label %get_h
 get_h:
   %h = call ptr @GetStdHandle(i32 %std_id)
   %ok1 = icmp ne ptr %h, null
   %ok2 = icmp ne ptr %h, inttoptr (i64 -1 to ptr)
   %ok = and i1 %ok1, %ok2
-  br i1 %ok, label %do_w, label %done
+  br i1 %ok, label %loop, label %done
+loop:
+  %off = phi i32 [ 0, %get_h ], [ %off_n, %adv ]
+  %done_w = icmp sge i32 %off, %len
+  br i1 %done_w, label %done, label %do_w
 do_w:
+  %o64 = zext i32 %off to i64
+  %rem = sub i32 %len, %off
+  %p = getelementptr i8, ptr %buf, i64 %o64
   store i32 0, ptr %wr, align 4
-  %r = call i32 @WriteFile(ptr %h, ptr %buf, i32 %len, ptr %wr, ptr null)
-  br label %done
+  %r = call i32 @WriteFile(ptr %h, ptr %p, i32 %rem, ptr %wr, ptr null)
+  %w_ok = icmp ne i32 %r, 0
+  br i1 %w_ok, label %chk_n, label %done
+chk_n:
+  %n = load i32, ptr %wr, align 4
+  %pos = icmp sgt i32 %n, 0
+  br i1 %pos, label %adv, label %done
+adv:
+  %off_n = add i32 %off, %n
+  br label %loop
 done:
   ret void
 }
@@ -105,7 +122,20 @@ entry:
 
 define dso_local i32 @lml_wstr_tolower_buf(ptr %src, i32 %len, ptr %dst, i32 %cap) minsize optsize nounwind {
 entry:
+  %bad1 = icmp sle i32 %len, 0
+  %bad2 = icmp sle i32 %cap, 0
+  %bad3 = icmp eq ptr %src, null
+  %bad4 = icmp eq ptr %dst, null
+  %ba = or i1 %bad1, %bad2
+  %bb = or i1 %bad3, %bad4
+  %bad = or i1 %ba, %bb
+  br i1 %bad, label %ret0, label %calc
+calc:
+  %gt = icmp sgt i32 %len, %cap
+  %cnt = select i1 %gt, i32 %cap, i32 %len
   ; LOCALE_INVARIANT = 0x7F (127), LCMAP_LOWERCASE = 0x100 (256)
-  %n = call i32 @LCMapStringW(i32 127, i32 256, ptr %src, i32 %len, ptr %dst, i32 %cap)
+  %n = call i32 @LCMapStringW(i32 127, i32 256, ptr %src, i32 %cnt, ptr %dst, i32 %cnt)
   ret i32 %n
+ret0:
+  ret i32 0
 }

@@ -1,13 +1,18 @@
 ; lml/http -- Thread-safe WinHTTP client.
-; Lazy lock-free atomic session creation (automatic proxy -> default proxy fallback)
+; Spinlock + refcount-pinned WinHTTP session lifecycle (automatic proxy -> default proxy fallback)
+; preventing session handle UAF on concurrent lml_http_session_close(),
 ; and generic HTTP/HTTPS request helper writing responses into LmlByteBuf.
 
 %struct.LmlByteBuf = type { ptr, i32, i32 }
-; Thread-safe WinHTTP session container (0: HINTERNET handle, atomically accessed)
+; Thread-safe WinHTTP session container (0: internal WinHttpRef*, 8-byte ABI preserved)
 %struct.LmlHttpSession = type { ptr }
+; Refcounted HINTERNET wrapper: { ptr hsession, i32 refcount }
+%struct.WinHttpRef = type { ptr, i32 }
 
 ; lml/core imports
 declare i32 @lml_buf_push_bytes(ptr, ptr, i32)
+declare ptr @lml_alloc_zero(i64)
+declare void @lml_free(ptr)
 
 ; Win32 imports
 declare dllimport i32 @GetLastError()
@@ -26,6 +31,49 @@ declare dllimport i32 @WinHttpCloseHandle(ptr)
 ; Default User-Agent: "lml-http/0.1"
 @w_lml_default_ua = private unnamed_addr constant [13 x i16] [i16 108, i16 109, i16 108, i16 45, i16 104, i16 116, i16 116, i16 112, i16 47, i16 48, i16 46, i16 49, i16 0], align 2
 
+@g_win_http_lock = internal global i32 0, align 4
+
+define internal void @win_sess_lock() minsize optsize nounwind {
+entry:
+  br label %spin
+spin:
+  %old = atomicrmw xchg ptr @g_win_http_lock, i32 1 acquire, align 4
+  %got = icmp eq i32 %old, 0
+  br i1 %got, label %done, label %spin
+done:
+  ret void
+}
+
+define internal void @win_sess_unlock() minsize optsize nounwind {
+entry:
+  store atomic i32 0, ptr @g_win_http_lock release, align 4
+  ret void
+}
+
+define internal void @win_ref_release(ptr %ref) minsize optsize nounwind {
+entry:
+  %is_null = icmp eq ptr %ref, null
+  br i1 %is_null, label %done, label %dec
+dec:
+  %rcp = getelementptr %struct.WinHttpRef, ptr %ref, i64 0, i32 1
+  %old = atomicrmw sub ptr %rcp, i32 1 acq_rel, align 4
+  %last = icmp eq i32 %old, 1
+  br i1 %last, label %destroy, label %done
+destroy:
+  %hp = getelementptr %struct.WinHttpRef, ptr %ref, i64 0, i32 0
+  %h = load ptr, ptr %hp, align 8
+  %has_h = icmp ne ptr %h, null
+  br i1 %has_h, label %cl_h, label %fr_ref
+cl_h:
+  %r = call i32 @WinHttpCloseHandle(ptr %h)
+  br label %fr_ref
+fr_ref:
+  call void @lml_free(ptr %ref)
+  br label %done
+done:
+  ret void
+}
+
 define dso_local void @lml_http_session_init(ptr %sess) minsize optsize nounwind {
 entry:
   %hp = getelementptr %struct.LmlHttpSession, ptr %sess, i64 0, i32 0
@@ -33,13 +81,33 @@ entry:
   ret void
 }
 
-define dso_local ptr @lml_http_session_get(ptr %sess, ptr %user_agent_w) minsize optsize nounwind {
+; Acquires the session's WinHttpRef*, creating one lazily if needed.
+; When add_ref != 0, bumps the atomic refcount under the lock so concurrent
+; lml_http_session_close() cannot close the HINTERNET handle while a request
+; is in flight; the caller must release the pin via @win_ref_release().
+define internal ptr @win_session_acquire(ptr %sess, ptr %user_agent_w, i32 %add_ref) minsize optsize nounwind {
 entry:
+  %s_null = icmp eq ptr %sess, null
+  br i1 %s_null, label %ret_null, label %lock_read
+lock_read:
   %hp = getelementptr %struct.LmlHttpSession, ptr %sess, i64 0, i32 0
-  %s0 = load atomic ptr, ptr %hp acquire, align 8
-  %has = icmp ne ptr %s0, null
-  br i1 %has, label %ret_s, label %open_auto
-open_auto:
+  call void @win_sess_lock()
+  %r0 = load ptr, ptr %hp, align 8
+  %has = icmp ne ptr %r0, null
+  br i1 %has, label %got_existing, label %unlock_create
+got_existing:
+  %want_ref = icmp ne i32 %add_ref, 0
+  br i1 %want_ref, label %ref_existing, label %unlock_ret_r0
+ref_existing:
+  %rcp0 = getelementptr %struct.WinHttpRef, ptr %r0, i64 0, i32 1
+  %prev0 = atomicrmw add ptr %rcp0, i32 1 acq_rel, align 4
+  call void @win_sess_unlock()
+  ret ptr %r0
+unlock_ret_r0:
+  call void @win_sess_unlock()
+  ret ptr %r0
+unlock_create:
+  call void @win_sess_unlock()
   %ua_null = icmp eq ptr %user_agent_w, null
   %ua = select i1 %ua_null, ptr @w_lml_default_ua, ptr %user_agent_w
   ; WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY = 4
@@ -52,38 +120,87 @@ open_def:
   %ok2 = icmp ne ptr %s2, null
   br i1 %ok2, label %setup, label %ret_null
 setup:
-  %s = phi ptr [ %s1, %open_auto ], [ %s2, %open_def ]
+  %s = phi ptr [ %s1, %unlock_create ], [ %s2, %open_def ]
   %to = call i32 @WinHttpSetTimeouts(ptr %s, i32 8000, i32 8000, i32 30000, i32 30000)
-  %cas = cmpxchg ptr %hp, ptr null, ptr %s seq_cst seq_cst
-  %prev = extractvalue { ptr, i1 } %cas, 0
-  %won = extractvalue { ptr, i1 } %cas, 1
-  br i1 %won, label %ret_new, label %lost_race
-ret_new:
-  ret ptr %s
+  %ref = call ptr @lml_alloc_zero(i64 16)
+  %ref_ok = icmp ne ptr %ref, null
+  br i1 %ref_ok, label %init_ref, label %fail_alloc
+fail_alloc:
+  %cl_a = call i32 @WinHttpCloseHandle(ptr %s)
+  ret ptr null
+init_ref:
+  %rhp = getelementptr %struct.WinHttpRef, ptr %ref, i64 0, i32 0
+  %rrcp = getelementptr %struct.WinHttpRef, ptr %ref, i64 0, i32 1
+  store ptr %s, ptr %rhp, align 8
+  store i32 1, ptr %rrcp, align 4
+  call void @win_sess_lock()
+  %r1 = load ptr, ptr %hp, align 8
+  %still_null = icmp eq ptr %r1, null
+  br i1 %still_null, label %install_new, label %lost_race
+install_new:
+  store ptr %ref, ptr %hp, align 8
+  %want_ref2 = icmp ne i32 %add_ref, 0
+  br i1 %want_ref2, label %ref_new, label %unlock_ret_new
+ref_new:
+  %prev1 = atomicrmw add ptr %rrcp, i32 1 acq_rel, align 4
+  call void @win_sess_unlock()
+  ret ptr %ref
+unlock_ret_new:
+  call void @win_sess_unlock()
+  ret ptr %ref
 lost_race:
-  %cl = call i32 @WinHttpCloseHandle(ptr %s)
-  ret ptr %prev
-ret_s:
-  ret ptr %s0
+  %want_ref3 = icmp ne i32 %add_ref, 0
+  br i1 %want_ref3, label %ref_lost, label %unlock_free_lost
+ref_lost:
+  %rcp2 = getelementptr %struct.WinHttpRef, ptr %r1, i64 0, i32 1
+  %prev2 = atomicrmw add ptr %rcp2, i32 1 acq_rel, align 4
+  call void @win_sess_unlock()
+  %cl_l1 = call i32 @WinHttpCloseHandle(ptr %s)
+  call void @lml_free(ptr %ref)
+  ret ptr %r1
+unlock_free_lost:
+  call void @win_sess_unlock()
+  %cl_l2 = call i32 @WinHttpCloseHandle(ptr %s)
+  call void @lml_free(ptr %ref)
+  ret ptr %r1
+ret_null:
+  ret ptr null
+}
+
+define dso_local ptr @lml_http_session_get(ptr %sess, ptr %user_agent_w) minsize optsize nounwind {
+entry:
+  %ref = call ptr @win_session_acquire(ptr %sess, ptr %user_agent_w, i32 0)
+  %ok = icmp ne ptr %ref, null
+  br i1 %ok, label %load_h, label %ret_null
+load_h:
+  %hp = getelementptr %struct.WinHttpRef, ptr %ref, i64 0, i32 0
+  %h = load ptr, ptr %hp, align 8
+  ret ptr %h
 ret_null:
   ret ptr null
 }
 
 define dso_local void @lml_http_session_close(ptr %sess) minsize optsize nounwind {
 entry:
+  %s_null = icmp eq ptr %sess, null
+  br i1 %s_null, label %done, label %lock_clear
+lock_clear:
   %hp = getelementptr %struct.LmlHttpSession, ptr %sess, i64 0, i32 0
-  %old = atomicrmw xchg ptr %hp, ptr null seq_cst, align 8
+  call void @win_sess_lock()
+  %old = load ptr, ptr %hp, align 8
+  store ptr null, ptr %hp, align 8
+  call void @win_sess_unlock()
   %has = icmp ne ptr %old, null
   br i1 %has, label %do_close, label %done
 do_close:
-  %r = call i32 @WinHttpCloseHandle(ptr %old)
+  call void @win_ref_release(ptr %old)
   br label %done
 done:
   ret void
 }
 
 ; Performs an HTTP or HTTPS request.
-; - sess: LmlHttpSession* (reused across calls)
+; - sess: LmlHttpSession* (reused across calls; pinned via refcount for request lifetime)
 ; - user_agent_w: UTF-16 User-Agent (or null for default)
 ; - verb_w: UTF-16 HTTP verb ("GET", "POST", etc.)
 ; - host_w: UTF-16 host name
@@ -91,12 +208,12 @@ done:
 ; - secure: non-zero for HTTPS (WINHTTP_FLAG_SECURE)
 ; - path_w: UTF-16 request path + query (e.g., "/v2/translate")
 ; - headers_w: optional UTF-16 CRLF-separated request headers (or null)
-; - req_body / req_len: optional request body bytes (null/0 if none)
+; - req_body / req_len: optional request body bytes (null/0 if none; negative req_len or null with >0 rejected)
 ; - recv_timeout_ms: receive timeout in ms (if <= 0, defaults to 30000)
 ; - out_body: LmlByteBuf* to append response bytes into
 ; - out_status: optional ptr to i32 HTTP status code
 ; - out_win_err: optional ptr to i32 Win32 error code on failure
-; Returns 1 if an HTTP response was received, 0 on transport error.
+; Returns 1 if an HTTP response was received, 0 on transport/parameter error.
 define dso_local i32 @lml_http_request(ptr %sess, ptr %user_agent_w, ptr %verb_w, ptr %host_w, i16 %port, i32 %secure, ptr %path_w, ptr %headers_w, ptr %req_body, i32 %req_len, i32 %recv_timeout_ms, ptr %out_body, ptr %out_status, ptr %out_win_err) minsize optsize nounwind {
 entry:
   %st = alloca i32, align 4
@@ -111,18 +228,42 @@ z_st:
   br label %chk_oe
 chk_oe:
   %has_oe = icmp ne ptr %out_win_err, null
-  br i1 %has_oe, label %z_oe, label %get_sess
+  br i1 %has_oe, label %z_oe, label %validate_args
 z_oe:
   store i32 0, ptr %out_win_err, align 4
-  br label %get_sess
+  br label %validate_args
+validate_args:
+  %neg_len = icmp slt i32 %req_len, 0
+  %pos_len = icmp sgt i32 %req_len, 0
+  %null_body = icmp eq ptr %req_body, null
+  %bad_body = and i1 %pos_len, %null_body
+  %null_s = icmp eq ptr %sess, null
+  %null_v = icmp eq ptr %verb_w, null
+  %null_h = icmp eq ptr %host_w, null
+  %null_p = icmp eq ptr %path_w, null
+  %null_ob = icmp eq ptr %out_body, null
+  %e0 = or i1 %neg_len, %bad_body
+  %e1 = or i1 %null_s, %null_v
+  %e2 = or i1 %null_h, %null_p
+  %e01 = or i1 %e0, %e1
+  %e23 = or i1 %e2, %null_ob
+  %bad_arg = or i1 %e01, %e23
+  br i1 %bad_arg, label %fail_param, label %get_sess
+fail_param:
+  br i1 %has_oe, label %st_param, label %ret0
+st_param:
+  store i32 87, ptr %out_win_err, align 4 ; ERROR_INVALID_PARAMETER
+  br label %ret0
 get_sess:
-  %hs = call ptr @lml_http_session_get(ptr %sess, ptr %user_agent_w)
-  %s_ok = icmp ne ptr %hs, null
+  %ref = call ptr @win_session_acquire(ptr %sess, ptr %user_agent_w, i32 1)
+  %s_ok = icmp ne ptr %ref, null
   br i1 %s_ok, label %connect, label %fail_le
 connect:
+  %rhp = getelementptr %struct.WinHttpRef, ptr %ref, i64 0, i32 0
+  %hs = load ptr, ptr %rhp, align 8
   %conn = call ptr @WinHttpConnect(ptr %hs, ptr %host_w, i16 zeroext %port, i32 0)
   %c_ok = icmp ne ptr %conn, null
-  br i1 %c_ok, label %open_req, label %fail_le
+  br i1 %c_ok, label %open_req, label %fail_le_pin
 open_req:
   %is_sec = icmp ne i32 %secure, 0
   ; WINHTTP_FLAG_SECURE = 0x00800000 (8388608)
@@ -146,7 +287,8 @@ add_hdr:
   %ah_ok = icmp ne i32 %ah, 0
   br i1 %ah_ok, label %send_req, label %fail_req
 send_req:
-  %sr = call i32 @WinHttpSendRequest(ptr %req, ptr null, i32 0, ptr %req_body, i32 %req_len, i32 %req_len, i64 0)
+  %send_ptr = select i1 %pos_len, ptr %req_body, ptr null
+  %sr = call i32 @WinHttpSendRequest(ptr %req, ptr null, i32 0, ptr %send_ptr, i32 %req_len, i32 %req_len, i64 0)
   %sr_ok = icmp ne i32 %sr, 0
   br i1 %sr_ok, label %recv_resp, label %fail_req
 recv_resp:
@@ -193,6 +335,7 @@ store_st:
 close_ok:
   %cr1 = call i32 @WinHttpCloseHandle(ptr %req)
   %cc1 = call i32 @WinHttpCloseHandle(ptr %conn)
+  call void @win_ref_release(ptr %ref)
   ret i32 1
 fail_oom:
   br i1 %has_oe, label %st_oom, label %cl_fr
@@ -208,6 +351,7 @@ st_er:
 cl_fr:
   %cr0 = call i32 @WinHttpCloseHandle(ptr %req)
   %cc0 = call i32 @WinHttpCloseHandle(ptr %conn)
+  call void @win_ref_release(ptr %ref)
   ret i32 0
 fail_conn:
   %le_c = call i32 @GetLastError()
@@ -217,9 +361,19 @@ st_ec:
   br label %cl_fc
 cl_fc:
   %cc2 = call i32 @WinHttpCloseHandle(ptr %conn)
+  call void @win_ref_release(ptr %ref)
   ret i32 0
+fail_le_pin:
+  %le_p = call i32 @GetLastError()
+  call void @win_ref_release(ptr %ref)
+  br i1 %has_oe, label %st_ep, label %ret0
+st_ep:
+  store i32 %le_p, ptr %out_win_err, align 4
+  br label %ret0
 fail_le:
-  %le_s = call i32 @GetLastError()
+  %le_s0 = call i32 @GetLastError()
+  %le_z = icmp eq i32 %le_s0, 0
+  %le_s = select i1 %le_z, i32 8, i32 %le_s0
   br i1 %has_oe, label %st_es, label %ret0
 st_es:
   store i32 %le_s, ptr %out_win_err, align 4

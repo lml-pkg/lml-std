@@ -38,54 +38,84 @@ entry:
 
 define dso_local i64 @lml_sys1(i32 %id, i64 %a1) minsize optsize nounwind {
 entry:
+  %ok = icmp ult i32 %id, 30
+  br i1 %ok, label %do_sys, label %enosys
+do_sys:
   %idx = zext i32 %id to i64
   %p = getelementptr [30 x i64], ptr @g_sys_nrs, i64 0, i64 %idx
   %nr = load i64, ptr %p, align 8
   %r = call i64 asm sideeffect "svc #0", "={x0},{x8},{x0},~{memory}"(i64 %nr, i64 %a1)
   ret i64 %r
+enosys:
+  ret i64 -38
 }
 
 define dso_local i64 @lml_sys2(i32 %id, i64 %a1, i64 %a2) minsize optsize nounwind {
 entry:
+  %ok = icmp ult i32 %id, 30
+  br i1 %ok, label %do_sys, label %enosys
+do_sys:
   %idx = zext i32 %id to i64
   %p = getelementptr [30 x i64], ptr @g_sys_nrs, i64 0, i64 %idx
   %nr = load i64, ptr %p, align 8
   %r = call i64 asm sideeffect "svc #0", "={x0},{x8},{x0},{x1},~{memory}"(i64 %nr, i64 %a1, i64 %a2)
   ret i64 %r
+enosys:
+  ret i64 -38
 }
 
 define dso_local i64 @lml_sys3(i32 %id, i64 %a1, i64 %a2, i64 %a3) minsize optsize nounwind {
 entry:
+  %ok = icmp ult i32 %id, 30
+  br i1 %ok, label %do_sys, label %enosys
+do_sys:
   %idx = zext i32 %id to i64
   %p = getelementptr [30 x i64], ptr @g_sys_nrs, i64 0, i64 %idx
   %nr = load i64, ptr %p, align 8
   %r = call i64 asm sideeffect "svc #0", "={x0},{x8},{x0},{x1},{x2},~{memory}"(i64 %nr, i64 %a1, i64 %a2, i64 %a3)
   ret i64 %r
+enosys:
+  ret i64 -38
 }
 
 define dso_local i64 @lml_sys4(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4) minsize optsize nounwind {
 entry:
+  %ok = icmp ult i32 %id, 30
+  br i1 %ok, label %do_sys, label %enosys
+do_sys:
   %idx = zext i32 %id to i64
   %p = getelementptr [30 x i64], ptr @g_sys_nrs, i64 0, i64 %idx
   %nr = load i64, ptr %p, align 8
   %r = call i64 asm sideeffect "svc #0", "={x0},{x8},{x0},{x1},{x2},{x3},~{memory}"(i64 %nr, i64 %a1, i64 %a2, i64 %a3, i64 %a4)
   ret i64 %r
+enosys:
+  ret i64 -38
 }
 
 define dso_local i64 @lml_sys5(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5) minsize optsize nounwind {
 entry:
+  %ok = icmp ult i32 %id, 30
+  br i1 %ok, label %do_sys, label %enosys
+do_sys:
   %idx = zext i32 %id to i64
   %p = getelementptr [30 x i64], ptr @g_sys_nrs, i64 0, i64 %idx
   %nr = load i64, ptr %p, align 8
   %r = call i64 asm sideeffect "svc #0", "={x0},{x8},{x0},{x1},{x2},{x3},{x4},~{memory}"(i64 %nr, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5)
   ret i64 %r
+enosys:
+  ret i64 -38
 }
 
 define dso_local i64 @lml_sys6(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5, i64 %a6) minsize optsize nounwind {
 entry:
+  %ok = icmp ult i32 %id, 30
+  br i1 %ok, label %do_sys, label %enosys
+do_sys:
   %idx = zext i32 %id to i64
   %p = getelementptr [30 x i64], ptr @g_sys_nrs, i64 0, i64 %idx
   %nr = load i64, ptr %p, align 8
   %r = call i64 asm sideeffect "svc #0", "={x0},{x8},{x0},{x1},{x2},{x3},{x4},{x5},~{memory}"(i64 %nr, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5, i64 %a6)
   ret i64 %r
+enosys:
+  ret i64 -38
 }

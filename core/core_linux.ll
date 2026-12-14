@@ -62,11 +62,30 @@ entry:
 
 define internal void @heap_lock() minsize optsize nounwind {
 entry:
-  br label %spin
-spin:
+  br label %try_lock
+try_lock:
+  %spins = phi i32 [ 0, %entry ], [ %spins_n, %wait_done ]
   %res = cmpxchg ptr @g_heap_lock, i32 0, i32 1 acquire monotonic
   %ok = extractvalue { i32, i1 } %res, 1
-  br i1 %ok, label %done, label %spin
+  br i1 %ok, label %done, label %spin_wait
+spin_wait:
+  %w = phi i32 [ %spins, %try_lock ], [ %w1, %spin_cont ]
+  %w1 = add i32 %w, 1
+  %need_yield = icmp uge i32 %w1, 64
+  br i1 %need_yield, label %do_yield, label %spin_read
+spin_read:
+  %v = load atomic i32, ptr @g_heap_lock monotonic, align 4
+  %free = icmp eq i32 %v, 0
+  br i1 %free, label %wait_done, label %spin_cont
+spin_cont:
+  br label %spin_wait
+do_yield:
+  ; sys id 25 = sched_yield
+  %yr = call i64 @lml_sys1(i32 25, i64 0)
+  br label %wait_done
+wait_done:
+  %spins_n = phi i32 [ %w1, %spin_read ], [ 0, %do_yield ]
+  br label %try_lock
 done:
   ret void
 }
@@ -74,6 +93,45 @@ done:
 define internal void @heap_unlock() minsize optsize nounwind {
 entry:
   store atomic i32 0, ptr @g_heap_lock release, align 4
+  ret void
+}
+
+; Carve remaining arena bytes (>= 48) into slab freelists while holding @heap_lock.
+define internal void @recycle_arena_locked() minsize optsize nounwind {
+entry:
+  %cur0 = load ptr, ptr @g_arena_cur, align 8
+  %rem0 = load i64, ptr @g_arena_rem, align 8
+  store ptr null, ptr @g_arena_cur, align 8
+  store i64 0, ptr @g_arena_rem, align 8
+  br label %outer
+outer:
+  %cur = phi ptr [ %cur0, %entry ], [ %cur_next, %push_blk ]
+  %rem = phi i64 [ %rem0, %entry ], [ %rem_next, %push_blk ]
+  %enough = icmp uge i64 %rem, 48
+  br i1 %enough, label %bkt_loop, label %done
+bkt_loop:
+  %k = phi i64 [ 6, %outer ], [ %k_prev, %bkt_next ]
+  %sp = getelementptr [7 x i64], ptr @g_bucket_sz, i64 0, i64 %k
+  %bsz = load i64, ptr %sp, align 8
+  %blk_sz = add i64 %bsz, 16
+  %fits = icmp uge i64 %rem, %blk_sz
+  br i1 %fits, label %push_blk, label %bkt_next
+bkt_next:
+  %k_prev = sub i64 %k, 1
+  br label %bkt_loop
+push_blk:
+  store i64 %bsz, ptr %cur, align 8
+  %tp = getelementptr i8, ptr %cur, i64 8
+  store i64 %k, ptr %tp, align 8
+  %pay = getelementptr i8, ptr %cur, i64 16
+  %hp = getelementptr [7 x ptr], ptr @g_free_heads, i64 0, i64 %k
+  %old_h = load ptr, ptr %hp, align 8
+  store ptr %old_h, ptr %pay, align 8
+  store ptr %pay, ptr %hp, align 8
+  %cur_next = getelementptr i8, ptr %cur, i64 %blk_sz
+  %rem_next = sub i64 %rem, %blk_sz
+  br label %outer
+done:
   ret void
 }
 
@@ -162,13 +220,34 @@ carve_arena:
   br i1 %fits, label %take_chunk, label %new_arena
 
 new_arena:
+  ; Unlock before mmap so contending threads are not blocked across syscalls.
+  call void @heap_unlock()
   %chunk = call ptr @sys_mmap_anon(i64 65536)
   %cn = icmp eq ptr %chunk, null
-  br i1 %cn, label %unlock_null, label %save_arena
-save_arena:
-  store ptr %chunk, ptr @g_arena_cur, align 8
-  store i64 65536, ptr @g_arena_rem, align 8
-  br label %take_chunk
+  br i1 %cn, label %ret_null, label %relock_arena
+relock_arena:
+  call void @heap_lock()
+  %rem_re = load i64, ptr @g_arena_rem, align 8
+  %fits_re = icmp uge i64 %rem_re, %need
+  br i1 %fits_re, label %take_existing_unmap, label %install_chunk
+take_existing_unmap:
+  %cur_re = load ptr, ptr @g_arena_cur, align 8
+  %cur_re_n = getelementptr i8, ptr %cur_re, i64 %need
+  %rem_re_n = sub i64 %rem_re, %need
+  store ptr %cur_re_n, ptr @g_arena_cur, align 8
+  store i64 %rem_re_n, ptr @g_arena_rem, align 8
+  call void @heap_unlock()
+  %ci = ptrtoint ptr %chunk to i64
+  %ur = call i64 @lml_sys2(i32 4, i64 %ci, i64 65536) ; munmap redundant chunk
+  br label %init_slab
+install_chunk:
+  call void @recycle_arena_locked()
+  %chunk_n = getelementptr i8, ptr %chunk, i64 %need
+  %chunk_rem = sub i64 65536, %need
+  store ptr %chunk_n, ptr @g_arena_cur, align 8
+  store i64 %chunk_rem, ptr @g_arena_rem, align 8
+  call void @heap_unlock()
+  br label %init_slab
 
 take_chunk:
   %cur = load ptr, ptr @g_arena_cur, align 8
@@ -178,15 +257,16 @@ take_chunk:
   store ptr %cur_n, ptr @g_arena_cur, align 8
   store i64 %rem_n, ptr @g_arena_rem, align 8
   call void @heap_unlock()
-  store i64 %psz2, ptr %cur, align 8
-  %tp2 = getelementptr i8, ptr %cur, i64 8
+  br label %init_slab
+
+init_slab:
+  %slab_hdr = phi ptr [ %cur, %take_chunk ], [ %cur_re, %take_existing_unmap ], [ %chunk, %install_chunk ]
+  store i64 %psz2, ptr %slab_hdr, align 8
+  %tp2 = getelementptr i8, ptr %slab_hdr, i64 8
   store i64 %b64, ptr %tp2, align 8
-  %pay2 = getelementptr i8, ptr %cur, i64 16
+  %pay2 = getelementptr i8, ptr %slab_hdr, i64 16
   ret ptr %pay2
 
-unlock_null:
-  call void @heap_unlock()
-  br label %ret_null
 ret_null:
   ret ptr null
 }

@@ -31,11 +31,22 @@ entry:
   %bad_sz = icmp slt i64 %size, 0
   br i1 %bad_sz, label %oom, label %chk_align
 chk_align:
-  %min_a = icmp ult i64 %align, 16
-  %a0 = select i1 %min_a, i64 16, i64 %align
-  %max_a = icmp ugt i64 %a0, 64
-  %a = select i1 %max_a, i64 64, i64 %a0
+  ; Reject negative, > 1 GiB, or non-power-of-two alignments; 0 defaults to 16.
+  %is_a0 = icmp eq i64 %align, 0
+  %a_in = select i1 %is_a0, i64 16, i64 %align
+  %a_neg = icmp slt i64 %a_in, 1
+  %a_huge = icmp sgt i64 %a_in, 1073741824 ; 1 GiB max alignment
+  %a_m1 = sub i64 %a_in, 1
+  %a_and = and i64 %a_in, %a_m1
+  %not_pow2 = icmp ne i64 %a_and, 0
+  %bad_a0 = or i1 %a_neg, %a_huge
+  %bad_a = or i1 %bad_a0, %not_pow2
+  br i1 %bad_a, label %oom, label %norm_align
+norm_align:
+  %min_a = icmp ult i64 %a_in, 16
+  %a = select i1 %min_a, i64 16, i64 %a_in
   %am1 = sub i64 %a, 1
+  %not_am1 = xor i64 %am1, -1
   %f0 = getelementptr %struct.LmlArena, ptr %arena, i64 0, i32 0
   %cur = load ptr, ptr %f0, align 8
   %has_cur = icmp ne ptr %cur, null
@@ -45,18 +56,22 @@ try_cur:
   %sz_p = getelementptr %struct.LmlArenaBlock, ptr %cur, i64 0, i32 1
   %used = load i64, ptr %used_p, align 8
   %bsz = load i64, ptr %sz_p, align 8
-  %u1 = add i64 %used, %am1
-  %not_am1 = xor i64 %am1, -1
-  %aligned_u = and i64 %u1, %not_am1
+  %cur_base = getelementptr i8, ptr %cur, i64 64
+  %base_i = ptrtoint ptr %cur_base to i64
+  %cur_i = add i64 %base_i, %used
+  %cur_p = add i64 %cur_i, %am1
+  %aln_i = and i64 %cur_p, %not_am1
+  %no_wrap0 = icmp uge i64 %aln_i, %cur_i
+  %aligned_u = sub i64 %aln_i, %base_i
   %end_u = add i64 %aligned_u, %size
-  %no_wrap = icmp uge i64 %end_u, %aligned_u
+  %no_wrap1 = icmp uge i64 %end_u, %aligned_u
   %le_cap = icmp ule i64 %end_u, %bsz
-  %fits = and i1 %no_wrap, %le_cap
+  %nw = and i1 %no_wrap0, %no_wrap1
+  %fits = and i1 %nw, %le_cap
   br i1 %fits, label %bump_cur, label %need_blk
 bump_cur:
   store i64 %end_u, ptr %used_p, align 8
-  %pay_off = add i64 64, %aligned_u
-  %res = getelementptr i8, ptr %cur, i64 %pay_off
+  %res = getelementptr i8, ptr %cur_base, i64 %aligned_u
   ret ptr %res
 
 need_blk:
@@ -70,7 +85,17 @@ fl_loop:
 fl_chk:
   %fsz_p = getelementptr %struct.LmlArenaBlock, ptr %blk, i64 0, i32 1
   %fsz = load i64, ptr %fsz_p, align 8
-  %ffits = icmp ule i64 %size, %fsz
+  %fbase = getelementptr i8, ptr %blk, i64 64
+  %fbase_i = ptrtoint ptr %fbase to i64
+  %fbase_p = add i64 %fbase_i, %am1
+  %faln_i = and i64 %fbase_p, %not_am1
+  %fnw0 = icmp uge i64 %faln_i, %fbase_i
+  %fpad = sub i64 %faln_i, %fbase_i
+  %fend = add i64 %fpad, %size
+  %fnw1 = icmp uge i64 %fend, %fpad
+  %fle = icmp ule i64 %fend, %fsz
+  %fnw = and i1 %fnw0, %fnw1
+  %ffits = and i1 %fnw, %fle
   br i1 %ffits, label %fl_take, label %fl_next
 fl_next:
   %next_pp = getelementptr %struct.LmlArenaBlock, ptr %blk, i64 0, i32 0
@@ -81,9 +106,9 @@ fl_take:
   store ptr %fl_nxt, ptr %prev_pp, align 8
   store ptr %cur, ptr %fl_nxt_p, align 8
   %fu_p = getelementptr %struct.LmlArenaBlock, ptr %blk, i64 0, i32 2
-  store i64 %size, ptr %fu_p, align 8
+  store i64 %fend, ptr %fu_p, align 8
   store ptr %blk, ptr %f0, align 8
-  %fres = getelementptr i8, ptr %blk, i64 64
+  %fres = getelementptr i8, ptr %fbase, i64 %fpad
   ret ptr %fres
 
 alloc_new:
@@ -91,17 +116,26 @@ alloc_new:
   %def_sz = load i64, ptr %f2, align 8
   %bigger = icmp ugt i64 %size, %def_sz
   %want_pay = select i1 %bigger, i64 %size, i64 %def_sz
+  %need_ba = icmp ugt i64 %a, 64
+  %blk_align = select i1 %need_ba, i64 %a, i64 64
   %too_big = icmp ugt i64 %want_pay, 4611686018427387904 ; 2^62
   br i1 %too_big, label %oom, label %do_alloc
 do_alloc:
-  %alloc_tot = add i64 %want_pay, 128 ; up to 63B alignment pad + 64B header
+  ; Reserve 64B header + blk_align alignment slack so payload is blk_align-aligned
+  ; and header sits at payload - 64 (always 64B-aligned since blk_align >= 64).
+  %alloc0 = add i64 %want_pay, 64
+  %alloc_tot = add i64 %alloc0, %blk_align
   %raw = call ptr @lml_alloc_zero(i64 %alloc_tot)
   %ok = icmp ne ptr %raw, null
   br i1 %ok, label %init_new, label %oom
 init_new:
   %raw_i = ptrtoint ptr %raw to i64
-  %raw_p = add i64 %raw_i, 63
-  %hdr_i = and i64 %raw_p, -64
+  %ba_m1 = sub i64 %blk_align, 1
+  %not_bam1 = xor i64 %ba_m1, -1
+  %raw_h = add i64 %raw_i, 64
+  %raw_p = add i64 %raw_h, %ba_m1
+  %pay_i = and i64 %raw_p, %not_bam1
+  %hdr_i = sub i64 %pay_i, 64
   %hdr_off = sub i64 %hdr_i, %raw_i
   %nblk = getelementptr i8, ptr %raw, i64 %hdr_off
   %np0 = getelementptr %struct.LmlArenaBlock, ptr %nblk, i64 0, i32 0

@@ -1,6 +1,6 @@
 # lml Standard Library ABI & Coding Conventions
 
-This document defines the binary interface, struct layouts, target-aware manifest schema, and LLVM IR authoring rules shared across `lml-pkg/lml-std` packages and projects built with `lml-pkg/lml`.
+This document defines the binary interface, struct layouts, target-aware manifest schema, Linux syscall dispatch table, and LLVM IR authoring rules shared across `lml-pkg/lml-std` packages and projects built with `lml-pkg/lml`.
 
 ## Targets & Linking Contract
 
@@ -10,27 +10,102 @@ Portable `.ll` modules omit hardcoded `target datalayout` and `target triple` he
 |---|---|---|---|---|
 | `windows-x64` | `x86_64-pc-windows-msvc` | `lld-link /MACHINE:X64 /NODEFAULTLIB` | Win32 system DLLs only (`KERNEL32.dll` minimum) | `llvm-readobj --coff-imports` rejects `ucrt*`, `vcruntime*`, `msvcrt*`, `api-ms-win-crt*` |
 | `windows-arm64` | `aarch64-pc-windows-msvc` | `lld-link /MACHINE:ARM64 /NODEFAULTLIB` | Win32 system DLLs only (`KERNEL32.dll` minimum) | `llvm-readobj --coff-imports` rejects `ucrt*`, `vcruntime*`, `msvcrt*`, `api-ms-win-crt*` |
-| `linux-x64` | `x86_64-unknown-linux-gnu` | `ld.lld -static` | Direct Linux kernel `syscall` (zero libc, zero dynamic loader) | `llvm-readobj --needed-libs` rejects `libc.`, `libstdc++`, `libgcc`, `ld-linux` |
-| `linux-arm64` | `aarch64-unknown-linux-gnu` | `ld.lld -static` | Direct Linux kernel `svc #0` (zero libc, zero dynamic loader) | `llvm-readobj --needed-libs` rejects `libc.`, `libstdc++`, `libgcc`, `ld-linux` |
+| `linux-x64` | `x86_64-unknown-linux-gnu` | `ld.lld -static` (or dynamic `clang` when `allowCrt: true` / `libs` is used) | Direct Linux kernel `syscall` (zero libc, zero dynamic loader); `lml/http` links OpenSSL dynamically (`allowCrt: true`) | `llvm-readobj --needed-libs` rejects `libc.`, `libstdc++`, `libgcc`, `ld-linux` |
+| `linux-arm64` | `aarch64-unknown-linux-gnu` | `ld.lld -static` (or dynamic `clang` when `allowCrt: true` / `libs` is used) | Direct Linux kernel `svc #0` (zero libc, zero dynamic loader); `lml/http` links OpenSSL dynamically (`allowCrt: true`) | `llvm-readobj --needed-libs` rejects `libc.`, `libstdc++`, `libgcc`, `ld-linux` |
 | `macos-arm64` | `arm64-apple-macos11` | `clang -nostdlib -lSystem` | `/usr/lib/libSystem.B.dylib` only (zero `libc++`) | `otool -L` rejects `libc++`, `libstdc++`, `libgcc`, `/opt/homebrew`, `/usr/local` |
 | `macos-x64` | `x86_64-apple-macos11` | `clang -nostdlib -lSystem` | `/usr/lib/libSystem.B.dylib` only (zero `libc++`) | `otool -L` rejects `libc++`, `libstdc++`, `libgcc`, `/opt/homebrew`, `/usr/local` |
 
 - **Runtime intrinsics**: `lml/core` provides `no-builtins` `@memset`, `@memcpy`, `@memmove` kept alive via `@llvm.compiler.used`, plus per-OS/arch backends:
-  - Windows: `core_win.ll` (`@_fltused`, `Heap*`, `WriteFile`, `LCMapStringW`) + `core_win_x64.ll` / `core_win_arm64.ll` (arch-specific `__chkstk` stack probe).
-  - Linux: `core_linux.ll` (thread-safe slab + `mmap` heap, startup `argc`/`argv`/`envp`) + `core_linux_x64.ll` / `core_linux_arm64.ll` (unified `@lml_sys1..6`).
-  - macOS: `core_macos.ll` (`libSystem.B.dylib` `calloc`/`realloc`/`free`, `write`, `_exit`) + `core_macos_arm64.ll` / `core_macos_x64.ll`.
+  - Windows: `core_win.ll` (`@_fltused`, `Heap*`, partial-write-safe `WriteFile`, `LCMapStringW`) + `core_win_x64.ll` / `core_win_arm64.ll` (arch-specific `__chkstk` stack probe).
+  - Linux: `core_linux.ll` (thread-safe TTAS+yield slab + `mmap` heap, startup `argc`/`argv`/`envp`) + `core_linux_x64.ll` / `core_linux_arm64.ll` (unified bounds-checked `@lml_sys1..6`, `@lml_sys_o_directory() -> i32`).
+  - macOS: `core_macos.ll` (`libSystem.B.dylib` `calloc`/`realloc`/`free`, `write`, `_exit`) + `core_macos_arm64.ll` / `core_macos_x64.ll` (`@lml_macos_stat` unifying `stat`/`stat$INODE64` 64-bit inode layout).
 - **Allocator contract**: `@lml_alloc_zero` always returns zero-initialized memory; `@lml_realloc` preserves existing bytes up to `min(old, new)` and leaves newly grown bytes uninitialized across Windows, Linux, and macOS.
-- **No `powf` / `sinf` / `floorf`**: Use `lml/core` CRT-free math helpers (`@lml_floor_i32`, `@lml_ceil_i32`, `@lml_round_i32`, `@lml_fclamp`, etc.) and hardware-lowered LLVM intrinsics (`@llvm.sqrt.f32`, `@llvm.fabs.f32`).
+- **No CRT `libm` dependency**: Use `lml/math` pure-IR IEEE-754 f64/f32 `libm` (`@lml_sin`, `@lml_cos`, `@lml_tan`, `@lml_exp`, `@lml_log`, `@lml_pow`, `@lml_cbrt`, `@lml_hypot`, `@lml_atan`, `@lml_erf`, `@lml_fmod`, `@lml_sinf`, `@lml_cosf`, `@lml_expf`, `@lml_logf`, binary16 half-float & sRGB helpers), `lml/core` helpers (`@lml_floor_i32`, `@lml_ceil_i32`, `@lml_round_i32`, `@lml_fclamp`), and hardware-lowered LLVM intrinsics (`@llvm.sqrt.*`, `@llvm.fabs.*`).
 
-## LLVM 20+ Compatibility Rules (Checked by `lml lint`)
+## Packages Overview
+
+| Package | Platforms | Runtime / Notes |
+|---|---|---|
+| `lml/core` | `windows`, `linux`, `macos` | Zero-CRT heap, arena, `LmlByteBuf`, fmt, hash, PCG32 RNG, UTF-8/UTF-16, syscalls |
+| `lml/math` | `windows`, `linux`, `macos` | Pure-IR IEEE-754 f64/f32 `libm`, binary16 half-float, sRGB helpers |
+| `lml/compress` | `windows`, `linux`, `macos` | CRC32 (`.rodata` table), Adler-32, RFC 1951 DEFLATE inflate/deflate, zlib, capped gzip |
+| `lml/json` | `windows`, `linux`, `macos` | Streaming RFC 8259 JSON parser & escaper |
+| `lml/fs` | `windows`, `linux`, `macos` | Filesystem, atomic write (`.tmp.<pid>.<seq>`, `O_EXCL|O_NOFOLLOW`), streaming FD I/O, env vars, standard dirs |
+| `lml/thread` | `linux-x86_64` | Zero-libc `clone` threads, futex wait/wake, monotonic clock, CPU count, `ParallelFor` / `ParallelFor2D` pool |
+| `lml/http` | `windows`, `linux` | Thread-safe refcount-pinned HTTP/HTTPS client (`winhttp.lib` on Windows; dynamic OpenSSL 3 + POSIX sockets on Linux) |
+| `lml/test` | `windows`, `linux`, `macos` | Console unit test harness |
+
+## LLVM 18–23 Compatibility Rules (Checked by `lml lint`)
 
 1. **Exact `float` literals**: Every `float` constant must be either an exact dyadic decimal (`0.0`, `1.0`, `5.000000e-01`, `1.250000e+00`, integers) or an exact IEEE-754 hex double literal (`0x...`) whose lower 29 bits are zero.
 2. **Entry-block `alloca` only**: All `alloca` instructions must appear in the function's `entry:` basic block.
+3. **Attributes**: Every `define` must specify `nounwind`. Prefer `memory(read)` / `memory(none)` over deprecated `readonly` / `readnone`.
 
 ## Shared Struct Layouts (LP64 / LLP64 — identical across all 6 targets)
 
 | Package | Type | Definition | Size |
 |---|---|---|---|
 | `lml/core` | `%struct.LmlByteBuf` | `{ ptr, i32, i32 }` (`data`, `len`, `cap`) | 16 B |
+| `lml/core` | `%struct.LmlArena` | `{ ptr, ptr, i64, i64 }` (`cur`, `free_list`, `block_size`, `total_alloc`) | 32 B |
+| `lml/core` | `%struct.LmlRng` | `{ i64, i64 }` (`state`, `inc`) | 16 B |
 | `lml/json` | `%struct.LmlJsonCursor` | `{ ptr, i32, i32 }` (`data`, `len`, `pos`) | 16 B |
-| `lml/http` | `%struct.LmlHttpSession` | `{ ptr }` (atomic `HINTERNET` on Windows; `SSL_CTX*` on Linux) | 8 B |
+| `lml/thread` | `%struct.LmlThread` | `{ ptr, i64, i32, i32 }` (`stack_base`, `stack_size`, `ctid_futex`, `ptid`) | 24 B |
+| `lml/http` | `%struct.LmlHttpSession` | `{ ptr }` (refcount-pinned session wrapper on Windows & Linux) | 8 B |
+
+## Core Bounded Slice Parsers (`lml/core`, `core/fmt.ll`)
+
+For non-NUL-terminated binary slices `(ptr %s, i64 %len)`, use the bounded parsers:
+
+```llvm
+declare i32 @lml_parse_i64_n(ptr %s, i64 %len, ptr %out_end, ptr %out_val)
+declare i32 @lml_parse_f64_n(ptr %s, i64 %len, ptr %out_end, ptr %out_val)
+```
+
+- Never reads at or past `%s + %len`; returns `0` if `%s == null` or `%len <= 0`.
+- Skips leading ASCII whitespace (` `, `\t`, `\n`, `\r`) strictly within `[%s, %s + %len)`.
+- `@lml_parse_i64` / `@lml_parse_i64_n`: strict signed 64-bit overflow check (`INT64_MIN..INT64_MAX`, returns `0` on overflow).
+- `@lml_parse_f64` / `@lml_parse_f64_n`: preserves IEEE-754 subnormals down to `5e-324` (`0x0000000000000001`), and accepts case-insensitive `NaN`, `Inf`, and `Infinity` with optional `+`/`-` sign.
+
+## Cross-Platform Streaming File Descriptor API (`lml/fs`)
+
+Available identically on Windows (`fs_win.ll`), Linux (`fs_linux.ll`), and macOS (`fs_macos.ll`):
+
+```llvm
+declare i64 @lml_fs_open(ptr %path, i32 %flags, i32 %mode)
+declare i64 @lml_fs_read(i64 %fd, ptr %buf, i64 %len)
+declare i64 @lml_fs_write(i64 %fd, ptr %buf, i64 %len)
+declare i64 @lml_fs_seek(i64 %fd, i64 %offset, i32 %whence)
+declare i32 @lml_fs_close(i64 %fd)
+```
+
+- `%flags`: strictly `0` (read-only), `1` (write/create/trunc), `2` (read-write/create), `3` (write/create/append); any other value returns `-22` (`-EINVAL`). Handles are opened non-inheritable (`O_CLOEXEC` on Linux/macOS, `bInheritHandle = FALSE` on Windows).
+- `%whence`: strictly `0` (`SEEK_SET`), `1` (`SEEK_CUR`), `2` (`SEEK_END`); any other value returns `-22` (`-EINVAL`).
+- Returns non-negative handle/fd or byte count on success, or negative `-errno` on failure. On a zero-byte write, `@lml_fs_write` returns partial progress `%off` if `%off > 0`, or `-5` (`-EIO`) if `%off == 0`.
+
+## Linux Syscall Table (`lml/core`, Indices `0..29`)
+
+`@lml_sys1..6(i32 %id, i64 ...)` bounds-checks `%id < 30` (unsigned) and returns `-38` (`-ENOSYS`) for out-of-range IDs. `@lml_sys_o_directory() -> i32` returns `65536` (`0200000`) on `x86_64` and `16384` (`040000`) on `aarch64` (`O_NOFOLLOW` is `O_DIRECTORY << 1` on both).
+
+| ID | Syscall | `x86_64` | `aarch64` | ID | Syscall | `x86_64` | `aarch64` |
+|---:|---|---:|---:|---:|---|---:|---:|
+| 0 | `read` | 0 | 63 | 15 | `unlinkat` | 263 | 35 |
+| 1 | `write` | 1 | 64 | 16 | `dup3` | 292 | 24 |
+| 2 | `close` | 3 | 57 | 17 | `pipe2` | 293 | 59 |
+| 3 | `mmap` | 9 | 222 | 18 | `renameat2` | 316 | 276 |
+| 4 | `munmap` | 11 | 215 | 19 | `statx` | 332 | 291 |
+| 5 | `mremap` | 25 | 216 | 20 | `fchmod` | 91 | 52 |
+| 6 | `clone` | 56 | 220 | 21 | `readlinkat` | 267 | 78 |
+| 7 | `execve` | 59 | 221 | 22 | `geteuid` | 107 | 175 |
+| 8 | `wait4` | 61 | 260 | 23 | `lseek` | 8 | 62 |
+| 9 | `getcwd` | 79 | 17 | 24 | `mprotect` | 10 | 226 |
+| 10 | `chdir` | 80 | 49 | 25 | `sched_yield` | 24 | 124 |
+| 11 | `getdents64` | 217 | 61 | 26 | `futex` | 202 | 98 |
+| 12 | `exit_group` | 231 | 94 | 27 | `sched_getaffinity` | 204 | 123 |
+| 13 | `openat` | 257 | 56 | 28 | `clock_gettime` | 228 | 113 |
+| 14 | `mkdirat` | 258 | 34 | 29 | `nanosleep` | 35 | 101 |
+
+## Thread Pool Concurrency Contract (`lml/thread`)
+
+- `@lml_parallel_for` / `@lml_parallel_for_2d` use unsigned offset arithmetic (`total = (u64)end - (u64)start`) and `i64` 2D tile coordinates to prevent signed overflow near `INT64_MAX` / `INT32_MAX`.
+- Nested `@lml_parallel_for` calls from worker threads preserve the calling worker's `thread_id` (`1..N-1`); nested calls from the active outer caller preserve `thread_id = 0`.
+- Concurrent calls from distinct external OS threads serialize cleanly via the pool futex mutex so `thread_id = 0` is never shared concurrently.

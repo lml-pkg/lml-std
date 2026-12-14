@@ -504,7 +504,7 @@ compute:
   %e0 = lshr i32 %b0, 23
   %e0m = and i32 %e0, 255
   %sub = icmp eq i32 %e0m, 0
-  ; Multiply subnormal by 2^25 (0x41800000 in f32 = 33554432.0)
+  ; Multiply subnormal by 2^25 (0x4c000000 in f32 = 33554432.0)
   %xs = fmul float %x, 33554432.0
   %bs = bitcast float %xs to i32
   %b = select i1 %sub, i32 %bs, i32 %b0

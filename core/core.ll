@@ -192,8 +192,14 @@ ret0:
 
 define dso_local i32 @lml_buf_push_bytes(ptr %buf, ptr %src, i32 %n) minsize optsize nounwind {
 entry:
-  %empty = icmp sle i32 %n, 0
-  br i1 %empty, label %ret1, label %res
+  %neg = icmp slt i32 %n, 0
+  br i1 %neg, label %ret0, label %chk_zero
+chk_zero:
+  %empty = icmp eq i32 %n, 0
+  br i1 %empty, label %ret1, label %chk_src
+chk_src:
+  %src_null = icmp eq ptr %src, null
+  br i1 %src_null, label %ret0, label %res
 res:
   %ok = call i32 @lml_buf_reserve(ptr %buf, i32 %n)
   %fail = icmp eq i32 %ok, 0
@@ -328,6 +334,22 @@ define dso_local i32 @lml_iclamp(i32 %v, i32 %lo, i32 %hi) minsize optsize nounw
 }
 
 define dso_local i32 @lml_floor_i32(float %x) minsize optsize nounwind {
+entry:
+  %is_nan = fcmp uno float %x, %x
+  br i1 %is_nan, label %ret_zero, label %chk_lo
+ret_zero:
+  ret i32 0
+chk_lo:
+  %le_min = fcmp ole float %x, -2147483648.0
+  br i1 %le_min, label %ret_min, label %chk_hi
+ret_min:
+  ret i32 -2147483648
+chk_hi:
+  %ge_max = fcmp oge float %x, 2147483648.0
+  br i1 %ge_max, label %ret_max, label %do_floor
+ret_max:
+  ret i32 2147483647
+do_floor:
   %ti = fptosi float %x to i32
   %tf = sitofp i32 %ti to float
   %gt = fcmp ogt float %tf, %x
@@ -337,6 +359,22 @@ define dso_local i32 @lml_floor_i32(float %x) minsize optsize nounwind {
 }
 
 define dso_local i32 @lml_ceil_i32(float %x) minsize optsize nounwind {
+entry:
+  %is_nan = fcmp uno float %x, %x
+  br i1 %is_nan, label %ret_zero, label %chk_lo
+ret_zero:
+  ret i32 0
+chk_lo:
+  %le_min = fcmp ole float %x, -2147483648.0
+  br i1 %le_min, label %ret_min, label %chk_hi
+ret_min:
+  ret i32 -2147483648
+chk_hi:
+  %ge_max = fcmp oge float %x, 2147483648.0
+  br i1 %ge_max, label %ret_max, label %do_ceil
+ret_max:
+  ret i32 2147483647
+do_ceil:
   %ti = fptosi float %x to i32
   %tf = sitofp i32 %ti to float
   %lt = fcmp olt float %tf, %x
@@ -346,10 +384,32 @@ define dso_local i32 @lml_ceil_i32(float %x) minsize optsize nounwind {
 }
 
 define dso_local i32 @lml_round_i32(float %x) minsize optsize nounwind {
-  %neg = fcmp olt float %x, 0.0
-  %half = select i1 %neg, float -5.000000e-01, float 5.000000e-01
-  %s = fadd float %x, %half
-  %r = fptosi float %s to i32
+entry:
+  %is_nan = fcmp uno float %x, %x
+  br i1 %is_nan, label %ret_zero, label %chk_lo
+ret_zero:
+  ret i32 0
+chk_lo:
+  %le_min = fcmp ole float %x, -2147483648.0
+  br i1 %le_min, label %ret_min, label %chk_hi
+ret_min:
+  ret i32 -2147483648
+chk_hi:
+  %ge_max = fcmp oge float %x, 2147483648.0
+  br i1 %ge_max, label %ret_max, label %do_round
+ret_max:
+  ret i32 2147483647
+do_round:
+  ; Exact fractional comparison avoids 0.49999997f + 0.5f == 1.0f and
+  ; odd-integer + 0.5f rounding errors in [2^23, 2^24).
+  %ti = fptosi float %x to i32
+  %tf = sitofp i32 %ti to float
+  %frac = fsub float %x, %tf
+  %up = fcmp oge float %frac, 5.000000e-01
+  %dn = fcmp ole float %frac, -5.000000e-01
+  %a1 = select i1 %up, i32 1, i32 0
+  %adj = select i1 %dn, i32 -1, i32 %a1
+  %r = add i32 %ti, %adj
   ret i32 %r
 }
 
@@ -1064,39 +1124,59 @@ non_blank:
 
 define dso_local i32 @lml_wstr_find_icase(ptr %haystack, ptr %needle) minsize optsize nounwind {
 entry:
-  %hbuf = alloca [128 x i16], align 2
-  %nbuf = alloca [128 x i16], align 2
+  %hstk = alloca [128 x i16], align 2
+  %nstk = alloca [128 x i16], align 2
   %hlen0 = call i32 @lml_wstr_len(ptr %haystack)
   %nlen0 = call i32 @lml_wstr_len(ptr %needle)
   %n_empty = icmp eq i32 %nlen0, 0
-  br i1 %n_empty, label %ret_zero, label %clamp
+  br i1 %n_empty, label %ret_zero, label %chk_len
 ret_zero:
   ret i32 0
-clamp:
-  %h_gt = icmp sgt i32 %hlen0, 127
-  %n_gt = icmp sgt i32 %nlen0, 127
-  %hc0 = select i1 %h_gt, i32 127, i32 %hlen0
-  %nc0 = select i1 %n_gt, i32 127, i32 %nlen0
-  %lt_h = icmp slt i32 %hc0, %nc0
-  br i1 %lt_h, label %not_found, label %do_lower
+chk_len:
+  %lt_h = icmp slt i32 %hlen0, %nlen0
+  br i1 %lt_h, label %ret_nf_early, label %prep_h
+ret_nf_early:
+  ret i32 -1
+prep_h:
+  %h_big = icmp sgt i32 %hlen0, 128
+  br i1 %h_big, label %alloc_h, label %prep_n
+alloc_h:
+  %h64 = zext i32 %hlen0 to i64
+  %hbytes = shl i64 %h64, 1
+  %hhp = call ptr @lml_alloc_zero(i64 %hbytes)
+  %h_null = icmp eq ptr %hhp, null
+  br i1 %h_null, label %ret_nf_early, label %prep_n
+prep_n:
+  %hbuf = phi ptr [ %hstk, %prep_h ], [ %hhp, %alloc_h ]
+  %h_is_heap = phi i1 [ false, %prep_h ], [ true, %alloc_h ]
+  %n_big = icmp sgt i32 %nlen0, 128
+  br i1 %n_big, label %alloc_n, label %do_lower
+alloc_n:
+  %n64 = zext i32 %nlen0 to i64
+  %nbytes = shl i64 %n64, 1
+  %nhp = call ptr @lml_alloc_zero(i64 %nbytes)
+  %n_null = icmp eq ptr %nhp, null
+  br i1 %n_null, label %cleanup_nf, label %do_lower
 do_lower:
-  %hlen = call i32 @lml_wstr_tolower_buf(ptr %haystack, i32 %hc0, ptr %hbuf, i32 128)
-  %nlen = call i32 @lml_wstr_tolower_buf(ptr %needle, i32 %nc0, ptr %nbuf, i32 128)
+  %nbuf = phi ptr [ %nstk, %prep_n ], [ %nhp, %alloc_n ]
+  %n_is_heap = phi i1 [ false, %prep_n ], [ true, %alloc_n ]
+  %hlen = call i32 @lml_wstr_tolower_buf(ptr %haystack, i32 %hlen0, ptr %hbuf, i32 %hlen0)
+  %nlen = call i32 @lml_wstr_tolower_buf(ptr %needle, i32 %nlen0, ptr %nbuf, i32 %nlen0)
   %bad1 = icmp sle i32 %nlen, 0
   %bad2 = icmp slt i32 %hlen, %nlen
   %bad = or i1 %bad1, %bad2
-  br i1 %bad, label %not_found, label %prep_search
+  br i1 %bad, label %cleanup, label %prep_search
 prep_search:
   %limit = sub i32 %hlen, %nlen
   br label %outer
 outer:
   %i = phi i32 [ 0, %prep_search ], [ %i1, %outer_next ]
   %over = icmp sgt i32 %i, %limit
-  br i1 %over, label %not_found, label %inner
+  br i1 %over, label %cleanup, label %inner
 inner:
   %j = phi i32 [ 0, %outer ], [ %j1, %inner_match ]
   %done_j = icmp sge i32 %j, %nlen
-  br i1 %done_j, label %found, label %cmp_ch
+  br i1 %done_j, label %cleanup, label %cmp_ch
 cmp_ch:
   %hi = add i32 %i, %j
   %hidx = sext i32 %hi to i64
@@ -1113,10 +1193,26 @@ inner_match:
 outer_next:
   %i1 = add i32 %i, 1
   br label %outer
-found:
-  ret i32 %i
-not_found:
+cleanup_nf:
+  br i1 %h_is_heap, label %free_h_only, label %ret_nf_only
+free_h_only:
+  call void @lml_free(ptr %hbuf)
+  br label %ret_nf_only
+ret_nf_only:
   ret i32 -1
+cleanup:
+  %res = phi i32 [ -1, %do_lower ], [ -1, %outer ], [ %i, %inner ]
+  br i1 %h_is_heap, label %free_h, label %chk_free_n
+free_h:
+  call void @lml_free(ptr %hbuf)
+  br label %chk_free_n
+chk_free_n:
+  br i1 %n_is_heap, label %free_n, label %ret_res
+free_n:
+  call void @lml_free(ptr %nbuf)
+  br label %ret_res
+ret_res:
+  ret i32 %res
 }
 
 ; ============================================================================

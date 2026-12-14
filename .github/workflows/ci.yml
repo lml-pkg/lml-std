@@ -16,20 +16,21 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Build, zero-CRT check & run stdlib tests (Windows x64) + cross-link Windows ARM64
+      - name: Build, zero-CRT check & run stdlib tests (Windows x64 & ARM64, -O1 and -O2)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $base = "C:\Program Files (x86)\Windows Kits\10\Lib"
 
-          function Build-WinTarget([string]$Arch, [string]$Triple, [string]$Machine, [string]$CoreArch, [bool]$RunExe) {
+          function Build-WinTarget([string]$Arch, [string]$Triple, [string]$Machine, [string]$CoreArch, [string]$Opt, [bool]$RunExe) {
             $sdkLib = (Get-ChildItem -Directory $base | Sort-Object Name -Descending | ForEach-Object {
               $um = Join-Path $_.FullName "um\$Arch"
               if (Test-Path (Join-Path $um "kernel32.lib")) { $um }
             } | Select-Object -First 1)
             if (-not $sdkLib) { throw "Windows SDK um\$Arch not found" }
 
-            $objDir = "build\obj-$Arch"
+            $tag = "$Arch-$($Opt.TrimStart('-'))"
+            $objDir = "build\obj-$tag"
             New-Item -ItemType Directory -Force -Path $objDir | Out-Null
             $srcs = @(
               "core\core.ll", "core\fmt.ll", "core\arena.ll", "core\hash.ll", "core\rng.ll",
@@ -45,11 +46,11 @@ jobs:
             $bcs = @()
             for ($i = 0; $i -lt $srcs.Count; $i++) {
               $bc = "$objDir\${i}_$([IO.Path]::GetFileNameWithoutExtension($srcs[$i])).bc"
-              clang -target $Triple -O1 -flto -fno-stack-protector -Wno-override-module -c $srcs[$i] -o $bc
-              if ($LASTEXITCODE -ne 0) { throw "clang failed on $($srcs[$i]) ($Triple)" }
+              clang -target $Triple $Opt -flto -fno-stack-protector -Wno-override-module -c $srcs[$i] -o $bc
+              if ($LASTEXITCODE -ne 0) { throw "clang failed on $($srcs[$i]) ($Triple $Opt)" }
               $bcs += $bc
             }
-            $outExe = "build\test_std_$Arch.exe"
+            $outExe = "build\test_std_$tag.exe"
             $args = @(
               "/NOLOGO", "/MACHINE:$Machine", "/NODEFAULTLIB",
               "/SUBSYSTEM:CONSOLE", "/ENTRY:mainCRTStartup",
@@ -58,22 +59,23 @@ jobs:
               "kernel32.lib", "winhttp.lib"
             )
             lld-link @args
-            if ($LASTEXITCODE -ne 0) { throw "lld-link failed ($Arch)" }
+            if ($LASTEXITCODE -ne 0) { throw "lld-link failed ($tag)" }
 
             $imports = (llvm-readobj --coff-imports $outExe | Out-String)
             if ($imports -match '(?i)(ucrt|vcruntime|msvcrt|api-ms-win-crt)') {
               throw "ERROR: $outExe imports forbidden CRT DLL!"
             }
-            $hdr = (llvm-readobj --file-headers $outExe | Out-String)
             Write-Host "Built $outExe ($((Get-Item $outExe).Length) bytes, zero-CRT OK)"
             if ($RunExe) {
               & ".\$outExe"
-              if ($LASTEXITCODE -ne 0) { throw "Windows $Arch stdlib tests failed" }
+              if ($LASTEXITCODE -ne 0) { throw "Windows $tag stdlib tests failed" }
             }
           }
 
-          Build-WinTarget "x64"   "x86_64-pc-windows-msvc"  "X64"   "core\core_win_x64.ll"   $true
-          Build-WinTarget "arm64" "aarch64-pc-windows-msvc" "ARM64" "core\core_win_arm64.ll" $false
+          Build-WinTarget "x64"   "x86_64-pc-windows-msvc"  "X64"   "core\core_win_x64.ll"   "-O1" $true
+          Build-WinTarget "x64"   "x86_64-pc-windows-msvc"  "X64"   "core\core_win_x64.ll"   "-O2" $true
+          Build-WinTarget "arm64" "aarch64-pc-windows-msvc" "ARM64" "core\core_win_arm64.ll" "-O1" $false
+          Build-WinTarget "arm64" "aarch64-pc-windows-msvc" "ARM64" "core\core_win_arm64.ll" "-O2" $false
 
   linux:
     runs-on: ubuntu-latest
@@ -81,12 +83,27 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Checkout lml CLI for lint & manifest tests
+        uses: actions/checkout@v7
+        with:
+          repository: lml-pkg/lml
+          path: _lml
+
       - name: Install LLVM toolchain, OpenSSL dev & qemu-user (aarch64)
         run: |
           sudo apt-get update
           sudo apt-get install -y clang lld llvm libssl-dev qemu-user
 
-      - name: Build, zero-libc check & run stdlib tests (Linux x86_64 & aarch64)
+      - name: Bootstrap lml, run lml lint & lml test
+        run: |
+          set -eu
+          LML_STD_DIR="$PWD" sh _lml/bootstrap.sh
+          for dir in core math compress json fs http thread test tests; do
+            ./_lml/build/lml lint "$dir"
+          done
+          ./_lml/build/lml test
+
+      - name: Build, zero-libc check & run stdlib tests (Linux x86_64 & aarch64, -O1 and -O2)
         run: |
           set -eu
           run_target() {
@@ -95,40 +112,62 @@ jobs:
             local core_arch="$3"
             local test_arch="$4"
             local runner="$5"
+            local opt="$6"
+            local extra_srcs="$7"
 
-            local extra_srcs="$6"
-            mkdir -p "build/obj-$arch"
+            local tag="${arch}-${opt#-}"
+            mkdir -p "build/obj-$tag"
             local bcs=""
             local idx=0
             for src in core/core.ll core/fmt.ll core/arena.ll core/hash.ll core/rng.ll core/core_linux.ll "$core_arch" math/libm_f64.ll math/libm_f32.ll math/float_bits.ll compress/deflate.ll json/json.ll fs/fs_linux.ll test/test.ll tests/test_std.ll tests/test_math_compress.ll tests/test_linux.ll "$test_arch" $extra_srcs; do
-              local bc="build/obj-$arch/${idx}_$(basename "$src" .ll).bc"
-              clang -target "$triple" -O1 -flto -fno-stack-protector -Wno-override-module -c "$src" -o "$bc"
+              local bc="build/obj-$tag/${idx}_$(basename "$src" .ll).bc"
+              clang -target "$triple" "$opt" -flto -fno-stack-protector -Wno-override-module -c "$src" -o "$bc"
               bcs="$bcs $bc"
               idx=$((idx + 1))
             done
             # shellcheck disable=SC2086
-            ld.lld -static -e _start -o "build/test_std_$arch" $bcs
+            ld.lld -static -e _start -o "build/test_std_$tag" $bcs
 
             local needed
-            needed=$(llvm-readobj --needed-libs "build/test_std_$arch" | awk '/NeededLibraries/,0' | tr '[:upper:]' '[:lower:]')
+            needed=$(llvm-readobj --needed-libs "build/test_std_$tag" | awk '/NeededLibraries/,0' | tr '[:upper:]' '[:lower:]')
             if printf '%s\n' "$needed" | grep -Eq '(libc\.|libstdc\+\+|libgcc|ld-linux)'; then
-              echo "ERROR: build/test_std_$arch links forbidden C/C++ runtime!" >&2
+              echo "ERROR: build/test_std_$tag links forbidden C/C++ runtime!" >&2
               exit 1
             fi
 
-            echo "=== Running stdlib tests ($arch) ==="
+            echo "=== Running stdlib tests ($tag) ==="
             if [ -n "$runner" ]; then
-              "$runner" "./build/test_std_$arch"
+              "$runner" "./build/test_std_$tag"
             else
-              "./build/test_std_$arch"
+              "./build/test_std_$tag"
             fi
           }
 
-          run_target x86_64 x86_64-unknown-linux-gnu core/core_linux_x64.ll tests/test_linux_x64.ll "" "thread/thread_linux_x64.ll thread/thread_linux.ll thread/thread_pool.ll tests/test_thread_x64.ll"
-          run_target aarch64 aarch64-unknown-linux-gnu core/core_linux_arm64.ll tests/test_linux_arm64.ll "qemu-aarch64" ""
+          for opt in -O1 -O2; do
+            run_target x86_64  x86_64-unknown-linux-gnu  core/core_linux_x64.ll   tests/test_linux_x64.ll   ""             "$opt" "thread/thread_linux_x64.ll thread/thread_linux.ll thread/thread_pool.ll tests/test_thread_x64.ll"
+            run_target aarch64 aarch64-unknown-linux-gnu core/core_linux_arm64.ll tests/test_linux_arm64.ll "qemu-aarch64" "$opt" ""
+          done
 
-          # Also verify Linux dynamic HTTP backend compiles cleanly
-          clang -target x86_64-unknown-linux-gnu -O1 -fno-stack-protector -Wno-override-module -c http/http_linux.ll -o build/http_linux.o
+      - name: Cross-compile & link Linux dynamic HTTP backend (x86_64 & aarch64)
+        run: |
+          set -eu
+          for triple in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+            for opt in -O0 -O2; do
+              clang -target "$triple" "$opt" -fno-stack-protector -Wno-override-module -c http/http_linux.ll -o "build/http_linux_${triple}_${opt#-}.o"
+            done
+          done
+
+          for opt in -O0 -O2; do
+            echo "=== Building & running net/math/compress/http regression suite (x86_64, $opt) ==="
+            clang -target x86_64-unknown-linux-gnu "$opt" -fno-stack-protector -Wno-override-module \
+              core/core.ll core/fmt.ll core/arena.ll core/hash.ll core/rng.ll \
+              core/core_linux.ll core/core_linux_x64.ll \
+              math/libm_f64.ll math/libm_f32.ll math/float_bits.ll \
+              compress/deflate.ll json/json.ll fs/fs_linux.ll \
+              http/http_linux.ll test/test.ll tests/test_netmath_regress.ll \
+              -lssl -lcrypto -o "build/test_netmath_regress_${opt#-}"
+            "./build/test_netmath_regress_${opt#-}"
+          done
 
   macos:
     runs-on: macos-latest
@@ -136,40 +175,44 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Build, libSystem-only check & run stdlib tests (macOS arm64 & x86_64)
+      - name: Build, libSystem-only check & run stdlib tests (macOS arm64 & x86_64, -O1 and -O2)
         run: |
           set -eu
           run_macos() {
             local arch="$1"
             local triple="$2"
             local core_arch="$3"
-            local run_it="$4"
+            local opt="$4"
+            local run_it="$5"
 
-            mkdir -p "build/obj-macos-$arch"
+            local tag="macos-${arch}-${opt#-}"
+            mkdir -p "build/obj-$tag"
             local bcs=""
             local idx=0
             for src in core/core.ll core/fmt.ll core/arena.ll core/hash.ll core/rng.ll core/core_macos.ll "$core_arch" math/libm_f64.ll math/libm_f32.ll math/float_bits.ll compress/deflate.ll json/json.ll fs/fs_macos.ll test/test.ll tests/test_std.ll tests/test_math_compress.ll tests/test_macos.ll; do
-              local bc="build/obj-macos-$arch/${idx}_$(basename "$src" .ll).bc"
-              clang -target "$triple" -O1 -flto -fno-stack-protector -Wno-override-module -c "$src" -o "$bc"
+              local bc="build/obj-$tag/${idx}_$(basename "$src" .ll).bc"
+              clang -target "$triple" "$opt" -flto -fno-stack-protector -Wno-override-module -c "$src" -o "$bc"
               bcs="$bcs $bc"
               idx=$((idx + 1))
             done
             # shellcheck disable=SC2086
-            clang -target "$triple" -nostdlib -Wl,-dead_strip -Wl,-e,_main -o "build/test_std_macos_$arch" $bcs -lSystem
+            clang -target "$triple" -nostdlib -Wl,-dead_strip -Wl,-e,_main -o "build/test_std_$tag" $bcs -lSystem
 
-            file "build/test_std_macos_$arch"
-            otool -L "build/test_std_macos_$arch"
+            file "build/test_std_$tag"
+            otool -L "build/test_std_$tag"
             local libs
-            libs=$(otool -L "build/test_std_macos_$arch" | tail -n +2 | tr '[:upper:]' '[:lower:]')
+            libs=$(otool -L "build/test_std_$tag" | tail -n +2 | tr '[:upper:]' '[:lower:]')
             if printf '%s\n' "$libs" | grep -Eq '(libc\+\+|libstdc\+\+|libgcc|/opt/homebrew|/usr/local)'; then
-              echo "ERROR: build/test_std_macos_$arch links forbidden library!" >&2
+              echo "ERROR: build/test_std_$tag links forbidden library!" >&2
               exit 1
             fi
             if [ "$run_it" = "1" ]; then
-              echo "=== Running stdlib tests (macOS $arch) ==="
-              "./build/test_std_macos_$arch"
+              echo "=== Running stdlib tests ($tag) ==="
+              "./build/test_std_$tag"
             fi
           }
 
-          run_macos arm64  arm64-apple-macos11  core/core_macos_arm64.ll 1
-          run_macos x86_64 x86_64-apple-macos11 core/core_macos_x64.ll   0
+          for opt in -O1 -O2; do
+            run_macos arm64  arm64-apple-macos11  core/core_macos_arm64.ll "$opt" 1
+            run_macos x86_64 x86_64-apple-macos11 core/core_macos_x64.ll   "$opt" 0
+          done

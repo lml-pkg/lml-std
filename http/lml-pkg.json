@@ -13,7 +13,8 @@
     },
     "linux": {
       "sources": ["http_linux.ll"],
-      "libs": ["-lssl", "-lcrypto"]
+      "libs": ["-lssl", "-lcrypto"],
+      "allowCrt": true
     }
   }
 }

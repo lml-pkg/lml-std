@@ -1,7 +1,7 @@
 ; lml/core (hash) -- Portable Zero-CRT MurmurHash64A & SplitMix64 MixBits.
 
 ; MurmurHash64A: m = 0xc6a4a7935bd1e995 = -4132994306676758123, r = 47.
-define dso_local i64 @lml_murmur_hash64a(ptr %key, i64 %len, i64 %seed) nounwind readonly {
+define dso_local i64 @lml_murmur_hash64a(ptr %key, i64 %len, i64 %seed) nounwind memory(read) {
 entry:
   %lm = mul i64 %len, -4132994306676758123
   %h0 = xor i64 %seed, %lm

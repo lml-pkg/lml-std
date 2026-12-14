@@ -56,6 +56,11 @@ entry:
 
 define dso_local i32 @lml_rng_uniform_u32_bound(ptr %rng, i32 %b) nounwind {
 entry:
+  %le1 = icmp ule i32 %b, 1
+  br i1 %le1, label %ret0, label %calc
+ret0:
+  ret i32 0
+calc:
   %neg_b = sub i32 0, %b
   %thresh = urem i32 %neg_b, %b
   br label %loop

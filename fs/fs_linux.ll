@@ -7,21 +7,31 @@
 
 ; lml/core imports
 declare ptr @memset(ptr, i32, i64)
+declare ptr @lml_alloc_zero(i64)
+declare void @lml_free(ptr)
 declare void @lml_buf_init(ptr)
+declare void @lml_buf_clear(ptr)
 declare void @lml_buf_free(ptr)
+declare i32 @lml_buf_push_u8(ptr, i8)
 declare i32 @lml_buf_push_bytes(ptr, ptr, i32)
+declare i32 @lml_buf_push_cstr(ptr, ptr)
+declare i32 @lml_buf_push_u32_dec(ptr, i32)
 declare i32 @lml_str_len(ptr)
 declare i32 @lml_str_copy(ptr, i32, ptr)
 declare i32 @lml_str_append(ptr, i32, ptr)
 declare ptr @lml_os_envp()
 @environ = extern_weak global ptr
+declare i32 @lml_sys_o_directory()
 declare i64 @lml_sys1(i32, i64)
 declare i64 @lml_sys2(i32, i64, i64)
 declare i64 @lml_sys3(i32, i64, i64, i64)
 declare i64 @lml_sys4(i32, i64, i64, i64, i64)
 declare i64 @lml_sys5(i32, i64, i64, i64, i64, i64)
 
-@s_fs_tmp_sfx = private unnamed_addr constant [5 x i8] c".tmp\00", align 1
+@g_fs_tmp_seq = internal global i32 0, align 4
+
+@s_fs_tmp_pfx = private unnamed_addr constant [6 x i8] c".tmp.\00", align 1
+@s_fs_proc_self = private unnamed_addr constant [11 x i8] c"/proc/self\00", align 1
 @s_fs_proc_env = private unnamed_addr constant [19 x i8] c"/proc/self/environ\00", align 1
 @s_fs_proc_exe = private unnamed_addr constant [15 x i8] c"/proc/self/exe\00", align 1
 @s_fs_env_xdg_cfg = private unnamed_addr constant [16 x i8] c"XDG_CONFIG_HOME\00", align 1
@@ -42,6 +52,31 @@ do_st:
   store i32 %err, ptr %out_err, align 4
   br label %done
 done:
+  ret void
+}
+
+; Populate buf with decimal PID via readlink("/proc/self"), falling back to "0".
+define internal void @fs_pid_str(ptr %buf, i32 %cap) minsize optsize nounwind {
+entry:
+  %pi = ptrtoint ptr @s_fs_proc_self to i64
+  %bi = ptrtoint ptr %buf to i64
+  %m1 = sub i32 %cap, 1
+  %m64 = zext i32 %m1 to i64
+  ; sys 21 = readlinkat(AT_FDCWD=-100, "/proc/self", buf, cap-1)
+  %n = call i64 @lml_sys4(i32 21, i64 -100, i64 %pi, i64 %bi, i64 %m64)
+  %err = icmp ugt i64 %n, -4096
+  %pos = icmp sgt i64 %n, 0
+  %not_err = xor i1 %err, true
+  %ok = and i1 %not_err, %pos
+  br i1 %ok, label %term, label %fallback
+term:
+  %np = getelementptr i8, ptr %buf, i64 %n
+  store i8 0, ptr %np, align 1
+  ret void
+fallback:
+  store i8 48, ptr %buf, align 1
+  %p1 = getelementptr i8, ptr %buf, i64 1
+  store i8 0, ptr %p1, align 1
   ret void
 }
 
@@ -131,23 +166,39 @@ ret0:
 
 define dso_local i32 @lml_fs_mkdir_p(ptr %dir_u8, i32 %mode) minsize optsize nounwind {
 entry:
-  %buf = alloca [1024 x i8], align 1
+  %stk = alloca [1024 x i8], align 1
   %okp = icmp ne ptr %dir_u8, null
   br i1 %okp, label %chk0, label %ret0
 chk0:
   %c0 = load i8, ptr %dir_u8, align 1
   %nz = icmp ne i8 %c0, 0
-  br i1 %nz, label %prep, label %ret0
-prep:
-  %n = call i32 @lml_str_copy(ptr %buf, i32 1024, ptr %dir_u8)
-  %ex = call i32 @lml_fs_is_dir(ptr %buf)
+  br i1 %nz, label %chk_alr, label %ret0
+chk_alr:
+  %ex = call i32 @lml_fs_is_dir(ptr %dir_u8)
   %alr = icmp ne i32 %ex, 0
-  br i1 %alr, label %ret1, label %walk
+  br i1 %alr, label %ret1, label %prep_buf
+prep_buf:
+  %len = call i32 @lml_str_len(ptr %dir_u8)
+  %need_heap = icmp sge i32 %len, 1024
+  br i1 %need_heap, label %alloc_buf, label %use_stk
+use_stk:
+  %n_stk = call i32 @lml_str_copy(ptr %stk, i32 1024, ptr %dir_u8)
+  br label %walk
+alloc_buf:
+  %cap_h = add i32 %len, 1
+  %cap64 = zext i32 %cap_h to i64
+  %hbuf = call ptr @lml_alloc_zero(i64 %cap64)
+  %hnull = icmp eq ptr %hbuf, null
+  br i1 %hnull, label %ret0, label %copy_heap
+copy_heap:
+  %n_hp = call i32 @lml_str_copy(ptr %hbuf, i32 %cap_h, ptr %dir_u8)
+  br label %walk
 walk:
+  %buf = phi ptr [ %stk, %use_stk ], [ %hbuf, %copy_heap ]
+  %is_heap = phi i1 [ false, %use_stk ], [ true, %copy_heap ]
   %has_m = icmp sgt i32 %mode, 0
   %use_m32 = select i1 %has_m, i32 %mode, i32 493 ; 0755
   %use_m = zext i32 %use_m32 to i64
-  %len = call i32 @lml_str_len(ptr %buf)
   %bi = ptrtoint ptr %buf to i64
   br label %loop
 loop:
@@ -173,6 +224,11 @@ next:
   br label %loop
 chk_final:
   %fin = call i32 @lml_fs_is_dir(ptr %buf)
+  br i1 %is_heap, label %free_ret, label %done_fin
+free_ret:
+  call void @lml_free(ptr %buf)
+  br label %done_fin
+done_fin:
   ret i32 %fin
 ret1:
   ret i32 1
@@ -189,8 +245,18 @@ do_ul:
   ; sys 15 = unlinkat(AT_FDCWD=-100, path, flags=0)
   %r = call i64 @lml_sys3(i32 15, i64 -100, i64 %pi, i64 0)
   %ok = icmp eq i64 %r, 0
-  %res = zext i1 %ok to i32
-  ret i32 %res
+  br i1 %ok, label %ret1, label %chk_dir
+chk_dir:
+  ; If EISDIR (-21), retry with AT_REMOVEDIR (0x200 = 512) matching POSIX remove()
+  %is_dir = icmp eq i64 %r, -21
+  br i1 %is_dir, label %do_rmdir, label %ret0
+do_rmdir:
+  %r2 = call i64 @lml_sys3(i32 15, i64 -100, i64 %pi, i64 512)
+  %ok2 = icmp eq i64 %r2, 0
+  %res2 = zext i1 %ok2 to i32
+  ret i32 %res2
+ret1:
+  ret i32 1
 ret0:
   ret i32 0
 }
@@ -291,29 +357,82 @@ fail_read:
 
 define dso_local i32 @lml_fs_write_file_atomic(ptr %path_u8, ptr %data, i32 %len, i32 %mode, ptr %out_err) minsize optsize nounwind {
 entry:
-  %tmp = alloca [1040 x i8], align 1
+  %tbuf = alloca %struct.LmlByteBuf, align 8
+  %pid_s = alloca [32 x i8], align 1
   call void @fs_store_err(ptr %out_err, i32 0)
   %okp = icmp ne ptr %path_u8, null
   %okl = icmp sge i32 %len, 0
-  %ok = and i1 %okp, %okl
-  br i1 %ok, label %prep, label %fail_inval
+  %need_d = icmp sgt i32 %len, 0
+  %bad_d0 = icmp eq ptr %data, null
+  %bad_d = and i1 %need_d, %bad_d0
+  %ok_d = xor i1 %bad_d, true
+  %ok0 = and i1 %okp, %okl
+  %ok = and i1 %ok0, %ok_d
+  br i1 %ok, label %chk_nonempty, label %fail_inval
+chk_nonempty:
+  %p0c = load i8, ptr %path_u8, align 1
+  %has_p = icmp ne i8 %p0c, 0
+  br i1 %has_p, label %prep, label %fail_inval
 fail_inval:
   call void @fs_store_err(ptr %out_err, i32 22) ; EINVAL
   ret i32 0
 prep:
-  %c1 = call i32 @lml_str_copy(ptr %tmp, i32 1040, ptr %path_u8)
-  %c2 = call i32 @lml_str_append(ptr %tmp, i32 1040, ptr @s_fs_tmp_sfx)
   %has_m = icmp sgt i32 %mode, 0
   %use_m32 = select i1 %has_m, i32 %mode, i32 420 ; 0644
   %use_m = zext i32 %use_m32 to i64
+  ; On Linux x86_64: O_DIRECTORY=0200000, O_NOFOLLOW=0400000 (= O_DIRECTORY << 1).
+  ; On Linux aarch64: O_DIRECTORY=040000, O_NOFOLLOW=0100000 (= O_DIRECTORY << 1).
+  %odir32 = call i32 @lml_sys_o_directory()
+  %odir64 = zext i32 %odir32 to i64
+  %onofollow = shl i64 %odir64, 1
+  ; O_WRONLY(1)|O_CREAT(64)|O_EXCL(128)|O_CLOEXEC(524288) = 524481
+  %oflags = or i64 524481, %onofollow
+  call void @fs_pid_str(ptr %pid_s, i32 32)
+  call void @lml_buf_init(ptr %tbuf)
+  %tbp = getelementptr %struct.LmlByteBuf, ptr %tbuf, i64 0, i32 0
+  br label %open_try
+open_try:
+  %attempt = phi i32 [ 0, %prep ], [ %att_next, %open_eexist ]
+  call void @lml_buf_clear(ptr %tbuf)
+  %seq = atomicrmw add ptr @g_fs_tmp_seq, i32 1 monotonic, align 4
+  %b1 = call i32 @lml_buf_push_cstr(ptr %tbuf, ptr %path_u8)
+  %b2 = call i32 @lml_buf_push_cstr(ptr %tbuf, ptr @s_fs_tmp_pfx)
+  %b3 = call i32 @lml_buf_push_cstr(ptr %tbuf, ptr %pid_s)
+  %b4 = call i32 @lml_buf_push_u8(ptr %tbuf, i8 46) ; '.'
+  %b5 = call i32 @lml_buf_push_u32_dec(ptr %tbuf, i32 %seq)
+  %ba = and i32 %b1, %b2
+  %bb = and i32 %b3, %b4
+  %bc = and i32 %ba, %bb
+  %bok = and i32 %bc, %b5
+  %b_ok = icmp ne i32 %bok, 0
+  br i1 %b_ok, label %open_go, label %fail_oom
+fail_oom:
+  call void @lml_buf_free(ptr %tbuf)
+  call void @fs_store_err(ptr %out_err, i32 12) ; ENOMEM
+  ret i32 0
+open_go:
+  %tmp = load ptr, ptr %tbp, align 8
   %ti = ptrtoint ptr %tmp to i64
-  ; O_WRONLY(1)|O_CREAT(64)|O_TRUNC(512)|O_CLOEXEC(524288) = 524865
-  %fdr = call i64 @lml_sys4(i32 13, i64 -100, i64 %ti, i64 524865, i64 %use_m)
+  br label %open_eintr
+open_eintr:
+  %fdr = call i64 @lml_sys4(i32 13, i64 -100, i64 %ti, i64 %oflags, i64 %use_m)
+  %is_oin = icmp eq i64 %fdr, -4 ; -EINTR
+  br i1 %is_oin, label %open_eintr, label %open_chk
+open_chk:
   %bad_fd = icmp ugt i64 %fdr, -4096
-  br i1 %bad_fd, label %fail_open, label %do_chmod
-fail_open:
+  br i1 %bad_fd, label %open_err, label %do_chmod
+open_err:
   %eo64 = sub i64 0, %fdr
   %eo = trunc i64 %eo64 to i32
+  %is_ex = icmp eq i32 %eo, 17 ; EEXIST
+  %can_retry = icmp slt i32 %attempt, 63
+  %do_retry = and i1 %is_ex, %can_retry
+  br i1 %do_retry, label %open_eexist, label %fail_open
+open_eexist:
+  %att_next = add i32 %attempt, 1
+  br label %open_try
+fail_open:
+  call void @lml_buf_free(ptr %tbuf)
   call void @fs_store_err(ptr %out_err, i32 %eo)
   ret i32 0
 do_chmod:
@@ -361,6 +480,13 @@ fail_wr_close:
   br label %unlink_fail
 close_mv:
   %c_ok = call i64 @lml_sys1(i32 2, i64 %fdr)
+  %c_bad = icmp ugt i64 %c_ok, -4096
+  br i1 %c_bad, label %fail_close, label %do_rename
+fail_close:
+  %ec64 = sub i64 0, %c_ok
+  %ec = trunc i64 %ec64 to i32
+  br label %unlink_fail
+do_rename:
   %pi = ptrtoint ptr %path_u8 to i64
   ; sys 18 = renameat2(AT_FDCWD, tmp, AT_FDCWD, path, 0)
   %rn = call i64 @lml_sys5(i32 18, i64 -100, i64 %ti, i64 -100, i64 %pi, i64 0)
@@ -371,11 +497,13 @@ fail_rn:
   %er = trunc i64 %er64 to i32
   br label %unlink_fail
 unlink_fail:
-  %saved = phi i32 [ %w_code, %fail_wr_close ], [ %er, %fail_rn ]
+  %saved = phi i32 [ %w_code, %fail_wr_close ], [ %ec, %fail_close ], [ %er, %fail_rn ]
   %ul = call i64 @lml_sys3(i32 15, i64 -100, i64 %ti, i64 0)
+  call void @lml_buf_free(ptr %tbuf)
   call void @fs_store_err(ptr %out_err, i32 %saved)
   ret i32 0
 ret1:
+  call void @lml_buf_free(ptr %tbuf)
   ret i32 1
 }
 
@@ -537,23 +665,26 @@ ret0:
 ; ---------------------------------------------------------------------------
 ; Streaming file descriptor I/O (Linux x86_64 & aarch64)
 ; flags: 0=O_RDONLY, 1=O_WRONLY|O_CREAT|O_TRUNC, 2=O_RDWR|O_CREAT,
-;        3=O_WRONLY|O_CREAT|O_APPEND
+;        3=O_WRONLY|O_CREAT|O_APPEND (all opened with O_CLOEXEC)
 ; mode <= 0 defaults to 0644 (420). Returns fd >= 0 or negative -errno.
 ; ---------------------------------------------------------------------------
 
 define dso_local i64 @lml_fs_open(ptr %path, i32 %flags, i32 %mode) nounwind {
 entry:
   %null_p = icmp eq ptr %path, null
-  br i1 %null_p, label %bad_arg, label %sel_flags
+  %bad_f = icmp ugt i32 %flags, 3
+  %bad = or i1 %null_p, %bad_f
+  br i1 %bad, label %bad_arg, label %sel_flags
 bad_arg:
   ret i64 -22 ; -EINVAL
 sel_flags:
   %is_w = icmp eq i32 %flags, 1
   %is_rw = icmp eq i32 %flags, 2
   %is_ap = icmp eq i32 %flags, 3
-  %f0 = select i1 %is_w, i64 577, i64 0       ; O_WRONLY|O_CREAT|O_TRUNC
-  %f1 = select i1 %is_rw, i64 66, i64 %f0     ; O_RDWR|O_CREAT
-  %of = select i1 %is_ap, i64 1089, i64 %f1   ; O_WRONLY|O_CREAT|O_APPEND
+  ; All modes include O_CLOEXEC (524288 = 02000000)
+  %f0 = select i1 %is_w, i64 524865, i64 524288 ; O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC vs O_RDONLY|O_CLOEXEC
+  %f1 = select i1 %is_rw, i64 524354, i64 %f0   ; O_RDWR|O_CREAT|O_CLOEXEC
+  %of = select i1 %is_ap, i64 525377, i64 %f1   ; O_WRONLY|O_CREAT|O_APPEND|O_CLOEXEC
   %def_m = icmp sle i32 %mode, 0
   %m32 = select i1 %def_m, i32 420, i32 %mode ; 0644
   %m64 = zext i32 %m32 to i64
@@ -618,8 +749,15 @@ do_wr:
 retry:
   br label %next
 chk_err:
-  %bad = icmp sle i64 %r, 0
-  br i1 %bad, label %ret_err, label %adv
+  %is_neg = icmp slt i64 %r, 0
+  br i1 %is_neg, label %ret_err, label %chk_zero
+chk_zero:
+  %is_z = icmp eq i64 %r, 0
+  br i1 %is_z, label %ret_zero_wr, label %adv
+ret_zero_wr:
+  %has_prog = icmp sgt i64 %off, 0
+  %zres = select i1 %has_prog, i64 %off, i64 -5 ; partial progress or -EIO
+  ret i64 %zres
 adv:
   %off_adv = add i64 %off, %r
   br label %next
@@ -635,9 +773,14 @@ ret_err:
 define dso_local i64 @lml_fs_seek(i64 %fd, i64 %offset, i32 %whence) nounwind {
 entry:
   %bad_fd = icmp slt i64 %fd, 0
-  br i1 %bad_fd, label %bad_arg, label %do_seek
-bad_arg:
+  br i1 %bad_fd, label %bad_fd_ret, label %chk_whence
+bad_fd_ret:
   ret i64 -9 ; -EBADF
+chk_whence:
+  %bad_w = icmp ugt i32 %whence, 2
+  br i1 %bad_w, label %bad_w_ret, label %do_seek
+bad_w_ret:
+  ret i64 -22 ; -EINVAL
 do_seek:
   %w64 = sext i32 %whence to i64
   ; 23 = lseek
