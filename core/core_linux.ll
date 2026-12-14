@@ -1,10 +1,13 @@
-; lml/core (Linux backend, arch-independent) -- Thread-safe slab + mmap
-; heap allocator, stdout/stderr, exit_group, startup argv/envp storage, and
-; UTF-16 case folding. Uses @lml_sys1..6 from core_linux_x64/arm64.ll.
+; lml/core (Linux backend, arch-independent) -- Thread-safe slab + bounded
+; medium-class cache + mmap heap allocator, stdout/stderr, exit_group, startup
+; argv/envp storage, and UTF-16 case folding. Uses @lml_sys1..6 and @lml_cpu_relax
+; from core_linux_x64/arm64.ll.
 
 declare ptr @memset(ptr, i32, i64)
 declare ptr @memcpy(ptr, ptr, i64)
+declare i64 @llvm.ctlz.i64(i64, i1 immarg)
 
+declare void @lml_cpu_relax()
 declare i64 @lml_sys1(i32, i64)
 declare i64 @lml_sys2(i32, i64, i64)
 declare i64 @lml_sys3(i32, i64, i64, i64)
@@ -16,7 +19,7 @@ declare i64 @lml_sys6(i32, i64, i64, i64, i64, i64, i64)
 @g_lml_argv = internal global ptr null, align 8
 @g_lml_envp = internal global ptr null, align 8
 
-define dso_local void @lml_linux_save_startup(i64 %argc, ptr %argv, ptr %envp) minsize optsize nounwind {
+define dso_local void @lml_linux_save_startup(i64 %argc, ptr %argv, ptr %envp) nounwind {
 entry:
   %ac32 = trunc i64 %argc to i32
   store i32 %ac32, ptr @g_lml_argc, align 4
@@ -25,42 +28,46 @@ entry:
   ret void
 }
 
-define dso_local i32 @lml_os_argc() minsize optsize nounwind memory(read) {
+define dso_local i32 @lml_os_argc() nounwind memory(read) {
 entry:
   %v = load i32, ptr @g_lml_argc, align 4
   ret i32 %v
 }
 
-define dso_local ptr @lml_os_argv() minsize optsize nounwind memory(read) {
+define dso_local ptr @lml_os_argv() nounwind memory(read) {
 entry:
   %v = load ptr, ptr @g_lml_argv, align 8
   ret ptr %v
 }
 
-define dso_local ptr @lml_os_envp() minsize optsize nounwind memory(read) {
+define dso_local ptr @lml_os_envp() nounwind memory(read) {
 entry:
   %v = load ptr, ptr @g_lml_envp, align 8
   ret ptr %v
 }
 
 ; ============================================================================
-; Zero-Libc Slab + mmap Allocator (16-byte aligned, thread-safe)
+; Zero-Libc Slab + Bounded Medium Cache + mmap Allocator (16B-aligned, thread-safe)
 ; Header (16 bytes at ptr - 16):
-;   [0]: i64 capacity (usable payload bytes for slab, OR total mapped bytes for large)
-;   [8]: i64 tag (0..6 = slab bucket index, 7 = direct mmap)
-; Slab payload sizes: 32, 64, 128, 256, 512, 1024, 2048
+;   [0]: i64 capacity (usable payload bytes for slab, OR total mapped bytes for medium/large)
+;   [8]: i64 tag:
+;        0..6  = slab bucket index (payload = 32 << tag: 32..2048 B)
+;        7     = direct uncached mmap (> 128 KiB total)
+;        8..13 = cached medium mmap (total = 4096 << (tag - 8): 4, 8, 16, 32, 64, 128 KiB)
 ; ============================================================================
 
-@g_heap_lock = internal global i32 0, align 4
-@g_free_heads = internal global [7 x ptr] zeroinitializer, align 8
-@g_arena_cur = internal global ptr null, align 8
+; Dedicated 64-byte cache line for spinlock to eliminate false sharing with freelists.
+@g_heap_lock = internal global [16 x i32] zeroinitializer, align 64
+; Slab freelists (buckets 0..6, padded to 64 bytes)
+@g_free_heads = internal global [8 x ptr] zeroinitializer, align 64
+; Bounded medium recycle cache (buckets 0..5: 4..128 KiB total, max 16/8 blocks per bucket)
+@g_med_heads = internal global [8 x ptr] zeroinitializer, align 64
+@g_med_counts = internal global [8 x i32] zeroinitializer, align 64
+; 64 KiB bump arena for slab carving
+@g_arena_cur = internal global ptr null, align 64
 @g_arena_rem = internal global i64 0, align 8
 
-@g_bucket_sz = private unnamed_addr constant [7 x i64] [
-  i64 32, i64 64, i64 128, i64 256, i64 512, i64 1024, i64 2048
-], align 8
-
-define internal void @heap_lock() minsize optsize nounwind {
+define internal void @heap_lock() nounwind {
 entry:
   br label %try_lock
 try_lock:
@@ -71,9 +78,10 @@ try_lock:
 spin_wait:
   %w = phi i32 [ %spins, %try_lock ], [ %w1, %spin_cont ]
   %w1 = add i32 %w, 1
-  %need_yield = icmp uge i32 %w1, 64
+  %need_yield = icmp uge i32 %w1, 512
   br i1 %need_yield, label %do_yield, label %spin_read
 spin_read:
+  call void @lml_cpu_relax()
   %v = load atomic i32, ptr @g_heap_lock monotonic, align 4
   %free = icmp eq i32 %v, 0
   br i1 %free, label %wait_done, label %spin_cont
@@ -90,14 +98,14 @@ done:
   ret void
 }
 
-define internal void @heap_unlock() minsize optsize nounwind {
+define internal void @heap_unlock() nounwind {
 entry:
   store atomic i32 0, ptr @g_heap_lock release, align 4
   ret void
 }
 
 ; Carve remaining arena bytes (>= 48) into slab freelists while holding @heap_lock.
-define internal void @recycle_arena_locked() minsize optsize nounwind {
+define internal void @recycle_arena_locked() nounwind {
 entry:
   %cur0 = load ptr, ptr @g_arena_cur, align 8
   %rem0 = load i64, ptr @g_arena_rem, align 8
@@ -111,8 +119,7 @@ outer:
   br i1 %enough, label %bkt_loop, label %done
 bkt_loop:
   %k = phi i64 [ 6, %outer ], [ %k_prev, %bkt_next ]
-  %sp = getelementptr [7 x i64], ptr @g_bucket_sz, i64 0, i64 %k
-  %bsz = load i64, ptr %sp, align 8
+  %bsz = shl i64 32, %k
   %blk_sz = add i64 %bsz, 16
   %fits = icmp uge i64 %rem, %blk_sz
   br i1 %fits, label %push_blk, label %bkt_next
@@ -124,7 +131,7 @@ push_blk:
   %tp = getelementptr i8, ptr %cur, i64 8
   store i64 %k, ptr %tp, align 8
   %pay = getelementptr i8, ptr %cur, i64 16
-  %hp = getelementptr [7 x ptr], ptr @g_free_heads, i64 0, i64 %k
+  %hp = getelementptr [8 x ptr], ptr @g_free_heads, i64 0, i64 %k
   %old_h = load ptr, ptr %hp, align 8
   store ptr %old_h, ptr %pay, align 8
   store ptr %pay, ptr %hp, align 8
@@ -135,7 +142,7 @@ done:
   ret void
 }
 
-define internal ptr @sys_mmap_anon(i64 %total_bytes) minsize optsize nounwind {
+define internal ptr @sys_mmap_anon(i64 %total_bytes) nounwind {
 entry:
   ; sys id 3 = mmap(0, len, PROT_READ|PROT_WRITE(3), MAP_PRIVATE|MAP_ANONYMOUS(34), -1, 0)
   %r = call i64 @lml_sys6(i32 3, i64 0, i64 %total_bytes, i64 3, i64 34, i64 -1, i64 0)
@@ -148,40 +155,45 @@ fail:
   ret ptr null
 }
 
-; Returns bucket index 0..6 for bytes <= 2048, or 7 for large mmap.
-define internal i32 @pick_bucket(i64 %bytes) minsize optsize nounwind memory(none) {
+; O(1) branchless slab bucket index 0..6 for bytes in [1, 2048].
+; 1..32 -> 0, 33..64 -> 1, ..., 1025..2048 -> 6.
+define internal i64 @pick_slab_bucket(i64 %bytes) nounwind memory(none) {
 entry:
-  br label %loop
-loop:
-  %i = phi i32 [ 0, %entry ], [ %i1, %next ]
-  %i64 = zext i32 %i to i64
-  %sp = getelementptr [7 x i64], ptr @g_bucket_sz, i64 0, i64 %i64
-  %bsz = load i64, ptr %sp, align 8
-  %fits = icmp ule i64 %bytes, %bsz
-  br i1 %fits, label %found, label %next
-found:
-  ret i32 %i
-next:
-  %i1 = add i32 %i, 1
-  %more = icmp slt i32 %i1, 7
-  br i1 %more, label %loop, label %large
-large:
-  ret i32 7
+  %bm1 = sub i64 %bytes, 1
+  %cl = or i64 %bm1, 31
+  %lz = call i64 @llvm.ctlz.i64(i64 %cl, i1 true)
+  %bkt = sub i64 59, %lz
+  ret i64 %bkt
 }
 
-define dso_local ptr @lml_alloc_zero(i64 %bytes_in) minsize optsize nounwind {
+; O(1) branchless medium bucket index 0..5 for total_need = bytes + 16 in [2065, 131072].
+; <=4096 -> 0 (4 KiB), <=8192 -> 1 (8 KiB), ..., <=131072 -> 5 (128 KiB).
+define internal i64 @pick_med_bucket(i64 %total_need) nounwind memory(none) {
+entry:
+  %tm1 = sub i64 %total_need, 1
+  %cl = or i64 %tm1, 4095
+  %lz = call i64 @llvm.ctlz.i64(i64 %cl, i1 true)
+  %mbkt = sub i64 52, %lz
+  ret i64 %mbkt
+}
+
+define internal ptr @lml_alloc_impl(i64 %bytes_in, i1 %want_zero) nounwind {
 entry:
   %is_z = icmp eq i64 %bytes_in, 0
   %bytes = select i1 %is_z, i64 1, i64 %bytes_in
-  %bkt = call i32 @pick_bucket(i64 %bytes)
-  %is_large = icmp eq i32 %bkt, 7
-  br i1 %is_large, label %alloc_large, label %alloc_slab
+  %is_slab = icmp ule i64 %bytes, 2048
+  br i1 %is_slab, label %alloc_slab, label %chk_med
+
+chk_med:
+  ; Medium cache covers usable payloads up to 131072 - 16 = 131056 bytes (4..128 KiB total).
+  %is_med = icmp ule i64 %bytes, 131056
+  br i1 %is_med, label %alloc_med, label %alloc_large
 
 alloc_large:
   %ovf_a = icmp ugt i64 %bytes, -4112
   br i1 %ovf_a, label %ret_null, label %do_large
 do_large:
-  ; Page-align (bytes + 16) to 4096
+  ; Page-align (bytes + 16) to 4096; fresh anonymous mmap pages are OS-zeroed.
   %raw = add i64 %bytes, 4111 ; + 16 + 4095
   %total = and i64 %raw, -4096
   %hdr = call ptr @sys_mmap_anon(i64 %total)
@@ -194,10 +206,51 @@ init_large:
   %pay = getelementptr i8, ptr %hdr, i64 16
   ret ptr %pay
 
-alloc_slab:
+alloc_med:
+  %med_need = add nuw i64 %bytes, 16
+  %mbkt = call i64 @pick_med_bucket(i64 %med_need)
+  %med_total = shl i64 4096, %mbkt
   call void @heap_lock()
-  %b64 = zext i32 %bkt to i64
-  %hp = getelementptr [7 x ptr], ptr @g_free_heads, i64 0, i64 %b64
+  %mhp = getelementptr [8 x ptr], ptr @g_med_heads, i64 0, i64 %mbkt
+  %mnode = load ptr, ptr %mhp, align 8
+  %has_med = icmp ne ptr %mnode, null
+  br i1 %has_med, label %pop_med, label %miss_med
+
+pop_med:
+  %mnxt = load ptr, ptr %mnode, align 8
+  store ptr %mnxt, ptr %mhp, align 8
+  %mcp = getelementptr [8 x i32], ptr @g_med_counts, i64 0, i64 %mbkt
+  %mc = load i32, ptr %mcp, align 4
+  %mc1 = sub i32 %mc, 1
+  store i32 %mc1, ptr %mcp, align 4
+  call void @heap_unlock()
+  br i1 %want_zero, label %zero_med, label %ret_med
+zero_med:
+  ; Zero only requested byte count (not full medium bucket size).
+  %zm = call ptr @memset(ptr %mnode, i32 0, i64 %bytes)
+  br label %ret_med
+ret_med:
+  ret ptr %mnode
+
+miss_med:
+  call void @heap_unlock()
+  %mhdr = call ptr @sys_mmap_anon(i64 %med_total)
+  %null_mh = icmp eq ptr %mhdr, null
+  br i1 %null_mh, label %ret_null, label %init_med
+init_med:
+  ; Fresh OS-zeroed pages: no memset needed even when want_zero == true.
+  store i64 %med_total, ptr %mhdr, align 8
+  %mtagp = getelementptr i8, ptr %mhdr, i64 8
+  %mtag = add nuw i64 %mbkt, 8
+  store i64 %mtag, ptr %mtagp, align 8
+  %mpay = getelementptr i8, ptr %mhdr, i64 16
+  ret ptr %mpay
+
+alloc_slab:
+  %b64 = call i64 @pick_slab_bucket(i64 %bytes)
+  %psz = shl i64 32, %b64
+  call void @heap_lock()
+  %hp = getelementptr [8 x ptr], ptr @g_free_heads, i64 0, i64 %b64
   %node = load ptr, ptr %hp, align 8
   %has_free = icmp ne ptr %node, null
   br i1 %has_free, label %pop_free, label %carve_arena
@@ -206,15 +259,16 @@ pop_free:
   %nxt = load ptr, ptr %node, align 8
   store ptr %nxt, ptr %hp, align 8
   call void @heap_unlock()
-  %szp = getelementptr [7 x i64], ptr @g_bucket_sz, i64 0, i64 %b64
-  %psz = load i64, ptr %szp, align 8
-  %z = call ptr @memset(ptr %node, i32 0, i64 %psz)
+  br i1 %want_zero, label %zero_slab, label %ret_slab
+zero_slab:
+  ; Zero only requested byte count (not full bucket capacity).
+  %zs = call ptr @memset(ptr %node, i32 0, i64 %bytes)
+  br label %ret_slab
+ret_slab:
   ret ptr %node
 
 carve_arena:
-  %szp2 = getelementptr [7 x i64], ptr @g_bucket_sz, i64 0, i64 %b64
-  %psz2 = load i64, ptr %szp2, align 8
-  %need = add i64 %psz2, 16
+  %need = add nuw i64 %psz, 16
   %rem = load i64, ptr @g_arena_rem, align 8
   %fits = icmp uge i64 %rem, %need
   br i1 %fits, label %take_chunk, label %new_arena
@@ -251,17 +305,17 @@ install_chunk:
 
 take_chunk:
   %cur = load ptr, ptr @g_arena_cur, align 8
-  %rem2 = load i64, ptr @g_arena_rem, align 8
   %cur_n = getelementptr i8, ptr %cur, i64 %need
-  %rem_n = sub i64 %rem2, %need
+  %rem_n = sub i64 %rem, %need
   store ptr %cur_n, ptr @g_arena_cur, align 8
   store i64 %rem_n, ptr @g_arena_rem, align 8
   call void @heap_unlock()
   br label %init_slab
 
 init_slab:
+  ; Newly carved arena pages come directly from fresh anonymous mmap (OS-zeroed).
   %slab_hdr = phi ptr [ %cur, %take_chunk ], [ %cur_re, %take_existing_unmap ], [ %chunk, %install_chunk ]
-  store i64 %psz2, ptr %slab_hdr, align 8
+  store i64 %psz, ptr %slab_hdr, align 8
   %tp2 = getelementptr i8, ptr %slab_hdr, i64 8
   store i64 %b64, ptr %tp2, align 8
   %pay2 = getelementptr i8, ptr %slab_hdr, i64 16
@@ -271,7 +325,19 @@ ret_null:
   ret ptr null
 }
 
-define dso_local void @lml_free(ptr %p) minsize optsize nounwind {
+define dso_local ptr @lml_alloc(i64 %bytes_in) nounwind {
+entry:
+  %p = tail call ptr @lml_alloc_impl(i64 %bytes_in, i1 false)
+  ret ptr %p
+}
+
+define dso_local ptr @lml_alloc_zero(i64 %bytes_in) nounwind {
+entry:
+  %p = tail call ptr @lml_alloc_impl(i64 %bytes_in, i1 true)
+  ret ptr %p
+}
+
+define dso_local void @lml_free(ptr %p) nounwind {
 entry:
   %is_null = icmp eq ptr %p, null
   br i1 %is_null, label %done, label %inspect
@@ -280,25 +346,57 @@ inspect:
   %cap = load i64, ptr %hdr, align 8
   %tp = getelementptr i8, ptr %hdr, i64 8
   %tag = load i64, ptr %tp, align 8
-  %is_large = icmp uge i64 %tag, 7
-  br i1 %is_large, label %free_large, label %free_slab
+  %is_slab = icmp ult i64 %tag, 7
+  br i1 %is_slab, label %free_slab, label %chk_med
+
+chk_med:
+  %med_idx = sub i64 %tag, 8
+  %is_med = icmp ult i64 %med_idx, 6
+  br i1 %is_med, label %free_med, label %free_large
+
+free_med:
+  ; Cache up to 16 blocks for 4..64 KiB buckets and 8 blocks for 128 KiB bucket.
+  %is_128k = icmp eq i64 %med_idx, 5
+  %max_c = select i1 %is_128k, i32 8, i32 16
+  call void @heap_lock()
+  %mcp = getelementptr [8 x i32], ptr @g_med_counts, i64 0, i64 %med_idx
+  %mc = load i32, ptr %mcp, align 4
+  %has_room = icmp slt i32 %mc, %max_c
+  br i1 %has_room, label %cache_med, label %unmap_med
+
+cache_med:
+  %mhp = getelementptr [8 x ptr], ptr @g_med_heads, i64 0, i64 %med_idx
+  %old_mh = load ptr, ptr %mhp, align 8
+  store ptr %old_mh, ptr %p, align 8
+  store ptr %p, ptr %mhp, align 8
+  %mc1 = add i32 %mc, 1
+  store i32 %mc1, ptr %mcp, align 4
+  call void @heap_unlock()
+  br label %done
+
+unmap_med:
+  call void @heap_unlock()
+  br label %free_large
+
 free_large:
   %hi = ptrtoint ptr %hdr to i64
   %r = call i64 @lml_sys2(i32 4, i64 %hi, i64 %cap) ; munmap
   br label %done
+
 free_slab:
   call void @heap_lock()
-  %hp = getelementptr [7 x ptr], ptr @g_free_heads, i64 0, i64 %tag
+  %hp = getelementptr [8 x ptr], ptr @g_free_heads, i64 0, i64 %tag
   %old_head = load ptr, ptr %hp, align 8
   store ptr %old_head, ptr %p, align 8
   store ptr %p, ptr %hp, align 8
   call void @heap_unlock()
   br label %done
+
 done:
   ret void
 }
 
-define dso_local ptr @lml_realloc(ptr %old, i64 %bytes_in) minsize optsize nounwind {
+define dso_local ptr @lml_realloc(ptr %old, i64 %bytes_in) nounwind {
 entry:
   %is_null = icmp eq ptr %old, null
   br i1 %is_null, label %fresh, label %inspect
@@ -312,24 +410,37 @@ inspect:
   %h0 = load i64, ptr %hdr, align 8
   %tp = getelementptr i8, ptr %hdr, i64 8
   %tag = load i64, ptr %tp, align 8
-  %is_large = icmp uge i64 %tag, 7
-  br i1 %is_large, label %large_path, label %slab_path
+  %is_slab = icmp ult i64 %tag, 7
+  br i1 %is_slab, label %slab_path, label %mmap_path
 
 slab_path:
   %fits_same = icmp ule i64 %bytes, %h0
   br i1 %fits_same, label %ret_old, label %alloc_copy
 
-large_path:
+mmap_path:
   %usable_l = sub i64 %h0, 16
   %fits_l = icmp ule i64 %bytes, %usable_l
   br i1 %fits_l, label %ret_old, label %try_mremap
 
 try_mremap:
   %ovf_r = icmp ugt i64 %bytes, -4112
-  br i1 %ovf_r, label %ret_null, label %do_mremap
-do_mremap:
+  br i1 %ovf_r, label %ret_null, label %calc_mremap
+calc_mremap:
+  %to_med = icmp ule i64 %bytes, 131056
+  br i1 %to_med, label %mremap_med, label %mremap_large
+mremap_med:
+  %mneed = add nuw i64 %bytes, 16
+  %mbkt_n = call i64 @pick_med_bucket(i64 %mneed)
+  %ntot_m = shl i64 4096, %mbkt_n
+  %ntag_m = add nuw i64 %mbkt_n, 8
+  br label %do_mremap
+mremap_large:
   %raw = add i64 %bytes, 4111
-  %new_total = and i64 %raw, -4096
+  %ntot_l = and i64 %raw, -4096
+  br label %do_mremap
+do_mremap:
+  %new_total = phi i64 [ %ntot_m, %mremap_med ], [ %ntot_l, %mremap_large ]
+  %new_tag = phi i64 [ %ntag_m, %mremap_med ], [ 7, %mremap_large ]
   %hi = ptrtoint ptr %hdr to i64
   ; sys id 5 = mremap(old_addr, old_size, new_size, MREMAP_MAYMOVE=1, 0)
   %mr = call i64 @lml_sys5(i32 5, i64 %hi, i64 %h0, i64 %new_total, i64 1, i64 0)
@@ -338,17 +449,21 @@ do_mremap:
 mremap_ok:
   %nhdr = inttoptr i64 %mr to ptr
   store i64 %new_total, ptr %nhdr, align 8
+  %ntgp = getelementptr i8, ptr %nhdr, i64 8
+  store i64 %new_tag, ptr %ntgp, align 8
   %npay = getelementptr i8, ptr %nhdr, i64 16
   ret ptr %npay
 
 alloc_copy:
-  %np = call ptr @lml_alloc_zero(i64 %bytes)
+  ; Allocate uninitialized buffer, copy old payload, and zero only newly grown tail [h0, bytes).
+  %np = call ptr @lml_alloc(i64 %bytes)
   %np_null = icmp eq ptr %np, null
   br i1 %np_null, label %ret_null, label %do_copy
 do_copy:
-  %lt = icmp ult i64 %h0, %bytes
-  %cp_n = select i1 %lt, i64 %h0, i64 %bytes
-  %cm = call ptr @memcpy(ptr %np, ptr %old, i64 %cp_n)
+  %cm = call ptr @memcpy(ptr %np, ptr %old, i64 %h0)
+  %tail_p = getelementptr i8, ptr %np, i64 %h0
+  %tail_n = sub nuw i64 %bytes, %h0
+  %tz = call ptr @memset(ptr %tail_p, i32 0, i64 %tail_n)
   call void @lml_free(ptr %old)
   ret ptr %np
 
@@ -362,7 +477,7 @@ ret_null:
 ; Standard Output / Error & Process Exit (write / exit_group syscalls)
 ; ============================================================================
 
-define internal void @lml_linux_write_fd(i64 %fd, ptr %buf, i32 %len) minsize optsize nounwind {
+define internal void @lml_linux_write_fd(i64 %fd, ptr %buf, i32 %len) nounwind {
 entry:
   %bad = icmp sle i32 %len, 0
   br i1 %bad, label %done, label %loop
@@ -393,19 +508,19 @@ done:
   ret void
 }
 
-define dso_local void @lml_stdout_write(ptr %buf, i32 %len) minsize optsize nounwind {
+define dso_local void @lml_stdout_write(ptr %buf, i32 %len) nounwind {
 entry:
   call void @lml_linux_write_fd(i64 1, ptr %buf, i32 %len)
   ret void
 }
 
-define dso_local void @lml_stderr_write(ptr %buf, i32 %len) minsize optsize nounwind {
+define dso_local void @lml_stderr_write(ptr %buf, i32 %len) nounwind {
 entry:
   call void @lml_linux_write_fd(i64 2, ptr %buf, i32 %len)
   ret void
 }
 
-define dso_local void @lml_exit(i32 %code) minsize optsize nounwind {
+define dso_local void @lml_exit(i32 %code) nounwind {
 entry:
   %c64 = sext i32 %code to i64
   %r = call i64 @lml_sys1(i32 12, i64 %c64) ; exit_group
@@ -416,7 +531,7 @@ entry:
 ; UTF-16 Case Folding (ASCII + Latin-1)
 ; ============================================================================
 
-define dso_local i32 @lml_wstr_tolower_buf(ptr %src, i32 %len, ptr %dst, i32 %cap) minsize optsize nounwind {
+define dso_local i32 @lml_wstr_tolower_buf(ptr %src, i32 %len, ptr %dst, i32 %cap) nounwind {
 entry:
   %bad1 = icmp sle i32 %len, 0
   %bad2 = icmp sle i32 %cap, 0

@@ -2,17 +2,23 @@
 ; environment variables, and standard user directories using Win32 kernel32.lib only.
 
 %struct.LmlByteBuf = type { ptr, i32, i32 }
+%struct.LmlByteBuf64 = type { ptr, i64, i64 }
 
 ; lml/core imports
+declare ptr @lml_alloc(i64)
 declare ptr @lml_alloc_zero(i64)
 declare void @lml_free(ptr)
 declare void @lml_buf_init(ptr)
 declare void @lml_buf_clear(ptr)
 declare void @lml_buf_free(ptr)
+declare i32 @lml_buf_reserve(ptr, i32)
 declare i32 @lml_buf_push_u8(ptr, i8)
 declare i32 @lml_buf_push_bytes(ptr, ptr, i32)
 declare i32 @lml_buf_push_cstr(ptr, ptr)
 declare i32 @lml_buf_push_u32_dec(ptr, i32)
+declare void @lml_buf64_init(ptr)
+declare void @lml_buf64_free(ptr)
+declare i32 @lml_buf64_reserve(ptr, i64)
 declare i32 @lml_str_len(ptr)
 declare i32 @lml_str_copy(ptr, i32, ptr)
 declare i32 @lml_str_append(ptr, i32, ptr)
@@ -29,10 +35,14 @@ declare dllimport i32 @DeleteFileW(ptr)
 declare dllimport i32 @RemoveDirectoryW(ptr)
 declare dllimport i32 @MoveFileExW(ptr, ptr, i32)
 declare dllimport ptr @CreateFileW(ptr, i32, i32, ptr, i32, i32, ptr)
+declare dllimport i32 @GetFileSizeEx(ptr, ptr)
 declare dllimport i32 @ReadFile(ptr, ptr, i32, ptr, ptr)
 declare dllimport i32 @WriteFile(ptr, ptr, i32, ptr, ptr)
 declare dllimport i32 @SetFilePointerEx(ptr, i64, ptr, i32)
 declare dllimport i32 @CloseHandle(ptr)
+declare dllimport ptr @FindFirstFileW(ptr, ptr)
+declare dllimport i32 @FindNextFileW(ptr, ptr)
+declare dllimport i32 @FindClose(ptr)
 declare dllimport i32 @GetEnvironmentVariableW(ptr, ptr, i32)
 declare dllimport i32 @GetModuleFileNameW(ptr, ptr, i32)
 
@@ -284,10 +294,11 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_fs_read_file(ptr %path_u8, ptr %out_buf, i32 %max_bytes, ptr captures(address_is_null) %out_err) minsize optsize nounwind {
+define dso_local i32 @lml_fs_read_file(ptr %path_u8, ptr %out_buf, i32 %max_bytes, ptr captures(address_is_null) %out_err) nounwind {
 entry:
-  %chunk = alloca [4096 x i8], align 1
+  %fsz_p = alloca i64, align 8
   %rn = alloca i32, align 4
+  %probe = alloca i8, align 1
   call void @fs_store_err(ptr %out_err, i32 0)
   %ok1 = icmp ne ptr %path_u8, null
   %ok2 = icmp ne ptr %out_buf, null
@@ -309,32 +320,116 @@ open_h:
   %h = call ptr @CreateFileW(ptr %pw, i32 -2147483648, i32 7, ptr null, i32 3, i32 128, ptr null)
   call void @lml_free(ptr %pw)
   %bad = icmp eq ptr %h, inttoptr (i64 -1 to ptr)
-  br i1 %bad, label %fail_open, label %rloop
+  br i1 %bad, label %fail_open, label %stat_h
 fail_open:
   %eo = call i32 @GetLastError()
   call void @fs_store_err(ptr %out_err, i32 %eo)
   ret i32 0
+
+stat_h:
+  store i64 0, ptr %fsz_p, align 8
+  %got_sz = call i32 @GetFileSizeEx(ptr %h, ptr %fsz_p)
+  %sz_ok = icmp ne i32 %got_sz, 0
+  br i1 %sz_ok, label %chk_reg_sz, label %rinit_stream
+
+chk_reg_sz:
+  %fsz = load i64, ptr %fsz_p, align 8
+  %pos_sz = icmp sgt i64 %fsz, 0
+  br i1 %pos_sz, label %reg_chk_cap, label %rinit_stream
+
+reg_chk_cap:
+  %cap64 = zext i32 %cap to i64
+  %too_big = icmp ugt i64 %fsz, %cap64
+  br i1 %too_big, label %fail_big, label %reg_reserve
+
+reg_reserve:
+  %fsz32 = trunc i64 %fsz to i32
+  %res_ok = call i32 @lml_buf_reserve(ptr %out_buf, i32 %fsz32)
+  %res_good = icmp ne i32 %res_ok, 0
+  br i1 %res_good, label %rinit_reg, label %fail_oom
+
+rinit_reg:
+  br label %rinit
+rinit_stream:
+  br label %rinit
+
+rinit:
+  %chunk_lim = phi i32 [ 262144, %rinit_reg ], [ 65536, %rinit_stream ]
+  %p_data = getelementptr %struct.LmlByteBuf, ptr %out_buf, i64 0, i32 0
+  %p_len = getelementptr %struct.LmlByteBuf, ptr %out_buf, i64 0, i32 1
+  %p_cap = getelementptr %struct.LmlByteBuf, ptr %out_buf, i64 0, i32 2
+  br label %rloop
+
 rloop:
-  %total = phi i32 [ 0, %open_h ], [ %total_next, %rpush_ok ]
+  %total = phi i32 [ 0, %rinit ], [ %total_next, %r_adv ]
+  %rem = sub i32 %cap, %total
+  %at_cap = icmp sle i32 %rem, 0
+  br i1 %at_cap, label %probe_eof, label %ensure_space
+
+probe_eof:
   store i32 0, ptr %rn, align 4
-  %rok = call i32 @ReadFile(ptr %h, ptr %chunk, i32 4096, ptr %rn, ptr null)
+  %pok = call i32 @ReadFile(ptr %h, ptr %probe, i32 1, ptr %rn, ptr null)
+  %p_is_ok = icmp ne i32 %pok, 0
+  br i1 %p_is_ok, label %probe_chk_n, label %probe_err
+probe_chk_n:
+  %pn = load i32, ptr %rn, align 4
+  %p_eof = icmp eq i32 %pn, 0
+  br i1 %p_eof, label %ok_close, label %fail_big
+probe_err:
+  %pe = call i32 @GetLastError()
+  %p_pipe = icmp eq i32 %pe, 109 ; ERROR_BROKEN_PIPE
+  br i1 %p_pipe, label %ok_close, label %fail_read_p
+
+ensure_space:
+  %cur_len = load i32, ptr %p_len, align 4
+  %buf_cap = load i32, ptr %p_cap, align 4
+  %need_min = add i32 %cur_len, 1
+  %has_sp = icmp sgt i32 %buf_cap, %need_min
+  br i1 %has_sp, label %do_read, label %grow_space
+
+grow_space:
+  %gt_rem = icmp sgt i32 %chunk_lim, %rem
+  %want_g = select i1 %gt_rem, i32 %rem, i32 %chunk_lim
+  %gok = call i32 @lml_buf_reserve(ptr %out_buf, i32 %want_g)
+  %ggood = icmp ne i32 %gok, 0
+  br i1 %ggood, label %do_read, label %fail_oom
+
+do_read:
+  %data = load ptr, ptr %p_data, align 8
+  %bcap2 = load i32, ptr %p_cap, align 4
+  %avail0 = sub i32 %bcap2, %cur_len
+  %avail = sub i32 %avail0, 1
+  %c1_lt = icmp slt i32 %avail, %rem
+  %c1_v = select i1 %c1_lt, i32 %avail, i32 %rem
+  %c2_lt = icmp slt i32 %c1_v, %chunk_lim
+  %to_read = select i1 %c2_lt, i32 %c1_v, i32 %chunk_lim
+  %cl64 = sext i32 %cur_len to i64
+  %dst = getelementptr i8, ptr %data, i64 %cl64
+  store i32 0, ptr %rn, align 4
+  %rok = call i32 @ReadFile(ptr %h, ptr %dst, i32 %to_read, ptr %rn, ptr null)
   %is_ok = icmp ne i32 %rok, 0
-  br i1 %is_ok, label %chk_n, label %fail_read
+  br i1 %is_ok, label %chk_n, label %chk_rerr
+chk_rerr:
+  %er = call i32 @GetLastError()
+  %r_pipe = icmp eq i32 %er, 109 ; ERROR_BROKEN_PIPE
+  br i1 %r_pipe, label %eof_term, label %fail_read_r
 chk_n:
   %n = load i32, ptr %rn, align 4
   %eof = icmp eq i32 %n, 0
-  br i1 %eof, label %ok_close, label %chk_cap
-chk_cap:
-  %rem = sub i32 %cap, %total
-  %over = icmp sgt i32 %n, %rem
-  br i1 %over, label %fail_big, label %do_push
-do_push:
-  %pb = call i32 @lml_buf_push_bytes(ptr %out_buf, ptr %chunk, i32 %n)
-  %pb_ok = icmp ne i32 %pb, 0
-  br i1 %pb_ok, label %rpush_ok, label %fail_oom
-rpush_ok:
+  br i1 %eof, label %eof_term, label %r_adv
+r_adv:
+  %new_len = add i32 %cur_len, %n
+  store i32 %new_len, ptr %p_len, align 4
+  %nl64 = sext i32 %new_len to i64
+  %nul_p = getelementptr i8, ptr %data, i64 %nl64
+  store i8 0, ptr %nul_p, align 1
   %total_next = add i32 %total, %n
   br label %rloop
+
+eof_term:
+  store i8 0, ptr %dst, align 1
+  br label %ok_close
+
 ok_close:
   %c1 = call i32 @CloseHandle(ptr %h)
   ret i32 1
@@ -346,14 +441,18 @@ fail_oom:
   %c3 = call i32 @CloseHandle(ptr %h)
   call void @fs_store_err(ptr %out_err, i32 8) ; ERROR_NOT_ENOUGH_MEMORY
   ret i32 0
+fail_read_p:
+  br label %fail_read
+fail_read_r:
+  br label %fail_read
 fail_read:
-  %er = call i32 @GetLastError()
+  %er_fin = phi i32 [ %pe, %fail_read_p ], [ %er, %fail_read_r ]
   %c4 = call i32 @CloseHandle(ptr %h)
-  call void @fs_store_err(ptr %out_err, i32 %er)
+  call void @fs_store_err(ptr %out_err, i32 %er_fin)
   ret i32 0
 }
 
-define dso_local i32 @lml_fs_write_file_atomic(ptr %path_u8, ptr %data, i32 %len, i32 %mode, ptr captures(address_is_null) %out_err) minsize optsize nounwind {
+define dso_local i32 @lml_fs_write_file_atomic(ptr %path_u8, ptr %data, i32 %len, i32 %mode, ptr captures(address_is_null) %out_err) nounwind {
 entry:
   %tbuf = alloca %struct.LmlByteBuf, align 8
   %wn = alloca i32, align 4
@@ -789,5 +888,275 @@ ret_err:
   %ne32 = trunc i64 %ne to i32
   ret i32 %ne32
 ret0:
+  ret i32 0
+}
+
+; ============================================================================
+; 64-Bit Whole-File I/O & Directory Listing (Windows)
+; ============================================================================
+
+define dso_local ptr @lml_fs_read_file_alloc(ptr captures(address_is_null) %path, ptr captures(address_is_null) %out_len) nounwind {
+entry:
+  %buf64 = alloca %struct.LmlByteBuf64, align 8
+  %has_ol0 = icmp ne ptr %out_len, null
+  br i1 %has_ol0, label %zero_ol, label %chk_path
+zero_ol:
+  store i64 0, ptr %out_len, align 8
+  br label %chk_path
+chk_path:
+  %path_null = icmp eq ptr %path, null
+  br i1 %path_null, label %ret_null, label %open_f
+open_f:
+  %fd = call i64 @lml_fs_open(ptr %path, i32 0, i32 0)
+  %bad = icmp slt i64 %fd, 0
+  br i1 %bad, label %ret_null, label %get_sz
+get_sz:
+  %sz = call i64 @lml_fs_seek(i64 %fd, i64 0, i32 2)
+  %s0 = call i64 @lml_fs_seek(i64 %fd, i64 0, i32 0)
+  %pos_sz = icmp sgt i64 %sz, 0
+  %lt_max = icmp slt i64 %sz, 9223372036854775807
+  %ok_s0 = icmp sge i64 %s0, 0
+  %ok_a = and i1 %pos_sz, %lt_max
+  %fast_ok = and i1 %ok_a, %ok_s0
+  br i1 %fast_ok, label %alloc_fast, label %stream_init
+
+alloc_fast:
+  %alloc_sz = add nuw i64 %sz, 1
+  %buf = call ptr @lml_alloc(i64 %alloc_sz)
+  %null_b = icmp eq ptr %buf, null
+  br i1 %null_b, label %fail_close, label %rd_loop
+rd_loop:
+  %pos = phi i64 [ 0, %alloc_fast ], [ %pos1, %rd_adv ]
+  %done = icmp sge i64 %pos, %sz
+  br i1 %done, label %finish_fast, label %rd_step
+rd_step:
+  %rem0 = sub i64 %sz, %pos
+  %big_c = icmp sgt i64 %rem0, 1073741824
+  %rem = select i1 %big_c, i64 1073741824, i64 %rem0
+  %dp = getelementptr i8, ptr %buf, i64 %pos
+  %n = call i64 @lml_fs_read(i64 %fd, ptr %dp, i64 %rem)
+  %is_err = icmp slt i64 %n, 0
+  br i1 %is_err, label %fail_free_fast, label %rd_chk_eof
+rd_chk_eof:
+  %is_eof = icmp eq i64 %n, 0
+  br i1 %is_eof, label %finish_fast, label %rd_adv
+rd_adv:
+  %pos1 = add i64 %pos, %n
+  br label %rd_loop
+finish_fast:
+  %actual = phi i64 [ %pos, %rd_loop ], [ %pos, %rd_chk_eof ]
+  %cl1 = call i32 @lml_fs_close(i64 %fd)
+  %nul_p = getelementptr i8, ptr %buf, i64 %actual
+  store i8 0, ptr %nul_p, align 1
+  br i1 %has_ol0, label %st_ol_fast, label %ret_fast
+st_ol_fast:
+  store i64 %actual, ptr %out_len, align 8
+  br label %ret_fast
+ret_fast:
+  ret ptr %buf
+fail_free_fast:
+  call void @lml_free(ptr %buf)
+  br label %fail_close
+
+stream_init:
+  call void @lml_buf64_init(ptr %buf64)
+  %b64_dp = getelementptr %struct.LmlByteBuf64, ptr %buf64, i64 0, i32 0
+  %b64_lp = getelementptr %struct.LmlByteBuf64, ptr %buf64, i64 0, i32 1
+  %b64_cp = getelementptr %struct.LmlByteBuf64, ptr %buf64, i64 0, i32 2
+  %r0 = call i32 @lml_buf64_reserve(ptr %buf64, i64 4096)
+  %r0_ok = icmp ne i32 %r0, 0
+  br i1 %r0_ok, label %stream_loop, label %stream_fail
+stream_loop:
+  %sl = load i64, ptr %b64_lp, align 8
+  %sc = load i64, ptr %b64_cp, align 8
+  %sneed = add i64 %sl, 1
+  %shas = icmp sgt i64 %sc, %sneed
+  br i1 %shas, label %stream_read, label %stream_grow
+stream_grow:
+  %sg = call i32 @lml_buf64_reserve(ptr %buf64, i64 65536)
+  %sg_ok = icmp ne i32 %sg, 0
+  br i1 %sg_ok, label %stream_read, label %stream_fail
+stream_read:
+  %sd = load ptr, ptr %b64_dp, align 8
+  %sc2 = load i64, ptr %b64_cp, align 8
+  %savail0 = sub i64 %sc2, %sl
+  %savail = sub i64 %savail0, 1
+  %sbig = icmp sgt i64 %savail, 65536
+  %schunk = select i1 %sbig, i64 65536, i64 %savail
+  %sdst = getelementptr i8, ptr %sd, i64 %sl
+  %sn = call i64 @lml_fs_read(i64 %fd, ptr %sdst, i64 %schunk)
+  %s_err = icmp slt i64 %sn, 0
+  br i1 %s_err, label %stream_fail, label %stream_chk_eof
+stream_chk_eof:
+  %s_eof = icmp eq i64 %sn, 0
+  br i1 %s_eof, label %stream_done, label %stream_adv
+stream_adv:
+  %sl1 = add i64 %sl, %sn
+  store i64 %sl1, ptr %b64_lp, align 8
+  br label %stream_loop
+stream_done:
+  store i8 0, ptr %sdst, align 1
+  %cl_s = call i32 @lml_fs_close(i64 %fd)
+  br i1 %has_ol0, label %st_ol_s, label %ret_s
+st_ol_s:
+  store i64 %sl, ptr %out_len, align 8
+  br label %ret_s
+ret_s:
+  ret ptr %sd
+stream_fail:
+  call void @lml_buf64_free(ptr %buf64)
+  br label %fail_close
+
+fail_close:
+  %cl2 = call i32 @lml_fs_close(i64 %fd)
+  br label %ret_null
+ret_null:
+  ret ptr null
+}
+
+define dso_local i32 @lml_fs_write_file_raw(ptr captures(address_is_null) %path, ptr captures(address_is_null) %data, i64 %len) nounwind {
+entry:
+  %path_null = icmp eq ptr %path, null
+  %neg_len = icmp slt i64 %len, 0
+  %need_data = icmp sgt i64 %len, 0
+  %data_null = icmp eq ptr %data, null
+  %bad_data = and i1 %need_data, %data_null
+  %b0 = or i1 %path_null, %neg_len
+  %bad_in = or i1 %b0, %bad_data
+  br i1 %bad_in, label %ret_inval, label %do_open
+ret_inval:
+  ret i32 -22 ; -EINVAL
+do_open:
+  %fd = call i64 @lml_fs_open(ptr %path, i32 1, i32 420)
+  %bad = icmp slt i64 %fd, 0
+  br i1 %bad, label %ret_open_err, label %chk_zero
+ret_open_err:
+  %eo = trunc i64 %fd to i32
+  ret i32 %eo
+chk_zero:
+  %is_z = icmp eq i64 %len, 0
+  br i1 %is_z, label %do_close, label %do_wr
+do_wr:
+  %nw = call i64 @lml_fs_write(i64 %fd, ptr %data, i64 %len)
+  %w_neg = icmp slt i64 %nw, 0
+  br i1 %w_neg, label %wr_err, label %chk_short
+wr_err:
+  %cl_e = call i32 @lml_fs_close(i64 %fd)
+  %ew = trunc i64 %nw to i32
+  ret i32 %ew
+chk_short:
+  %short = icmp ne i64 %nw, %len
+  br i1 %short, label %short_err, label %do_close
+short_err:
+  %cl_s = call i32 @lml_fs_close(i64 %fd)
+  ret i32 -5 ; -EIO
+do_close:
+  %cl = call i32 @lml_fs_close(i64 %fd)
+  ret i32 %cl
+}
+
+define dso_local i32 @lml_fs_list_dir(ptr %dir_path, ptr %cb, ptr %ctx) nounwind {
+entry:
+  %wfd = alloca [608 x i8], align 8
+  %u8name = alloca [1024 x i8], align 1
+  %pat = alloca %struct.LmlByteBuf, align 8
+  %p_null = icmp eq ptr %dir_path, null
+  %c_null = icmp eq ptr %cb, null
+  %bad = or i1 %p_null, %c_null
+  br i1 %bad, label %ret_inval, label %chk_empty
+ret_inval:
+  ret i32 -22 ; -EINVAL
+chk_empty:
+  %c0_d = load i8, ptr %dir_path, align 1
+  %d_emp = icmp eq i8 %c0_d, 0
+  br i1 %d_emp, label %ret_inval, label %build_pat
+build_pat:
+  call void @lml_buf_init(ptr %pat)
+  %dlen = call i32 @lml_str_len(ptr %dir_path)
+  %p1 = call i32 @lml_buf_push_bytes(ptr %pat, ptr %dir_path, i32 %dlen)
+  %lm1 = sub i32 %dlen, 1
+  %lm64 = zext i32 %lm1 to i64
+  %lp = getelementptr i8, ptr %dir_path, i64 %lm64
+  %lc = load i8, ptr %lp, align 1
+  %ef = icmp eq i8 %lc, 47 ; '/'
+  %eb = icmp eq i8 %lc, 92 ; '\'
+  %has_sep = or i1 %ef, %eb
+  br i1 %has_sep, label %add_star, label %add_bsl
+add_bsl:
+  %p2 = call i32 @lml_buf_push_u8(ptr %pat, i8 92)
+  br label %add_star
+add_star:
+  %p2_phi = phi i32 [ 1, %build_pat ], [ %p2, %add_bsl ]
+  %p3 = call i32 @lml_buf_push_u8(ptr %pat, i8 42) ; '*'
+  %pa = and i32 %p1, %p2_phi
+  %pb = and i32 %pa, %p3
+  %pok = icmp ne i32 %pb, 0
+  br i1 %pok, label %to_w, label %pat_oom
+pat_oom:
+  call void @lml_buf_free(ptr %pat)
+  ret i32 -12 ; -ENOMEM
+to_w:
+  %pdp = getelementptr %struct.LmlByteBuf, ptr %pat, i64 0, i32 0
+  %pstr = load ptr, ptr %pdp, align 8
+  %pw = call ptr @lml_utf8_to_utf16_alloc(ptr %pstr, i32 -1)
+  call void @lml_buf_free(ptr %pat)
+  %pwn = icmp eq ptr %pw, null
+  br i1 %pwn, label %ret_oom, label %find_first
+ret_oom:
+  ret i32 -12 ; -ENOMEM
+find_first:
+  %h = call ptr @FindFirstFileW(ptr %pw, ptr %wfd)
+  call void @lml_free(ptr %pw)
+  %inv = icmp eq ptr %h, inttoptr (i64 -1 to ptr)
+  br i1 %inv, label %first_err, label %entry_loop
+first_err:
+  %we = call i32 @GetLastError()
+  %is_fnf = icmp eq i32 %we, 2 ; ERROR_FILE_NOT_FOUND
+  br i1 %is_fnf, label %chk_empty_dir, label %ret_we
+chk_empty_dir:
+  %isd = call i32 @lml_fs_is_dir(ptr %dir_path)
+  %d_ok = icmp ne i32 %isd, 0
+  br i1 %d_ok, label %ret_zero_early, label %ret_we
+ret_zero_early:
+  ret i32 0
+ret_we:
+  %ne64 = call i64 @win_err_to_neg_errno(i32 %we)
+  %ne32 = trunc i64 %ne64 to i32
+  ret i32 %ne32
+
+entry_loop:
+  ; WIN32_FIND_DATAW: dwFileAttributes (u32) @ 0, cFileName (WCHAR[260]) @ 44
+  %attr = load i32, ptr %wfd, align 4
+  %dir_bit = and i32 %attr, 16 ; FILE_ATTRIBUTE_DIRECTORY
+  %is_d = icmp ne i32 %dir_bit, 0
+  %is_dir = zext i1 %is_d to i32
+  %wname = getelementptr i8, ptr %wfd, i64 44
+  %u8len = call i32 @lml_utf16_to_utf8_buf(ptr %wname, i32 -1, ptr %u8name, i32 1024)
+  %nc0 = load i8, ptr %u8name, align 1
+  %is_dot0 = icmp eq i8 %nc0, 46
+  br i1 %is_dot0, label %chk_dot1, label %invoke_cb
+chk_dot1:
+  %np1 = getelementptr [1024 x i8], ptr %u8name, i64 0, i64 1
+  %nc1 = load i8, ptr %np1, align 1
+  %is_single = icmp eq i8 %nc1, 0
+  br i1 %is_single, label %find_next, label %chk_dot2
+chk_dot2:
+  %is_d1 = icmp eq i8 %nc1, 46
+  br i1 %is_d1, label %chk_dot3, label %invoke_cb
+chk_dot3:
+  %np2 = getelementptr [1024 x i8], ptr %u8name, i64 0, i64 2
+  %nc2 = load i8, ptr %np2, align 1
+  %is_double = icmp eq i8 %nc2, 0
+  br i1 %is_double, label %find_next, label %invoke_cb
+invoke_cb:
+  %stop = call i32 %cb(ptr %u8name, i32 %is_dir, ptr %ctx)
+  %do_stop = icmp ne i32 %stop, 0
+  br i1 %do_stop, label %done_close, label %find_next
+find_next:
+  %nxt = call i32 @FindNextFileW(ptr %h, ptr %wfd)
+  %more = icmp ne i32 %nxt, 0
+  br i1 %more, label %entry_loop, label %done_close
+done_close:
+  %cl = call i32 @FindClose(ptr %h)
   ret i32 0
 }

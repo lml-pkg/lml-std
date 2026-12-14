@@ -21,7 +21,16 @@ declare dllimport i32 @LCMapStringW(i32, i32, ptr, i32, ptr, i32)
 ; Process Heap Allocators
 ; ============================================================================
 
-define dso_local ptr @lml_alloc_zero(i64 %bytes) minsize optsize nounwind {
+define dso_local ptr @lml_alloc(i64 %bytes) nounwind {
+entry:
+  %is_z = icmp eq i64 %bytes, 0
+  %sz = select i1 %is_z, i64 1, i64 %bytes
+  %heap = call ptr @GetProcessHeap()
+  %p = call ptr @HeapAlloc(ptr %heap, i32 0, i64 %sz)
+  ret ptr %p
+}
+
+define dso_local ptr @lml_alloc_zero(i64 %bytes) nounwind {
 entry:
   %is_z = icmp eq i64 %bytes, 0
   %sz = select i1 %is_z, i64 1, i64 %bytes
@@ -30,7 +39,7 @@ entry:
   ret ptr %p
 }
 
-define dso_local ptr @lml_realloc(ptr %old, i64 %bytes) minsize optsize nounwind {
+define dso_local ptr @lml_realloc(ptr %old, i64 %bytes) nounwind {
 entry:
   %is_null = icmp eq ptr %old, null
   br i1 %is_null, label %fresh, label %grow
@@ -46,7 +55,7 @@ grow:
   ret ptr %p1
 }
 
-define dso_local void @lml_free(ptr %p) minsize optsize nounwind {
+define dso_local void @lml_free(ptr %p) nounwind {
 entry:
   %is_null = icmp eq ptr %p, null
   br i1 %is_null, label %done, label %do_free

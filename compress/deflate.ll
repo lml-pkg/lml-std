@@ -11,6 +11,8 @@ declare void @lml_free(ptr)
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
 declare i32 @llvm.bitreverse.i32(i32)
+declare i32 @llvm.ctlz.i32(i32, i1)
+declare i64 @llvm.cttz.i64(i64, i1)
 declare i32 @llvm.vector.reduce.add.v16i32(<16 x i32>)
 
 ; Bit reader state: { ptr src, i64 len, i64 pos, i64 bitbuf, i32 bitcnt, i32 err }
@@ -23,9 +25,6 @@ declare i32 @llvm.vector.reduce.add.v16i32(<16 x i32>)
 ; fast_lut[idx] (LSB-first 9-bit index): 0 = length > 9 or invalid; else (len << 16) | sym.
 ; { [16 x i32] counts, [288 x i16] symbols, [512 x i32] fast_lut }
 %struct.HuffTable = type { [16 x i32], [288 x i16], [512 x i32] }
-
-; Bit writer state: { ptr dst, i64 cap, i64 pos, i64 bitbuf, i32 bitcnt, i32 err }
-%struct.BitWriter = type { ptr, i64, i64, i64, i32, i32 }
 
 ; RFC 1951 Static Tables
 @c_len_base = private constant [29 x i16] [
@@ -80,6 +79,66 @@ declare i32 @llvm.vector.reduce.add.v16i32(<16 x i32>)
 @c_bit_mask32 = private constant [16 x i32] [
   i32 0, i32 1, i32 3, i32 7, i32 15, i32 31, i32 63, i32 127,
   i32 255, i32 511, i32 1023, i32 2047, i32 4095, i32 8191, i32 16383, i32 32767
+], align 16
+
+; Pre-reversed RFC 1951 fixed Huffman codes: (nbits << 16) | bitrev(code, nbits)
+@c_fixed_lit_lut = private unnamed_addr constant [288 x i32] [
+  i32 524300, i32 524428, i32 524364, i32 524492, i32 524332, i32 524460, i32 524396, i32 524524, i32 524316, i32 524444, i32 524380, i32 524508,
+  i32 524348, i32 524476, i32 524412, i32 524540, i32 524290, i32 524418, i32 524354, i32 524482, i32 524322, i32 524450, i32 524386, i32 524514,
+  i32 524306, i32 524434, i32 524370, i32 524498, i32 524338, i32 524466, i32 524402, i32 524530, i32 524298, i32 524426, i32 524362, i32 524490,
+  i32 524330, i32 524458, i32 524394, i32 524522, i32 524314, i32 524442, i32 524378, i32 524506, i32 524346, i32 524474, i32 524410, i32 524538,
+  i32 524294, i32 524422, i32 524358, i32 524486, i32 524326, i32 524454, i32 524390, i32 524518, i32 524310, i32 524438, i32 524374, i32 524502,
+  i32 524342, i32 524470, i32 524406, i32 524534, i32 524302, i32 524430, i32 524366, i32 524494, i32 524334, i32 524462, i32 524398, i32 524526,
+  i32 524318, i32 524446, i32 524382, i32 524510, i32 524350, i32 524478, i32 524414, i32 524542, i32 524289, i32 524417, i32 524353, i32 524481,
+  i32 524321, i32 524449, i32 524385, i32 524513, i32 524305, i32 524433, i32 524369, i32 524497, i32 524337, i32 524465, i32 524401, i32 524529,
+  i32 524297, i32 524425, i32 524361, i32 524489, i32 524329, i32 524457, i32 524393, i32 524521, i32 524313, i32 524441, i32 524377, i32 524505,
+  i32 524345, i32 524473, i32 524409, i32 524537, i32 524293, i32 524421, i32 524357, i32 524485, i32 524325, i32 524453, i32 524389, i32 524517,
+  i32 524309, i32 524437, i32 524373, i32 524501, i32 524341, i32 524469, i32 524405, i32 524533, i32 524301, i32 524429, i32 524365, i32 524493,
+  i32 524333, i32 524461, i32 524397, i32 524525, i32 524317, i32 524445, i32 524381, i32 524509, i32 524349, i32 524477, i32 524413, i32 524541,
+  i32 589843, i32 590099, i32 589971, i32 590227, i32 589907, i32 590163, i32 590035, i32 590291, i32 589875, i32 590131, i32 590003, i32 590259,
+  i32 589939, i32 590195, i32 590067, i32 590323, i32 589835, i32 590091, i32 589963, i32 590219, i32 589899, i32 590155, i32 590027, i32 590283,
+  i32 589867, i32 590123, i32 589995, i32 590251, i32 589931, i32 590187, i32 590059, i32 590315, i32 589851, i32 590107, i32 589979, i32 590235,
+  i32 589915, i32 590171, i32 590043, i32 590299, i32 589883, i32 590139, i32 590011, i32 590267, i32 589947, i32 590203, i32 590075, i32 590331,
+  i32 589831, i32 590087, i32 589959, i32 590215, i32 589895, i32 590151, i32 590023, i32 590279, i32 589863, i32 590119, i32 589991, i32 590247,
+  i32 589927, i32 590183, i32 590055, i32 590311, i32 589847, i32 590103, i32 589975, i32 590231, i32 589911, i32 590167, i32 590039, i32 590295,
+  i32 589879, i32 590135, i32 590007, i32 590263, i32 589943, i32 590199, i32 590071, i32 590327, i32 589839, i32 590095, i32 589967, i32 590223,
+  i32 589903, i32 590159, i32 590031, i32 590287, i32 589871, i32 590127, i32 589999, i32 590255, i32 589935, i32 590191, i32 590063, i32 590319,
+  i32 589855, i32 590111, i32 589983, i32 590239, i32 589919, i32 590175, i32 590047, i32 590303, i32 589887, i32 590143, i32 590015, i32 590271,
+  i32 589951, i32 590207, i32 590079, i32 590335, i32 458752, i32 458816, i32 458784, i32 458848, i32 458768, i32 458832, i32 458800, i32 458864,
+  i32 458760, i32 458824, i32 458792, i32 458856, i32 458776, i32 458840, i32 458808, i32 458872, i32 458756, i32 458820, i32 458788, i32 458852,
+  i32 458772, i32 458836, i32 458804, i32 458868, i32 524291, i32 524419, i32 524355, i32 524483, i32 524323, i32 524451, i32 524387, i32 524515
+], align 16
+
+; Packed fixed-Huffman match length LUT [0..258]: (tot_bits << 16) | (rev_code | (extra << hb))
+@c_len_enc_lut = private unnamed_addr constant [259 x i32] [
+  i32 0, i32 0, i32 0, i32 458816, i32 458784, i32 458848, i32 458768, i32 458832, i32 458800, i32 458864, i32 458760, i32 524360,
+  i32 524488, i32 524328, i32 524456, i32 524392, i32 524520, i32 524312, i32 524440, i32 589912, i32 590040, i32 590168, i32 590296, i32 589880,
+  i32 590008, i32 590136, i32 590264, i32 589944, i32 590072, i32 590200, i32 590328, i32 589828, i32 589956, i32 590084, i32 590212, i32 655428,
+  i32 655556, i32 655684, i32 655812, i32 655940, i32 656068, i32 656196, i32 656324, i32 655396, i32 655524, i32 655652, i32 655780, i32 655908,
+  i32 656036, i32 656164, i32 656292, i32 655460, i32 655588, i32 655716, i32 655844, i32 655972, i32 656100, i32 656228, i32 656356, i32 655380,
+  i32 655508, i32 655636, i32 655764, i32 655892, i32 656020, i32 656148, i32 656276, i32 720980, i32 721108, i32 721236, i32 721364, i32 721492,
+  i32 721620, i32 721748, i32 721876, i32 722004, i32 722132, i32 722260, i32 722388, i32 722516, i32 722644, i32 722772, i32 722900, i32 720948,
+  i32 721076, i32 721204, i32 721332, i32 721460, i32 721588, i32 721716, i32 721844, i32 721972, i32 722100, i32 722228, i32 722356, i32 722484,
+  i32 722612, i32 722740, i32 722868, i32 721012, i32 721140, i32 721268, i32 721396, i32 721524, i32 721652, i32 721780, i32 721908, i32 722036,
+  i32 722164, i32 722292, i32 722420, i32 722548, i32 722676, i32 722804, i32 722932, i32 786435, i32 786691, i32 786947, i32 787203, i32 787459,
+  i32 787715, i32 787971, i32 788227, i32 788483, i32 788739, i32 788995, i32 789251, i32 789507, i32 789763, i32 790019, i32 790275, i32 852099,
+  i32 852355, i32 852611, i32 852867, i32 853123, i32 853379, i32 853635, i32 853891, i32 854147, i32 854403, i32 854659, i32 854915, i32 855171,
+  i32 855427, i32 855683, i32 855939, i32 856195, i32 856451, i32 856707, i32 856963, i32 857219, i32 857475, i32 857731, i32 857987, i32 858243,
+  i32 858499, i32 858755, i32 859011, i32 859267, i32 859523, i32 859779, i32 860035, i32 852035, i32 852291, i32 852547, i32 852803, i32 853059,
+  i32 853315, i32 853571, i32 853827, i32 854083, i32 854339, i32 854595, i32 854851, i32 855107, i32 855363, i32 855619, i32 855875, i32 856131,
+  i32 856387, i32 856643, i32 856899, i32 857155, i32 857411, i32 857667, i32 857923, i32 858179, i32 858435, i32 858691, i32 858947, i32 859203,
+  i32 859459, i32 859715, i32 859971, i32 852163, i32 852419, i32 852675, i32 852931, i32 853187, i32 853443, i32 853699, i32 853955, i32 854211,
+  i32 854467, i32 854723, i32 854979, i32 855235, i32 855491, i32 855747, i32 856003, i32 856259, i32 856515, i32 856771, i32 857027, i32 857283,
+  i32 857539, i32 857795, i32 858051, i32 858307, i32 858563, i32 858819, i32 859075, i32 859331, i32 859587, i32 859843, i32 860099, i32 852003,
+  i32 852259, i32 852515, i32 852771, i32 853027, i32 853283, i32 853539, i32 853795, i32 854051, i32 854307, i32 854563, i32 854819, i32 855075,
+  i32 855331, i32 855587, i32 855843, i32 856099, i32 856355, i32 856611, i32 856867, i32 857123, i32 857379, i32 857635, i32 857891, i32 858147,
+  i32 858403, i32 858659, i32 858915, i32 859171, i32 859427, i32 859683, i32 524451
+], align 16
+
+; Pre-reversed 5-bit fixed-Huffman distance codes [0..29]
+@c_rev5_lut = private unnamed_addr constant [30 x i8] [
+  i8 0, i8 16, i8 8, i8 24, i8 4, i8 20, i8 12, i8 28, i8 2, i8 18, i8 10, i8 26, i8 6, i8 22, i8 14,
+  i8 30, i8 1, i8 17, i8 9, i8 25, i8 5, i8 21, i8 13, i8 29, i8 3, i8 19, i8 11, i8 27, i8 7, i8 23
 ], align 16
 
 ; ============================================================================
@@ -634,7 +693,7 @@ declare i32 @llvm.vector.reduce.add.v16i32(<16 x i32>)
   ]
 ], align 16
 
-define dso_local i32 @lml_crc32(ptr captures(address_is_null) %data, i64 %len, i32 %init_crc) nounwind memory(read) {
+define dso_local i32 @lml_crc32(ptr captures(address_is_null) %data, i64 %len, i32 %init_crc) nounwind noinline noimplicitfloat memory(read) {
 entry:
   %c0 = xor i32 %init_crc, -1
   %empty = icmp sle i64 %len, 0
@@ -655,17 +714,10 @@ loop16:
   %p1 = getelementptr i8, ptr %data, i64 %i16_4
   %p2 = getelementptr i8, ptr %data, i64 %i16_8
   %p3 = getelementptr i8, ptr %data, i64 %i16_12
-  %w0r = load i32, ptr %p0, align 1
+  ; Compute bytes 4..15 first (independent of %c16) to keep loop-carried latency minimal
   %w1 = load i32, ptr %p1, align 1
   %w2 = load i32, ptr %p2, align 1
   %w3 = load i32, ptr %p3, align 1
-  %w0 = xor i32 %w0r, %c16
-  %b0 = and i32 %w0, 255
-  %w0_8 = lshr i32 %w0, 8
-  %b1 = and i32 %w0_8, 255
-  %w0_16 = lshr i32 %w0, 16
-  %b2 = and i32 %w0_16, 255
-  %b3 = lshr i32 %w0, 24
   %b4 = and i32 %w1, 255
   %w1_8 = lshr i32 %w1, 8
   %b5 = and i32 %w1_8, 255
@@ -684,10 +736,6 @@ loop16:
   %w3_16 = lshr i32 %w3, 16
   %b14 = and i32 %w3_16, 255
   %b15 = lshr i32 %w3, 24
-  %k0 = zext i32 %b0 to i64
-  %k1 = zext i32 %b1 to i64
-  %k2 = zext i32 %b2 to i64
-  %k3 = zext i32 %b3 to i64
   %k4 = zext i32 %b4 to i64
   %k5 = zext i32 %b5 to i64
   %k6 = zext i32 %b6 to i64
@@ -700,10 +748,6 @@ loop16:
   %k13 = zext i32 %b13 to i64
   %k14 = zext i32 %b14 to i64
   %k15 = zext i32 %b15 to i64
-  %tp15 = getelementptr [16 x [256 x i32]], ptr @c_crc32_tables, i64 0, i64 15, i64 %k0
-  %tp14 = getelementptr [16 x [256 x i32]], ptr @c_crc32_tables, i64 0, i64 14, i64 %k1
-  %tp13 = getelementptr [16 x [256 x i32]], ptr @c_crc32_tables, i64 0, i64 13, i64 %k2
-  %tp12 = getelementptr [16 x [256 x i32]], ptr @c_crc32_tables, i64 0, i64 12, i64 %k3
   %tp11 = getelementptr [16 x [256 x i32]], ptr @c_crc32_tables, i64 0, i64 11, i64 %k4
   %tp10 = getelementptr [16 x [256 x i32]], ptr @c_crc32_tables, i64 0, i64 10, i64 %k5
   %tp9 = getelementptr [16 x [256 x i32]], ptr @c_crc32_tables, i64 0, i64 9, i64 %k6
@@ -716,10 +760,6 @@ loop16:
   %tp2 = getelementptr [16 x [256 x i32]], ptr @c_crc32_tables, i64 0, i64 2, i64 %k13
   %tp1 = getelementptr [16 x [256 x i32]], ptr @c_crc32_tables, i64 0, i64 1, i64 %k14
   %tp0 = getelementptr [16 x [256 x i32]], ptr @c_crc32_tables, i64 0, i64 0, i64 %k15
-  %tv15 = load i32, ptr %tp15, align 4
-  %tv14 = load i32, ptr %tp14, align 4
-  %tv13 = load i32, ptr %tp13, align 4
-  %tv12 = load i32, ptr %tp12, align 4
   %tv11 = load i32, ptr %tp11, align 4
   %tv10 = load i32, ptr %tp10, align 4
   %tv9 = load i32, ptr %tp9, align 4
@@ -743,10 +783,31 @@ loop16:
   %b45 = xor i32 %a4, %a5
   %hi0 = xor i32 %b01, %b23
   %hi = xor i32 %hi0, %b45
+  ; Fold bytes 0..3 with previous %c16 last
+  %w0r = load i32, ptr %p0, align 1
+  %w0 = xor i32 %w0r, %c16
+  %b0 = and i32 %w0, 255
+  %w0_8 = lshr i32 %w0, 8
+  %b1 = and i32 %w0_8, 255
+  %w0_16 = lshr i32 %w0, 16
+  %b2 = and i32 %w0_16, 255
+  %b3 = lshr i32 %w0, 24
+  %k0 = zext i32 %b0 to i64
+  %k1 = zext i32 %b1 to i64
+  %k2 = zext i32 %b2 to i64
+  %k3 = zext i32 %b3 to i64
+  %tp15 = getelementptr [16 x [256 x i32]], ptr @c_crc32_tables, i64 0, i64 15, i64 %k0
+  %tp14 = getelementptr [16 x [256 x i32]], ptr @c_crc32_tables, i64 0, i64 14, i64 %k1
+  %tp13 = getelementptr [16 x [256 x i32]], ptr @c_crc32_tables, i64 0, i64 13, i64 %k2
+  %tp12 = getelementptr [16 x [256 x i32]], ptr @c_crc32_tables, i64 0, i64 12, i64 %k3
+  %tv15 = load i32, ptr %tp15, align 4
+  %tv14 = load i32, ptr %tp14, align 4
+  %tv13 = load i32, ptr %tp13, align 4
+  %tv12 = load i32, ptr %tp12, align 4
   %lo0 = xor i32 %tv15, %tv14
   %lo1 = xor i32 %tv13, %tv12
   %lo = xor i32 %lo0, %lo1
-  %c16_next = xor i32 %lo, %hi
+  %c16_next = xor i32 %hi, %lo
   %i16_next = add i64 %i16, 16
   %more16 = icmp sle i64 %i16_next, %len16
   br i1 %more16, label %loop16, label %tail_chk
@@ -793,28 +854,78 @@ outer:
   %end = add i64 %pos, %chunk
   %end16 = sub i64 %end, 16
   %has16 = icmp sge i64 %chunk, 16
-  br i1 %has16, label %vec16, label %tail_chk
+  br i1 %has16, label %chk256, label %tail_chk
+chk256:
+  %end256 = sub i64 %end, 256
+  %has256 = icmp sge i64 %chunk, 256
+  br i1 %has256, label %vec256_outer, label %vec16_enter
+vec256_outer:
+  %iv256 = phi i64 [ %pos, %chk256 ], [ %iv256_n, %vec256_merge ]
+  %vs1_256 = phi <16 x i32> [ zeroinitializer, %chk256 ], [ %vs1_m, %vec256_merge ]
+  %vps_256 = phi <16 x i32> [ zeroinitializer, %chk256 ], [ %vps_m, %vec256_merge ]
+  br label %vec256_in
+vec256_in:
+  ; 16 x 16 = 256 bytes in <16 x i16> (max lane: vs1_sub <= 4080, vps_sub <= 30600)
+  %k256 = phi i64 [ 0, %vec256_outer ], [ %k256_n, %vec256_in ]
+  %vs1_sub = phi <16 x i16> [ zeroinitializer, %vec256_outer ], [ %vs1_sub_n, %vec256_in ]
+  %vps_sub = phi <16 x i16> [ zeroinitializer, %vec256_outer ], [ %vps_sub_n, %vec256_in ]
+  %vps_sub_n = add <16 x i16> %vps_sub, %vs1_sub
+  %off256 = add i64 %iv256, %k256
+  %vp256 = getelementptr i8, ptr %data, i64 %off256
+  %v8_256 = load <16 x i8>, ptr %vp256, align 1
+  %v16_256 = zext <16 x i8> %v8_256 to <16 x i16>
+  %vs1_sub_n = add <16 x i16> %vs1_sub, %v16_256
+  %k256_n = add i64 %k256, 16
+  %k256_more = icmp ult i64 %k256_n, 256
+  br i1 %k256_more, label %vec256_in, label %vec256_merge
+vec256_merge:
+  %vs1_sub32 = zext <16 x i16> %vs1_sub_n to <16 x i32>
+  %vps_sub32 = zext <16 x i16> %vps_sub_n to <16 x i32>
+  %vs1_x16 = shl <16 x i32> %vs1_256, <i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4>
+  %vps_m0 = add <16 x i32> %vps_256, %vs1_x16
+  %vps_m = add <16 x i32> %vps_m0, %vps_sub32
+  %vs1_m = add <16 x i32> %vs1_256, %vs1_sub32
+  %iv256_n = add i64 %iv256, 256
+  %v256_more = icmp sle i64 %iv256_n, %end256
+  br i1 %v256_more, label %vec256_outer, label %vec16_enter
+vec16_enter:
+  %iv_e = phi i64 [ %pos, %chk256 ], [ %iv256_n, %vec256_merge ]
+  %vs1_e = phi <16 x i32> [ zeroinitializer, %chk256 ], [ %vs1_m, %vec256_merge ]
+  %vps_e = phi <16 x i32> [ zeroinitializer, %chk256 ], [ %vps_m, %vec256_merge ]
+  %has_rem16 = icmp sle i64 %iv_e, %end16
+  br i1 %has_rem16, label %vec16, label %vec16_fin
 vec16:
-  %iv = phi i64 [ %pos, %outer ], [ %iv1, %vec16 ]
-  %av = phi i32 [ %s1, %outer ], [ %av1, %vec16 ]
-  %bv = phi i32 [ %s2, %outer ], [ %bv1, %vec16 ]
+  %iv = phi i64 [ %iv_e, %vec16_enter ], [ %iv1, %vec16 ]
+  %vs1 = phi <16 x i32> [ %vs1_e, %vec16_enter ], [ %vs1_n, %vec16 ]
+  %vps = phi <16 x i32> [ %vps_e, %vec16_enter ], [ %vps_n, %vec16 ]
+  %vps_n = add <16 x i32> %vps, %vs1
   %vp = getelementptr i8, ptr %data, i64 %iv
   %v8 = load <16 x i8>, ptr %vp, align 1
   %v32 = zext <16 x i8> %v8 to <16 x i32>
-  %sum_x = call i32 @llvm.vector.reduce.add.v16i32(<16 x i32> %v32)
-  %wvec = mul nuw nsw <16 x i32> %v32, <i32 16, i32 15, i32 14, i32 13, i32 12, i32 11, i32 10, i32 9, i32 8, i32 7, i32 6, i32 5, i32 4, i32 3, i32 2, i32 1>
-  %sum_w = call i32 @llvm.vector.reduce.add.v16i32(<16 x i32> %wvec)
-  %a16 = shl i32 %av, 4
-  %b_add0 = add i32 %bv, %a16
-  %bv1 = add i32 %b_add0, %sum_w
-  %av1 = add i32 %av, %sum_x
+  %vs1_n = add <16 x i32> %vs1, %v32
   %iv1 = add i64 %iv, 16
   %vmore = icmp sle i64 %iv1, %end16
-  br i1 %vmore, label %vec16, label %tail_chk
+  br i1 %vmore, label %vec16, label %vec16_fin
+vec16_fin:
+  %iv_fin = phi i64 [ %iv_e, %vec16_enter ], [ %iv1, %vec16 ]
+  %vs1_fin = phi <16 x i32> [ %vs1_e, %vec16_enter ], [ %vs1_n, %vec16 ]
+  %vps_fin = phi <16 x i32> [ %vps_e, %vec16_enter ], [ %vps_n, %vec16 ]
+  %nbytes64 = sub i64 %iv_fin, %pos
+  %nbytes32 = trunc i64 %nbytes64 to i32
+  %sum_x = call i32 @llvm.vector.reduce.add.v16i32(<16 x i32> %vs1_fin)
+  %vps16 = shl <16 x i32> %vps_fin, <i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4>
+  %vw = mul <16 x i32> %vs1_fin, <i32 16, i32 15, i32 14, i32 13, i32 12, i32 11, i32 10, i32 9, i32 8, i32 7, i32 6, i32 5, i32 4, i32 3, i32 2, i32 1>
+  %vb = add <16 x i32> %vps16, %vw
+  %sum_b = call i32 @llvm.vector.reduce.add.v16i32(<16 x i32> %vb)
+  %s1_term = mul i32 %s1, %nbytes32
+  %b_add0 = add i32 %s2, %s1_term
+  %bv1 = add i32 %b_add0, %sum_b
+  %av1 = add i32 %s1, %sum_x
+  br label %tail_chk
 tail_chk:
-  %it0 = phi i64 [ %pos, %outer ], [ %iv1, %vec16 ]
-  %at0 = phi i32 [ %s1, %outer ], [ %av1, %vec16 ]
-  %bt0 = phi i32 [ %s2, %outer ], [ %bv1, %vec16 ]
+  %it0 = phi i64 [ %pos, %outer ], [ %iv_fin, %vec16_fin ]
+  %at0 = phi i32 [ %s1, %outer ], [ %av1, %vec16_fin ]
+  %bt0 = phi i32 [ %s2, %outer ], [ %bv1, %vec16_fin ]
   %has_t = icmp slt i64 %it0, %end
   br i1 %has_t, label %inner, label %mod_step
 inner:
@@ -2372,7 +2483,37 @@ chk_body_bounds:
   %pos = phi i64 [ %pos3, %chk_hcrc ], [ %pos3_2, %do_hcrc ]
   %tail_lim = sub i64 %src_len, 8
   %ok_pos = icmp slt i64 %pos, %tail_lim
-  br i1 %ok_pos, label %do_gz_inf, label %fail_free
+  br i1 %ok_pos, label %chk_presize, label %fail_free
+chk_presize:
+  ; Pre-size output buffer once on first valid member using trailer ISIZE, clamped against gzip bombs
+  %is_first = icmp eq i64 %mstart, 0
+  %has_max_cap = icmp sgt i64 %max_out, 0
+  %try_pre = and i1 %is_first, %has_max_cap
+  br i1 %try_pre, label %do_presize, label %do_gz_inf
+do_presize:
+  %pre_off = sub i64 %src_len, 4
+  %pre_isp = getelementptr i8, ptr %src, i64 %pre_off
+  %pre_is32 = load i32, ptr %pre_isp, align 1
+  %pre_is64 = zext i32 %pre_is32 to i64
+  %pre_ovf = icmp ugt i64 %src_len, 1152921504606846975
+  %pre_x8_raw = shl i64 %src_len, 3
+  %pre_x8 = select i1 %pre_ovf, i64 %max_out, i64 %pre_x8_raw
+  %pre_gt1m = icmp ugt i64 %pre_x8, 1048576
+  %pre_blim = select i1 %pre_gt1m, i64 %pre_x8, i64 1048576
+  %pre_gt_b = icmp ugt i64 %pre_is64, %pre_blim
+  %pre_c0 = select i1 %pre_gt_b, i64 %pre_blim, i64 %pre_is64
+  %pre_gt_m = icmp ugt i64 %pre_c0, %max_out
+  %pre_cap = select i1 %pre_gt_m, i64 %max_out, i64 %pre_c0
+  %pre_nz = icmp ugt i64 %pre_cap, 0
+  br i1 %pre_nz, label %alloc_presize, label %do_gz_inf
+alloc_presize:
+  %pre_buf = call ptr @lml_alloc_zero(i64 %pre_cap)
+  %pre_ok = icmp ne ptr %pre_buf, null
+  br i1 %pre_ok, label %save_presize, label %do_gz_inf
+save_presize:
+  store ptr %pre_buf, ptr %s0, align 8
+  store i64 %pre_cap, ptr %s1, align 8
+  br label %do_gz_inf
 do_gz_inf:
   %m_out_start = load i64, ptr %s2, align 8
   store i64 0, ptr %consumed, align 8
@@ -2437,170 +2578,10 @@ fail:
 }
 
 ; ============================================================================
-; BitWriter & RFC 1951 DEFLATE Compressor (LZ77 + Fixed Huffman, Stored fallback)
+; RFC 1951 DEFLATE Compressor (Registerized 64-bit BitWriter + LZ77 + Fixed Huffman)
 ; ============================================================================
 
-define internal void @bw_write_bits(ptr captures(none) %bw, i32 %val, i32 %nbits) nounwind {
-entry:
-  %z = icmp sle i32 %nbits, 0
-  br i1 %z, label %done, label %do_w
-do_w:
-  %dstp = getelementptr %struct.BitWriter, ptr %bw, i64 0, i32 0
-  %capp = getelementptr %struct.BitWriter, ptr %bw, i64 0, i32 1
-  %posp = getelementptr %struct.BitWriter, ptr %bw, i64 0, i32 2
-  %bufp = getelementptr %struct.BitWriter, ptr %bw, i64 0, i32 3
-  %cntp = getelementptr %struct.BitWriter, ptr %bw, i64 0, i32 4
-  %errp = getelementptr %struct.BitWriter, ptr %bw, i64 0, i32 5
-  %dst = load ptr, ptr %dstp, align 8
-  %cap = load i64, ptr %capp, align 8
-  %pos0 = load i64, ptr %posp, align 8
-  %buf0 = load i64, ptr %bufp, align 8
-  %cnt0 = load i32, ptr %cntp, align 4
-
-  %v64 = zext i32 %val to i64
-  %sh = zext i32 %cnt0 to i64
-  %vs = shl i64 %v64, %sh
-  %buf1 = or i64 %buf0, %vs
-  %cnt1 = add i32 %cnt0, %nbits
-  br label %flush
-flush:
-  %pos = phi i64 [ %pos0, %do_w ], [ %pos_n, %emit ]
-  %buf = phi i64 [ %buf1, %do_w ], [ %buf_n, %emit ]
-  %cnt = phi i32 [ %cnt1, %do_w ], [ %cnt_n, %emit ]
-  %ge8 = icmp sge i32 %cnt, 8
-  br i1 %ge8, label %chk_cap, label %save
-chk_cap:
-  %fit = icmp slt i64 %pos, %cap
-  br i1 %fit, label %emit, label %set_err
-set_err:
-  store i32 1, ptr %errp, align 4
-  ret void
-emit:
-  %byte = trunc i64 %buf to i8
-  %dp = getelementptr i8, ptr %dst, i64 %pos
-  store i8 %byte, ptr %dp, align 1
-  %pos_n = add i64 %pos, 1
-  %buf_n = lshr i64 %buf, 8
-  %cnt_n = sub i32 %cnt, 8
-  br label %flush
-save:
-  store i64 %pos, ptr %posp, align 8
-  store i64 %buf, ptr %bufp, align 8
-  store i32 %cnt, ptr %cntp, align 4
-  ret void
-done:
-  ret void
-}
-
-define internal void @bw_write_rev(ptr captures(none) %bw, i32 %code, i32 %nbits) nounwind {
-entry:
-  br label %loop
-loop:
-  %i = phi i32 [ 0, %entry ], [ %i1, %loop ]
-  %c = phi i32 [ %code, %entry ], [ %c1, %loop ]
-  %rev = phi i32 [ 0, %entry ], [ %rev1, %loop ]
-  %bit = and i32 %c, 1
-  %rsh = shl i32 %rev, 1
-  %rev1 = or i32 %rsh, %bit
-  %c1 = lshr i32 %c, 1
-  %i1 = add i32 %i, 1
-  %more = icmp slt i32 %i1, %nbits
-  br i1 %more, label %loop, label %done
-done:
-  call void @bw_write_bits(ptr %bw, i32 %rev1, i32 %nbits)
-  ret void
-}
-
-define internal void @bw_emit_fixed_lit(ptr captures(none) %bw, i32 %sym) nounwind {
-entry:
-  %lt144 = icmp slt i32 %sym, 144
-  br i1 %lt144, label %r0, label %c1
-r0:
-  %code0 = add i32 %sym, 48
-  call void @bw_write_rev(ptr %bw, i32 %code0, i32 8)
-  ret void
-c1:
-  %lt256 = icmp slt i32 %sym, 256
-  br i1 %lt256, label %r1, label %c2
-r1:
-  %d1 = sub i32 %sym, 144
-  %code1 = add i32 %d1, 400
-  call void @bw_write_rev(ptr %bw, i32 %code1, i32 9)
-  ret void
-c2:
-  %lt280 = icmp slt i32 %sym, 280
-  br i1 %lt280, label %r2, label %r3
-r2:
-  %code2 = sub i32 %sym, 256
-  call void @bw_write_rev(ptr %bw, i32 %code2, i32 7)
-  ret void
-r3:
-  %d3 = sub i32 %sym, 280
-  %code3 = add i32 %d3, 192
-  call void @bw_write_rev(ptr %bw, i32 %code3, i32 8)
-  ret void
-}
-
-define internal void @bw_emit_match(ptr captures(none) %bw, i32 %mlen, i32 %mdist) nounwind {
-entry:
-  ; Find length code 0..28
-  br label %lloop
-lloop:
-  %li = phi i64 [ 0, %entry ], [ %li1, %lnext ]
-  %li1 = add i64 %li, 1
-  %is_last = icmp eq i64 %li, 28
-  br i1 %is_last, label %lfound, label %lchk
-lchk:
-  %np = getelementptr [29 x i16], ptr @c_len_base, i64 0, i64 %li1
-  %nv16 = load i16, ptr %np, align 2
-  %nv = zext i16 %nv16 to i32
-  %lt = icmp slt i32 %mlen, %nv
-  br i1 %lt, label %lfound, label %lnext
-lnext:
-  br label %lloop
-lfound:
-  %lcode = trunc i64 %li to i32
-  %lsym = add i32 %lcode, 257
-  call void @bw_emit_fixed_lit(ptr %bw, i32 %lsym)
-  %lbp = getelementptr [29 x i16], ptr @c_len_base, i64 0, i64 %li
-  %lep = getelementptr [29 x i8], ptr @c_len_extra, i64 0, i64 %li
-  %lb16 = load i16, ptr %lbp, align 2
-  %le8 = load i8, ptr %lep, align 1
-  %lb = zext i16 %lb16 to i32
-  %le = zext i8 %le8 to i32
-  %lex = sub i32 %mlen, %lb
-  call void @bw_write_bits(ptr %bw, i32 %lex, i32 %le)
-
-  ; Find distance code 0..29
-  br label %dloop
-dloop:
-  %di = phi i64 [ 0, %lfound ], [ %di1, %dnext ]
-  %di1 = add i64 %di, 1
-  %dis_last = icmp eq i64 %di, 29
-  br i1 %dis_last, label %dfound, label %dchk
-dchk:
-  %dnp = getelementptr [30 x i16], ptr @c_dist_base, i64 0, i64 %di1
-  %dnv16 = load i16, ptr %dnp, align 2
-  %dnv = zext i16 %dnv16 to i32
-  %dlt = icmp slt i32 %mdist, %dnv
-  br i1 %dlt, label %dfound, label %dnext
-dnext:
-  br label %dloop
-dfound:
-  %dcode = trunc i64 %di to i32
-  call void @bw_write_rev(ptr %bw, i32 %dcode, i32 5)
-  %dbp = getelementptr [30 x i16], ptr @c_dist_base, i64 0, i64 %di
-  %dep = getelementptr [30 x i8], ptr @c_dist_extra, i64 0, i64 %di
-  %db16 = load i16, ptr %dbp, align 2
-  %de8 = load i8, ptr %dep, align 1
-  %db = zext i16 %db16 to i32
-  %de = zext i8 %de8 to i32
-  %dex = sub i32 %mdist, %db
-  call void @bw_write_bits(ptr %bw, i32 %dex, i32 %de)
-  ret void
-}
-
-; Write stored-blocks fallback if fixed Huffman overflows, expands, or OOMs
+; Write stored-blocks fallback if fixed Huffman overflows or OOMs
 define internal i32 @deflate_stored(ptr captures(none) %src, i64 %src_len, ptr captures(none) %dst, i64 %dst_cap, ptr captures(none) %out_len) nounwind memory(argmem: readwrite) {
 entry:
   %neg_s = icmp slt i64 %src_len, 0
@@ -2647,10 +2628,469 @@ fail:
   ret i32 0
 }
 
+; Fast LZ77 + fixed-Huffman compressor for inputs <= 65536 bytes using a stack-allocated
+; 2048-entry [2048 x i16] hash table (4 KiB, stores pos + 1 where 0 = empty).
+; Returns 1 on success, 0 on dst_cap overflow.
+define internal i32 @deflate_fixed_small(ptr captures(none) %src, i64 %src_len, ptr captures(none) %dst, i64 %dst_cap, ptr captures(none) %out_len) nounwind noinline memory(read, argmem: readwrite) {
+entry:
+  %ht = alloca [2048 x i16], align 32
+  %ht0 = getelementptr [2048 x i16], ptr %ht, i64 0, i64 0
+  call void @llvm.memset.p0.i8.i64(ptr %ht0, i8 0, i64 4096, i1 false)
+  %limit = sub i64 %src_len, 4
+  br label %loop
+
+loop:
+  ; Initial BFINAL=1, BTYPE=01 (fixed Huffman) -> 3 bits = 0b011 = 3
+  %pos = phi i64 [ 0, %entry ], [ %pos_next, %bit_done ]
+  %buf = phi i64 [ 3, %entry ], [ %buf_next, %bit_done ]
+  %cnt = phi i32 [ 3, %entry ], [ %cnt_next, %bit_done ]
+  %opos = phi i64 [ 0, %entry ], [ %opos_next, %bit_done ]
+  %done_in = icmp sge i64 %pos, %src_len
+  br i1 %done_in, label %finish, label %try_match
+
+try_match:
+  %can_h = icmp sle i64 %pos, %limit
+  br i1 %can_h, label %do_hash, label %emit_lit
+
+do_hash:
+  %p0 = getelementptr i8, ptr %src, i64 %pos
+  %w = load i32, ptr %p0, align 1
+  %v24 = and i32 %w, 16777215
+  %hm = mul i32 %v24, 506832829
+  %hidx = lshr i32 %hm, 21 ; 11-bit index [0..2047]
+  %hidx64 = zext i32 %hidx to i64
+  %hp = getelementptr [2048 x i16], ptr %ht, i64 0, i64 %hidx64
+  %prev_raw = load i16, ptr %hp, align 2
+  %pos_p1 = add i64 %pos, 1
+  %cur16 = trunc i64 %pos_p1 to i16
+  store i16 %cur16, ptr %hp, align 2
+  %has_prev = icmp ne i16 %prev_raw, 0
+  br i1 %has_prev, label %chk_dist, label %emit_lit_w
+
+chk_dist:
+  %prev_z = zext i16 %prev_raw to i64
+  %prev64 = sub i64 %prev_z, 1
+  %dist = sub i64 %pos, %prev64
+  %d_ok0 = icmp sgt i64 %dist, 0
+  %d_ok1 = icmp sle i64 %dist, 32768
+  %d_ok = and i1 %d_ok0, %d_ok1
+  br i1 %d_ok, label %chk_m3, label %emit_lit_w
+
+chk_m3:
+  %pp = getelementptr i8, ptr %src, i64 %prev64
+  %pw = load i32, ptr %pp, align 1
+  %dw = xor i32 %w, %pw
+  %d24 = and i32 %dw, 16777215
+  %m3_ok = icmp eq i32 %d24, 0
+  br i1 %m3_ok, label %cmp_len, label %emit_lit_w
+
+cmp_len:
+  %rem_m = sub i64 %src_len, %pos
+  %gt258 = icmp sgt i64 %rem_m, 258
+  %max_m = select i1 %gt258, i64 258, i64 %rem_m
+  %has8 = icmp sge i64 %max_m, 8
+  br i1 %has8, label %mloop8_prep, label %mtail_chk
+
+mloop8_prep:
+  %max_m8 = sub i64 %max_m, 8
+  br label %mloop8
+
+mloop8:
+  %ml8 = phi i64 [ 0, %mloop8_prep ], [ %ml8_n, %mloop8_eq ]
+  %ca_p = getelementptr i8, ptr %p0, i64 %ml8
+  %cb_p = getelementptr i8, ptr %pp, i64 %ml8
+  %qa = load i64, ptr %ca_p, align 1
+  %qb = load i64, ptr %cb_p, align 1
+  %qdiff = xor i64 %qa, %qb
+  %qsame = icmp eq i64 %qdiff, 0
+  br i1 %qsame, label %mloop8_eq, label %mloop8_diff
+
+mloop8_diff:
+  %tz = call i64 @llvm.cttz.i64(i64 %qdiff, i1 true)
+  %eq_b = lshr i64 %tz, 3
+  %ml_d = add i64 %ml8, %eq_b
+  br label %emit_match
+
+mloop8_eq:
+  %ml8_n = add i64 %ml8, 8
+  %more8 = icmp sle i64 %ml8_n, %max_m8
+  br i1 %more8, label %mloop8, label %mtail_chk
+
+mtail_chk:
+  %ml_t0 = phi i64 [ 3, %cmp_len ], [ %ml8_n, %mloop8_eq ]
+  %has_mt = icmp slt i64 %ml_t0, %max_m
+  br i1 %has_mt, label %mtail_loop, label %emit_match
+
+mtail_loop:
+  %mlt = phi i64 [ %ml_t0, %mtail_chk ], [ %mlt1, %mtail_eq ]
+  %ta_p = getelementptr i8, ptr %p0, i64 %mlt
+  %tb_p = getelementptr i8, ptr %pp, i64 %mlt
+  %ta = load i8, ptr %ta_p, align 1
+  %tb = load i8, ptr %tb_p, align 1
+  %tsame = icmp eq i8 %ta, %tb
+  br i1 %tsame, label %mtail_eq, label %emit_match
+
+mtail_eq:
+  %mlt1 = add i64 %mlt, 1
+  %tmore = icmp slt i64 %mlt1, %max_m
+  br i1 %tmore, label %mtail_loop, label %emit_match
+
+emit_match:
+  %ml_fin = phi i64 [ %ml_d, %mloop8_diff ], [ %ml_t0, %mtail_chk ], [ %mlt, %mtail_loop ], [ %mlt1, %mtail_eq ]
+  ; O(1) length symbol + extra bits lookup
+  %lep = getelementptr [259 x i32], ptr @c_len_enc_lut, i64 0, i64 %ml_fin
+  %le_ent = load i32, ptr %lep, align 4
+  %lbits32 = and i32 %le_ent, 65535
+  %ln = lshr i32 %le_ent, 16
+  ; Branchless O(1) ctlz distance code + extra bits
+  %dist32 = trunc i64 %dist to i32
+  %dm1 = sub i32 %dist32, 1
+  %dm1_safe = or i32 %dm1, 4
+  %dlz = call i32 @llvm.ctlz.i32(i32 %dm1_safe, i1 true)
+  %dm = sub i32 31, %dlz
+  %de_ge4 = sub i32 %dm, 1
+  %db_sh = lshr i32 %dm1, %de_ge4
+  %db_bit = and i32 %db_sh, 1
+  %dm2 = shl i32 %dm, 1
+  %dc_ge4 = or i32 %dm2, %db_bit
+  %done_sh = shl i32 1, %de_ge4
+  %dmask = sub i32 %done_sh, 1
+  %dex_ge4 = and i32 %dm1, %dmask
+  %is_lt4 = icmp ult i32 %dm1, 4
+  %dcode = select i1 %is_lt4, i32 %dm1, i32 %dc_ge4
+  %de = select i1 %is_lt4, i32 0, i32 %de_ge4
+  %dex = select i1 %is_lt4, i32 0, i32 %dex_ge4
+  %dc64 = zext i32 %dcode to i64
+  %r5p = getelementptr [30 x i8], ptr @c_rev5_lut, i64 0, i64 %dc64
+  %r5_8 = load i8, ptr %r5p, align 1
+  %r5 = zext i8 %r5_8 to i32
+  %dex_sh = shl i32 %dex, 5
+  %dbits32 = or i32 %r5, %dex_sh
+  %dn = add i32 %de, 5
+  ; Pack full match (12..31 bits) into a single bitbuf emit
+  %lbits64 = zext i32 %lbits32 to i64
+  %dbits64 = zext i32 %dbits32 to i64
+  %ln64 = zext i32 %ln to i64
+  %dbits_sh = shl i64 %dbits64, %ln64
+  %match_bits = or i64 %lbits64, %dbits_sh
+  %match_nbits = add i32 %ln, %dn
+  %pos_m = add i64 %pos, %ml_fin
+  br label %bit_emit
+
+emit_lit:
+  %lp = getelementptr i8, ptr %src, i64 %pos
+  %lb = load i8, ptr %lp, align 1
+  %lsym_b = zext i8 %lb to i64
+  br label %emit_lit_common
+
+emit_lit_w:
+  %lw8 = and i32 %w, 255
+  %lsym_w = zext i32 %lw8 to i64
+  br label %emit_lit_common
+
+emit_lit_common:
+  %lsym = phi i64 [ %lsym_b, %emit_lit ], [ %lsym_w, %emit_lit_w ]
+  %flp = getelementptr [288 x i32], ptr @c_fixed_lit_lut, i64 0, i64 %lsym
+  %fle = load i32, ptr %flp, align 4
+  %l_bits32 = and i32 %fle, 65535
+  %l_bits64 = zext i32 %l_bits32 to i64
+  %l_nbits = lshr i32 %fle, 16
+  %pos_l = add i64 %pos, 1
+  br label %bit_emit
+
+bit_emit:
+  %emit_val = phi i64 [ %match_bits, %emit_match ], [ %l_bits64, %emit_lit_common ]
+  %emit_n = phi i32 [ %match_nbits, %emit_match ], [ %l_nbits, %emit_lit_common ]
+  %pos_next = phi i64 [ %pos_m, %emit_match ], [ %pos_l, %emit_lit_common ]
+  %sh = zext i32 %cnt to i64
+  %v_sh = shl i64 %emit_val, %sh
+  %buf_or = or i64 %buf, %v_sh
+  %cnt_sum = add i32 %cnt, %emit_n
+  %need_flush = icmp uge i32 %cnt_sum, 64
+  br i1 %need_flush, label %do_flush, label %bit_done
+
+do_flush:
+  %rem_cap = sub i64 %dst_cap, %opos
+  %has_room8 = icmp uge i64 %rem_cap, 8
+  br i1 %has_room8, label %flush_fast8, label %overflow
+
+flush_fast8:
+  %dp8 = getelementptr i8, ptr %dst, i64 %opos
+  store i64 %buf_or, ptr %dp8, align 1
+  %opos_f8 = add i64 %opos, 8
+  %rem_sh32 = sub i32 64, %cnt
+  %rem_sh64 = zext i32 %rem_sh32 to i64
+  %buf_f8 = lshr i64 %emit_val, %rem_sh64
+  %cnt_f8 = sub i32 %cnt_sum, 64
+  br label %bit_done
+
+bit_done:
+  %buf_next = phi i64 [ %buf_or, %bit_emit ], [ %buf_f8, %flush_fast8 ]
+  %cnt_next = phi i32 [ %cnt_sum, %bit_emit ], [ %cnt_f8, %flush_fast8 ]
+  %opos_next = phi i64 [ %opos, %bit_emit ], [ %opos_f8, %flush_fast8 ]
+  br label %loop
+
+finish:
+  ; EOB symbol 256 is 7 zero bits; flush (cnt + 7 + 7) >> 3 bytes (1..9 bytes)
+  %tot_bits = add i32 %cnt, 7
+  %tb7 = add i32 %tot_bits, 7
+  %nbytes32 = lshr i32 %tb7, 3
+  %nbytes64 = zext i32 %nbytes32 to i64
+  %rem_fin = sub i64 %dst_cap, %opos
+  %fin_fits = icmp uge i64 %rem_fin, %nbytes64
+  br i1 %fin_fits, label %fin_flush, label %overflow
+
+fin_flush:
+  %fk = phi i64 [ 0, %finish ], [ %fk1, %fin_flush ]
+  %fbuf = phi i64 [ %buf, %finish ], [ %fbuf_n, %fin_flush ]
+  %fb = trunc i64 %fbuf to i8
+  %fidx = add i64 %opos, %fk
+  %fdp = getelementptr i8, ptr %dst, i64 %fidx
+  store i8 %fb, ptr %fdp, align 1
+  %fbuf_n = lshr i64 %fbuf, 8
+  %fk1 = add i64 %fk, 1
+  %fmore = icmp ult i64 %fk1, %nbytes64
+  br i1 %fmore, label %fin_flush, label %ret_ok
+
+ret_ok:
+  %fpos = add i64 %opos, %nbytes64
+  store i64 %fpos, ptr %out_len, align 8
+  ret i32 1
+
+overflow:
+  ret i32 0
+}
+
+; Fast LZ77 + fixed-Huffman compressor for inputs > 65536 bytes using caller-supplied
+; zeroed 32768-entry [32768 x i32] hash table (stores pos + 1 where 0 = empty, zero memset).
+; Returns 1 on success, 0 on dst_cap overflow.
+define internal i32 @deflate_fixed_large(ptr captures(none) %src, i64 %src_len, ptr captures(none) %dst, i64 %dst_cap, ptr captures(none) %out_len, ptr captures(none) %ht) nounwind noinline memory(read, argmem: readwrite) {
+entry:
+  %limit = sub i64 %src_len, 4
+  br label %loop
+
+loop:
+  ; Initial BFINAL=1, BTYPE=01 (fixed Huffman) -> 3 bits = 0b011 = 3
+  %pos = phi i64 [ 0, %entry ], [ %pos_next, %bit_done ]
+  %buf = phi i64 [ 3, %entry ], [ %buf_next, %bit_done ]
+  %cnt = phi i32 [ 3, %entry ], [ %cnt_next, %bit_done ]
+  %opos = phi i64 [ 0, %entry ], [ %opos_next, %bit_done ]
+  %done_in = icmp sge i64 %pos, %src_len
+  br i1 %done_in, label %finish, label %try_match
+
+try_match:
+  %can_h = icmp sle i64 %pos, %limit
+  br i1 %can_h, label %do_hash, label %emit_lit
+
+do_hash:
+  %p0 = getelementptr i8, ptr %src, i64 %pos
+  %w = load i32, ptr %p0, align 1
+  %v24 = and i32 %w, 16777215
+  %hm = mul i32 %v24, 506832829
+  %hidx = lshr i32 %hm, 17 ; 15-bit index [0..32767]
+  %hidx64 = zext i32 %hidx to i64
+  %hp = getelementptr i32, ptr %ht, i64 %hidx64
+  %prev_raw = load i32, ptr %hp, align 4
+  %pos_p1 = add i64 %pos, 1
+  %cur32 = trunc i64 %pos_p1 to i32
+  store i32 %cur32, ptr %hp, align 4
+  %has_prev = icmp ne i32 %prev_raw, 0
+  br i1 %has_prev, label %chk_dist, label %emit_lit_w
+
+chk_dist:
+  %prev_z = zext i32 %prev_raw to i64
+  %prev64 = sub i64 %prev_z, 1
+  %dist = sub i64 %pos, %prev64
+  %d_ok0 = icmp sgt i64 %dist, 0
+  %d_ok1 = icmp sle i64 %dist, 32768
+  %d_ok = and i1 %d_ok0, %d_ok1
+  br i1 %d_ok, label %chk_m3, label %emit_lit_w
+
+chk_m3:
+  %pp = getelementptr i8, ptr %src, i64 %prev64
+  %pw = load i32, ptr %pp, align 1
+  %dw = xor i32 %w, %pw
+  %d24 = and i32 %dw, 16777215
+  %m3_ok = icmp eq i32 %d24, 0
+  br i1 %m3_ok, label %cmp_len, label %emit_lit_w
+
+cmp_len:
+  %rem_m = sub i64 %src_len, %pos
+  %gt258 = icmp sgt i64 %rem_m, 258
+  %max_m = select i1 %gt258, i64 258, i64 %rem_m
+  %has8 = icmp sge i64 %max_m, 8
+  br i1 %has8, label %mloop8_prep, label %mtail_chk
+
+mloop8_prep:
+  %max_m8 = sub i64 %max_m, 8
+  br label %mloop8
+
+mloop8:
+  %ml8 = phi i64 [ 0, %mloop8_prep ], [ %ml8_n, %mloop8_eq ]
+  %ca_p = getelementptr i8, ptr %p0, i64 %ml8
+  %cb_p = getelementptr i8, ptr %pp, i64 %ml8
+  %qa = load i64, ptr %ca_p, align 1
+  %qb = load i64, ptr %cb_p, align 1
+  %qdiff = xor i64 %qa, %qb
+  %qsame = icmp eq i64 %qdiff, 0
+  br i1 %qsame, label %mloop8_eq, label %mloop8_diff
+
+mloop8_diff:
+  %tz = call i64 @llvm.cttz.i64(i64 %qdiff, i1 true)
+  %eq_b = lshr i64 %tz, 3
+  %ml_d = add i64 %ml8, %eq_b
+  br label %emit_match
+
+mloop8_eq:
+  %ml8_n = add i64 %ml8, 8
+  %more8 = icmp sle i64 %ml8_n, %max_m8
+  br i1 %more8, label %mloop8, label %mtail_chk
+
+mtail_chk:
+  %ml_t0 = phi i64 [ 3, %cmp_len ], [ %ml8_n, %mloop8_eq ]
+  %has_mt = icmp slt i64 %ml_t0, %max_m
+  br i1 %has_mt, label %mtail_loop, label %emit_match
+
+mtail_loop:
+  %mlt = phi i64 [ %ml_t0, %mtail_chk ], [ %mlt1, %mtail_eq ]
+  %ta_p = getelementptr i8, ptr %p0, i64 %mlt
+  %tb_p = getelementptr i8, ptr %pp, i64 %mlt
+  %ta = load i8, ptr %ta_p, align 1
+  %tb = load i8, ptr %tb_p, align 1
+  %tsame = icmp eq i8 %ta, %tb
+  br i1 %tsame, label %mtail_eq, label %emit_match
+
+mtail_eq:
+  %mlt1 = add i64 %mlt, 1
+  %tmore = icmp slt i64 %mlt1, %max_m
+  br i1 %tmore, label %mtail_loop, label %emit_match
+
+emit_match:
+  %ml_fin = phi i64 [ %ml_d, %mloop8_diff ], [ %ml_t0, %mtail_chk ], [ %mlt, %mtail_loop ], [ %mlt1, %mtail_eq ]
+  %lep = getelementptr [259 x i32], ptr @c_len_enc_lut, i64 0, i64 %ml_fin
+  %le_ent = load i32, ptr %lep, align 4
+  %lbits32 = and i32 %le_ent, 65535
+  %ln = lshr i32 %le_ent, 16
+  %dist32 = trunc i64 %dist to i32
+  %dm1 = sub i32 %dist32, 1
+  %dm1_safe = or i32 %dm1, 4
+  %dlz = call i32 @llvm.ctlz.i32(i32 %dm1_safe, i1 true)
+  %dm = sub i32 31, %dlz
+  %de_ge4 = sub i32 %dm, 1
+  %db_sh = lshr i32 %dm1, %de_ge4
+  %db_bit = and i32 %db_sh, 1
+  %dm2 = shl i32 %dm, 1
+  %dc_ge4 = or i32 %dm2, %db_bit
+  %done_sh = shl i32 1, %de_ge4
+  %dmask = sub i32 %done_sh, 1
+  %dex_ge4 = and i32 %dm1, %dmask
+  %is_lt4 = icmp ult i32 %dm1, 4
+  %dcode = select i1 %is_lt4, i32 %dm1, i32 %dc_ge4
+  %de = select i1 %is_lt4, i32 0, i32 %de_ge4
+  %dex = select i1 %is_lt4, i32 0, i32 %dex_ge4
+  %dc64 = zext i32 %dcode to i64
+  %r5p = getelementptr [30 x i8], ptr @c_rev5_lut, i64 0, i64 %dc64
+  %r5_8 = load i8, ptr %r5p, align 1
+  %r5 = zext i8 %r5_8 to i32
+  %dex_sh = shl i32 %dex, 5
+  %dbits32 = or i32 %r5, %dex_sh
+  %dn = add i32 %de, 5
+  %lbits64 = zext i32 %lbits32 to i64
+  %dbits64 = zext i32 %dbits32 to i64
+  %ln64 = zext i32 %ln to i64
+  %dbits_sh = shl i64 %dbits64, %ln64
+  %match_bits = or i64 %lbits64, %dbits_sh
+  %match_nbits = add i32 %ln, %dn
+  %pos_m = add i64 %pos, %ml_fin
+  br label %bit_emit
+
+emit_lit:
+  %lp = getelementptr i8, ptr %src, i64 %pos
+  %lb = load i8, ptr %lp, align 1
+  %lsym_b = zext i8 %lb to i64
+  br label %emit_lit_common
+
+emit_lit_w:
+  %lw8 = and i32 %w, 255
+  %lsym_w = zext i32 %lw8 to i64
+  br label %emit_lit_common
+
+emit_lit_common:
+  %lsym = phi i64 [ %lsym_b, %emit_lit ], [ %lsym_w, %emit_lit_w ]
+  %flp = getelementptr [288 x i32], ptr @c_fixed_lit_lut, i64 0, i64 %lsym
+  %fle = load i32, ptr %flp, align 4
+  %l_bits32 = and i32 %fle, 65535
+  %l_bits64 = zext i32 %l_bits32 to i64
+  %l_nbits = lshr i32 %fle, 16
+  %pos_l = add i64 %pos, 1
+  br label %bit_emit
+
+bit_emit:
+  %emit_val = phi i64 [ %match_bits, %emit_match ], [ %l_bits64, %emit_lit_common ]
+  %emit_n = phi i32 [ %match_nbits, %emit_match ], [ %l_nbits, %emit_lit_common ]
+  %pos_next = phi i64 [ %pos_m, %emit_match ], [ %pos_l, %emit_lit_common ]
+  %sh = zext i32 %cnt to i64
+  %v_sh = shl i64 %emit_val, %sh
+  %buf_or = or i64 %buf, %v_sh
+  %cnt_sum = add i32 %cnt, %emit_n
+  %need_flush = icmp uge i32 %cnt_sum, 64
+  br i1 %need_flush, label %do_flush, label %bit_done
+
+do_flush:
+  %rem_cap = sub i64 %dst_cap, %opos
+  %has_room8 = icmp uge i64 %rem_cap, 8
+  br i1 %has_room8, label %flush_fast8, label %overflow
+
+flush_fast8:
+  %dp8 = getelementptr i8, ptr %dst, i64 %opos
+  store i64 %buf_or, ptr %dp8, align 1
+  %opos_f8 = add i64 %opos, 8
+  %rem_sh32 = sub i32 64, %cnt
+  %rem_sh64 = zext i32 %rem_sh32 to i64
+  %buf_f8 = lshr i64 %emit_val, %rem_sh64
+  %cnt_f8 = sub i32 %cnt_sum, 64
+  br label %bit_done
+
+bit_done:
+  %buf_next = phi i64 [ %buf_or, %bit_emit ], [ %buf_f8, %flush_fast8 ]
+  %cnt_next = phi i32 [ %cnt_sum, %bit_emit ], [ %cnt_f8, %flush_fast8 ]
+  %opos_next = phi i64 [ %opos, %bit_emit ], [ %opos_f8, %flush_fast8 ]
+  br label %loop
+
+finish:
+  ; EOB symbol 256 is 7 zero bits; flush (cnt + 7 + 7) >> 3 bytes (1..9 bytes)
+  %tot_bits = add i32 %cnt, 7
+  %tb7 = add i32 %tot_bits, 7
+  %nbytes32 = lshr i32 %tb7, 3
+  %nbytes64 = zext i32 %nbytes32 to i64
+  %rem_fin = sub i64 %dst_cap, %opos
+  %fin_fits = icmp uge i64 %rem_fin, %nbytes64
+  br i1 %fin_fits, label %fin_flush, label %overflow
+
+fin_flush:
+  %fk = phi i64 [ 0, %finish ], [ %fk1, %fin_flush ]
+  %fbuf = phi i64 [ %buf, %finish ], [ %fbuf_n, %fin_flush ]
+  %fb = trunc i64 %fbuf to i8
+  %fidx = add i64 %opos, %fk
+  %fdp = getelementptr i8, ptr %dst, i64 %fidx
+  store i8 %fb, ptr %fdp, align 1
+  %fbuf_n = lshr i64 %fbuf, 8
+  %fk1 = add i64 %fk, 1
+  %fmore = icmp ult i64 %fk1, %nbytes64
+  br i1 %fmore, label %fin_flush, label %ret_ok
+
+ret_ok:
+  %fpos = add i64 %opos, %nbytes64
+  store i64 %fpos, ptr %out_len, align 8
+  ret i32 1
+
+overflow:
+  ret i32 0
+}
+
 ; Raw RFC 1951 DEFLATE compress: fast 3-byte hash LZ77 + fixed Huffman (auto fallback to stored).
 define dso_local i32 @lml_deflate_raw(ptr captures(address_is_null) %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr captures(address_is_null) %out_len) nounwind {
 entry:
-  %bw = alloca %struct.BitWriter, align 8
   %neg_s = icmp slt i64 %src_len, 0
   %neg_c = icmp slt i64 %dst_cap, 0
   %null_ol = icmp eq ptr %out_len, null
@@ -2671,164 +3111,37 @@ fail_arg:
 
 chk_empty:
   %empty = icmp eq i64 %src_len, 0
-  br i1 %empty, label %do_empty, label %init_lz
+  br i1 %empty, label %do_empty, label %chk_small
 
 do_empty:
   %ok_e = call i32 @deflate_stored(ptr %src, i64 0, ptr %dst, i64 %dst_cap, ptr %out_len)
   ret i32 %ok_e
 
-init_lz:
-  ; 32768-entry hash table (128 KB) initialized to -1 (0xFF); fall back to stored on OOM
+chk_small:
+  %is_small = icmp sle i64 %src_len, 65536
+  br i1 %is_small, label %do_small, label %init_large
+
+do_small:
+  %ok_sm = call i32 @deflate_fixed_small(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr %out_len)
+  %sm_good = icmp ne i32 %ok_sm, 0
+  br i1 %sm_good, label %ret_one, label %do_stored
+
+init_large:
+  ; 32768-entry zeroed hash table (128 KiB, 0 = empty, zero memset needed); fallback on OOM
   %ht = call ptr @lml_alloc_zero(i64 131072)
   %ht_null = icmp eq ptr %ht, null
-  br i1 %ht_null, label %oom_fallback, label %ht_ok
+  br i1 %ht_null, label %do_stored, label %do_large
 
-oom_fallback:
-  %sok_oom = call i32 @deflate_stored(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr %out_len)
-  ret i32 %sok_oom
-
-ht_ok:
-  call void @llvm.memset.p0.i8.i64(ptr %ht, i8 -1, i64 131072, i1 false)
-  %bw0 = getelementptr %struct.BitWriter, ptr %bw, i64 0, i32 0
-  %bw1 = getelementptr %struct.BitWriter, ptr %bw, i64 0, i32 1
-  %bw2 = getelementptr %struct.BitWriter, ptr %bw, i64 0, i32 2
-  %bw3 = getelementptr %struct.BitWriter, ptr %bw, i64 0, i32 3
-  %bw4 = getelementptr %struct.BitWriter, ptr %bw, i64 0, i32 4
-  %bw5 = getelementptr %struct.BitWriter, ptr %bw, i64 0, i32 5
-  store ptr %dst, ptr %bw0, align 8
-  store i64 %dst_cap, ptr %bw1, align 8
-  store i64 0, ptr %bw2, align 8
-  store i64 0, ptr %bw3, align 8
-  store i32 0, ptr %bw4, align 4
-  store i32 0, ptr %bw5, align 4
-
-  ; Emit BFINAL=1, BTYPE=01 (fixed Huffman) -> 3 bits = 0b011 = 3
-  call void @bw_write_bits(ptr %bw, i32 3, i32 3)
-  %limit = sub i64 %src_len, 3
-  br label %loop
-
-loop:
-  %pos = phi i64 [ 0, %ht_ok ], [ %pos_n, %next ]
-  %done_in = icmp sge i64 %pos, %src_len
-  br i1 %done_in, label %finish, label %chk_err
-
-chk_err:
-  %err = load i32, ptr %bw5, align 4
-  %has_err = icmp ne i32 %err, 0
-  br i1 %has_err, label %fallback, label %try_match
-
-try_match:
-  %can_h = icmp sle i64 %pos, %limit
-  br i1 %can_h, label %do_hash, label %emit_lit
-
-do_hash:
-  %p0 = getelementptr i8, ptr %src, i64 %pos
-  %pos1 = add i64 %pos, 1
-  %pos2 = add i64 %pos, 2
-  %p1 = getelementptr i8, ptr %src, i64 %pos1
-  %p2 = getelementptr i8, ptr %src, i64 %pos2
-  %b0 = load i8, ptr %p0, align 1
-  %b1 = load i8, ptr %p1, align 1
-  %b2 = load i8, ptr %p2, align 1
-  %v0 = zext i8 %b0 to i32
-  %v1 = zext i8 %b1 to i32
-  %v2 = zext i8 %b2 to i32
-  %h0 = shl i32 %v0, 10
-  %h1 = shl i32 %v1, 5
-  %h2 = xor i32 %h0, %h1
-  %h3 = xor i32 %h2, %v2
-  %h4 = mul i32 %h3, 2654435761
-  %hidx = lshr i32 %h4, 17 ; 15-bit index [0..32767]
-  %hidx64 = zext i32 %hidx to i64
-  %hp = getelementptr i32, ptr %ht, i64 %hidx64
-  %prev32 = load i32, ptr %hp, align 4
-  %cur32 = trunc i64 %pos to i32
-  store i32 %cur32, ptr %hp, align 4
-
-  %valid_prev = icmp sge i32 %prev32, 0
-  br i1 %valid_prev, label %chk_dist, label %emit_lit
-
-chk_dist:
-  %prev64 = zext i32 %prev32 to i64
-  %dist = sub i64 %pos, %prev64
-  %d_ok0 = icmp sgt i64 %dist, 0
-  %d_ok1 = icmp sle i64 %dist, 32768
-  %d_ok = and i1 %d_ok0, %d_ok1
-  br i1 %d_ok, label %cmp_len, label %emit_lit
-
-cmp_len:
-  %rem_m = sub i64 %src_len, %pos
-  %gt258 = icmp sgt i64 %rem_m, 258
-  %max_m = select i1 %gt258, i64 258, i64 %rem_m
-  br label %mloop
-
-mloop:
-  %ml = phi i64 [ 0, %cmp_len ], [ %ml1, %m_eq ]
-  %mdone = icmp sge i64 %ml, %max_m
-  br i1 %mdone, label %m_stop, label %m_cmp
-
-m_cmp:
-  %ca_i = add i64 %pos, %ml
-  %cb_i = add i64 %prev64, %ml
-  %ca_p = getelementptr i8, ptr %src, i64 %ca_i
-  %cb_p = getelementptr i8, ptr %src, i64 %cb_i
-  %ca = load i8, ptr %ca_p, align 1
-  %cb = load i8, ptr %cb_p, align 1
-  %same = icmp eq i8 %ca, %cb
-  br i1 %same, label %m_eq, label %m_stop
-
-m_eq:
-  %ml1 = add i64 %ml, 1
-  br label %mloop
-
-m_stop:
-  %ge3 = icmp sge i64 %ml, 3
-  br i1 %ge3, label %emit_match, label %emit_lit
-
-emit_match:
-  %ml32 = trunc i64 %ml to i32
-  %dist32 = trunc i64 %dist to i32
-  call void @bw_emit_match(ptr %bw, i32 %ml32, i32 %dist32)
-  %pos_m = add i64 %pos, %ml
-  br label %next
-
-emit_lit:
-  %lp = getelementptr i8, ptr %src, i64 %pos
-  %lb = load i8, ptr %lp, align 1
-  %lsym = zext i8 %lb to i32
-  call void @bw_emit_fixed_lit(ptr %bw, i32 %lsym)
-  %pos_l = add i64 %pos, 1
-  br label %next
-
-next:
-  %pos_n = phi i64 [ %pos_m, %emit_match ], [ %pos_l, %emit_lit ]
-  br label %loop
-
-finish:
-  ; Emit EOB (256) and flush remaining bits
-  call void @bw_emit_fixed_lit(ptr %bw, i32 256)
-  %rcnt = load i32, ptr %bw4, align 4
-  %has_rem = icmp sgt i32 %rcnt, 0
-  br i1 %has_rem, label %pad_rem, label %chk_fin
-
-pad_rem:
-  %pad = sub i32 8, %rcnt
-  call void @bw_write_bits(ptr %bw, i32 0, i32 %pad)
-  br label %chk_fin
-
-chk_fin:
-  %ferr = load i32, ptr %bw5, align 4
-  %fpos = load i64, ptr %bw2, align 8
-  %fok = icmp eq i32 %ferr, 0
-  br i1 %fok, label %ret_ok, label %fallback
-
-ret_ok:
+do_large:
+  %ok_lg = call i32 @deflate_fixed_large(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr %out_len, ptr %ht)
   call void @lml_free(ptr %ht)
-  store i64 %fpos, ptr %out_len, align 8
+  %lg_good = icmp ne i32 %ok_lg, 0
+  br i1 %lg_good, label %ret_one, label %do_stored
+
+ret_one:
   ret i32 1
 
-fallback:
-  call void @lml_free(ptr %ht)
+do_stored:
   %sok = call i32 @deflate_stored(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr %out_len)
   ret i32 %sok
 }

@@ -6,6 +6,7 @@
   "dependencies": {
     "lml/core": "path:../core"
   },
+  "sources": ["path.ll"],
   "targets": {
     "windows": {
       "sources": ["fs_win.ll"],

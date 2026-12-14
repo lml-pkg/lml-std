@@ -1,7 +1,7 @@
 {
   "name": "lml/math",
   "version": "0.0.1",
-  "description": "Cross-platform zero-CRT IEEE-754 f64/f32 math library (<=1 ULP native f32 sinf/cosf/expf/logf), half-float (f16) conversion, and sRGB transfer helpers",
+  "description": "Cross-platform zero-CRT IEEE-754 f64/f32 & <4 x float> SIMD math library (<=1.5 ULP native f32 transcendentals), exact binary16 conversion, sRGB transfer, and numerical helpers",
   "platforms": ["windows", "linux", "macos"],
   "sources": ["libm_f64.ll", "libm_f32.ll", "float_bits.ll"]
 }

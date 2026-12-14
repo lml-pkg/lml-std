@@ -1,54 +1,54 @@
 ; lml/math (float_bits.ll) -- Portable Zero-CRT IEEE-754 half (binary16) <-> f32,
-; NextFloatUp/Down, scalar helpers, and sRGB <-> linear transfer functions.
+; NextFloatUp/Down, exact products, safe trig, quadratic solver, FindInterval,
+; and sRGB <-> linear transfer functions.
 
 declare float @llvm.sqrt.f32(float)
+declare double @llvm.sqrt.f64(double)
+declare float @llvm.fmuladd.f32(float, float, float)
+declare i32 @llvm.ctlz.i32(i32, i1)
 declare float @lml_powf(float, float)
+declare float @lml_asinf(float)
+declare float @lml_acosf(float)
 
 ; ============================================================================
-; IEEE-754 binary16 (Half) <-> binary32 (float) exact conversion
+; IEEE-754 binary16 (Half) <-> binary32 (float) branchless/low-branch exact conversion
 ; ============================================================================
 
 define dso_local float @lml_half_to_f32(i16 %h) nounwind memory(none) {
 entry:
+  ; Single fast guard for normal half values [0x0400, 0x7BFF] (4 int ops + movd);
+  ; branchless pure-GPR ctlz path for zero, all 2,046 subnormals, +-Inf, and NaNs.
   %h32 = zext i16 %h to i32
   %sgn = and i32 %h32, 32768 ; 0x8000
   %sgn_f = shl i32 %sgn, 16
-  %exp = lshr i32 %h32, 10
-  %exp_m = and i32 %exp, 31
-  %mant = and i32 %h32, 1023
-  %is_z_sub = icmp eq i32 %exp_m, 0
-  br i1 %is_z_sub, label %chk_sub, label %chk_inf
-chk_sub:
-  %is_z = icmp eq i32 %mant, 0
-  br i1 %is_z, label %ret_z, label %do_sub
-ret_z:
-  %fz = bitcast i32 %sgn_f to float
-  ret float %fz
-do_sub:
-  ; Subnormal half: value = (-1)^s * mant * 2^-24
-  %mf = uitofp i32 %mant to float
-  %mag = fmul float %mf, 0x3E70000000000000 ; 2^-24
-  %neg_m = fneg float %mag
-  %is_neg = icmp ne i32 %sgn, 0
-  %rsub = select i1 %is_neg, float %neg_m, float %mag
-  ret float %rsub
-chk_inf:
-  %is_inf = icmp eq i32 %exp_m, 31
-  br i1 %is_inf, label %do_inf, label %do_norm
-do_inf:
-  %mant_f = shl i32 %mant, 13
-  %bi0 = or i32 %sgn_f, 2139095040 ; 0x7F800000
-  %bi = or i32 %bi0, %mant_f
-  %fi = bitcast i32 %bi to float
-  ret float %fi
-do_norm:
-  %e_f = add i32 %exp_m, 112 ; 127 - 15
-  %e_sh = shl i32 %e_f, 23
-  %m_sh = shl i32 %mant, 13
-  %bn0 = or i32 %sgn_f, %e_sh
-  %bn = or i32 %bn0, %m_sh
-  %fn = bitcast i32 %bn to float
-  ret float %fn
+  %em = and i32 %h32, 32767 ; 0x7FFF (exp << 10 | mant)
+  %sh = shl i32 %em, 13
+  %base = add i32 %sh, 939524096 ; + 0x38000000 = (127 - 15) << 23
+  %u = sub i32 %em, 1024 ; - 0x0400
+  %is_special = icmp uge i32 %u, 30720 ; >= 0x7C00 - 0x0400
+  br i1 %is_special, label %special, label %norm
+norm:
+  %out_n = or i32 %sgn_f, %base
+  %res_n = bitcast i32 %out_n to float
+  ret float %res_n
+special:
+  ; Inf/NaN (em >= 0x7C00): base + 0x38000000 = 0x7F800000 | (mant << 13)
+  %inf_b = add i32 %base, 939524096
+  ; Zero / subnormal (em < 0x0400): shift leading 1 to bit 23 via ctlz, add (133 - lz) << 23
+  %is_z = icmp eq i32 %em, 0
+  %em_nz = select i1 %is_z, i32 1, i32 %em
+  %lz = call i32 @llvm.ctlz.i32(i32 %em_nz, i1 true) ; in [17, 31] -> sh_s in [9, 23]
+  %sh_s = sub i32 %lz, 8
+  %m_norm = shl i32 %em, %sh_s
+  %e_sub = sub i32 133, %lz
+  %e_sub_sh = shl i32 %e_sub, 23
+  %sub_nz = add i32 %m_norm, %e_sub_sh
+  %sub_b = select i1 %is_z, i32 0, i32 %sub_nz
+  %is_sub = icmp ult i32 %em, 1024
+  %mag = select i1 %is_sub, i32 %sub_b, i32 %inf_b
+  %out_s = or i32 %sgn_f, %mag
+  %res_s = bitcast i32 %out_s to float
+  ret float %res_s
 }
 
 define dso_local i16 @lml_f32_to_half(float %f) nounwind memory(none) {
@@ -57,75 +57,43 @@ entry:
   %sgn = lshr i32 %b, 16
   %sgn_h = and i32 %sgn, 32768 ; 0x8000
   %abs = and i32 %b, 2147483647 ; 0x7FFFFFFF
-  ; NaN / Inf: abs >= 0x7F800000
-  %is_inf_nan = icmp uge i32 %abs, 2139095040
-  br i1 %is_inf_nan, label %do_inf_nan, label %chk_ovf
-do_inf_nan:
-  %is_nan = icmp ugt i32 %abs, 2139095040
-  %mant_raw = and i32 %abs, 8388607
-  %mant_sh = lshr i32 %mant_raw, 13
-  %mant_nz = or i32 %mant_sh, 512 ; quiet NaN bit
-  %m_use = select i1 %is_nan, i32 %mant_nz, i32 0
-  %hi0 = or i32 %sgn_h, 31744 ; 0x7C00
-  %hi = or i32 %hi0, %m_use
-  %r_in = trunc i32 %hi to i16
-  ret i16 %r_in
-chk_ovf:
-  ; Overflow to Inf: abs > 0x477FEFFF (i.e. >= 0x477FF000 = 65520.0 -> rounds to 65536 -> Inf;
-  ; max finite half 65504.0 = 0x477FE000 and values up to 0x477FEFFF round to 0x7BFF)
-  %is_ovf = icmp ugt i32 %abs, 1199566847
-  br i1 %is_ovf, label %do_ovf, label %chk_sub
-do_ovf:
-  %ho = or i32 %sgn_h, 31744
-  %r_o = trunc i32 %ho to i16
-  ret i16 %r_o
-chk_sub:
-  ; Subnormal / underflow: abs < 0x38800000 (2^-14)
-  %is_sub = icmp ult i32 %abs, 947912704
-  br i1 %is_sub, label %do_sub, label %do_norm
-do_sub:
-  ; Underflow to 0 if abs < 0x33000000 (2^-25)
-  %too_sm = icmp ult i32 %abs, 855638016
-  br i1 %too_sm, label %ret_z, label %round_sub
-ret_z:
-  %rz = trunc i32 %sgn_h to i16
-  ret i16 %rz
-round_sub:
-  %e_sub = lshr i32 %abs, 23
-  %sh_amt = sub i32 113, %e_sub ; in 1..11
-  %sig0 = and i32 %abs, 8388607
-  %sig = or i32 %sig0, 8388608
-  %tot_sh = add i32 %sh_amt, 13
-  %base = lshr i32 %sig, %tot_sh
-  ; Round to nearest even
-  %rem_sh = sub i32 32, %tot_sh
-  %rem = shl i32 %sig, %rem_sh
-  %gt_half = icmp ugt i32 %rem, -2147483648 ; > 0x80000000
-  %eq_half = icmp eq i32 %rem, -2147483648
-  %odd = and i32 %base, 1
-  %is_odd = icmp ne i32 %odd, 0
-  %tie_up = and i1 %eq_half, %is_odd
-  %inc = or i1 %gt_half, %tie_up
-  %inc_i = zext i1 %inc to i32
-  %mag_s = add i32 %base, %inc_i
-  %hs = or i32 %sgn_h, %mag_s
-  %rs = trunc i32 %hs to i16
-  ret i16 %rs
-do_norm:
-  ; Normal half with round-to-nearest-even
-  %unbiased = sub i32 %abs, 939524096 ; (127 - 15) << 23 = 0x38000000
+  ; Single fast guard: normal half range [0x38800000, 0x477FEFFF] (99%+ of finite inputs)
+  %unbiased = sub i32 %abs, 939524096 ; - 0x38000000
+  %u = sub i32 %abs, 947912704 ; - 0x38800000
+  %is_special = icmp uge i32 %u, 251654144 ; >= 0x477FF000 - 0x38800000
+  br i1 %is_special, label %special, label %norm
+norm:
   %lsb = lshr i32 %unbiased, 13
   %lsb1 = and i32 %lsb, 1
   %bias = add i32 4095, %lsb1 ; 0x0FFF + lsb
   %rounded = add i32 %unbiased, %bias
-  %shifted = lshr i32 %rounded, 13
-  %hn = or i32 %sgn_h, %shifted
-  %rn = trunc i32 %hn to i16
+  %norm_h = lshr i32 %rounded, 13
+  %rn32 = or i32 %sgn_h, %norm_h
+  %rn = trunc i32 %rn32 to i16
   ret i16 %rn
+special:
+  ; Branchless exact handling of subnormals, underflow, overflow, +-Inf, and NaN
+  %is_sub = icmp ult i32 %abs, 947912704 ; < 0x38800000 (2^-14)
+  %ge_min = icmp uge i32 %abs, 855638016 ; >= 0x33000000 (2^-25)
+  %in_sub = and i1 %is_sub, %ge_min
+  %sub_in_b = select i1 %in_sub, i32 %abs, i32 0
+  %sub_in_f = bitcast i32 %sub_in_b to float
+  %sub_sum = fadd float %sub_in_f, 0.5 ; exact IEEE-754 RNE at ULP = 2^-24
+  %sub_sum_b = bitcast float %sub_sum to i32
+  %sub_h = sub i32 %sub_sum_b, 1056964608 ; - 0x3F000000
+  %is_nan = icmp ugt i32 %abs, 2139095040 ; > 0x7F800000
+  %mant_raw = and i32 %abs, 8388607
+  %mant_sh = lshr i32 %mant_raw, 13
+  %nan_h = or i32 %mant_sh, 32256 ; 0x7E00 (0x7C00 | quiet bit 0x0200)
+  %h0 = select i1 %is_sub, i32 %sub_h, i32 31744 ; subnormal/0 or overflow/Inf 0x7C00
+  %h1 = select i1 %is_nan, i32 %nan_h, i32 %h0
+  %rs32 = or i32 %sgn_h, %h1
+  %rs = trunc i32 %rs32 to i16
+  ret i16 %rs
 }
 
 ; ============================================================================
-; NextFloatUp / NextFloatDown / Gamma / Rounded Arithmetic
+; NextFloatUp / NextFloatDown / Lerp / Safe Math / Exact Products
 ; ============================================================================
 
 define dso_local float @lml_next_float_up(float %v_in) nounwind memory(none) {
@@ -170,10 +138,10 @@ step:
 
 define dso_local float @lml_lerpf(float %t, float %a, float %b) nounwind memory(none) {
 entry:
-  %om = fsub float 1.0, %t
-  %p0 = fmul float %om, %a
-  %p1 = fmul float %t, %b
-  %r = fadd float %p0, %p1
+  ; Exact 2-FMA lerp: fma(t, b, fma(-t, a, a)) -- exact at t=0, t=1, and monotonic
+  %nt = fneg float %t
+  %base = call float @llvm.fmuladd.f32(float %nt, float %a, float %a)
+  %r = call float @llvm.fmuladd.f32(float %t, float %b, float %base)
   ret float %r
 }
 
@@ -185,7 +153,190 @@ entry:
   ret float %r
 }
 
-; sRGB Transfer Function
+define dso_local float @lml_safe_asinf(float %x) nounwind memory(none) {
+entry:
+  %lt = fcmp olt float %x, -1.0
+  %x0 = select i1 %lt, float -1.0, float %x
+  %gt = fcmp ogt float %x0, 1.0
+  %xc = select i1 %gt, float 1.0, float %x0
+  %r = call float @lml_asinf(float %xc)
+  ret float %r
+}
+
+define dso_local float @lml_safe_acosf(float %x) nounwind memory(none) {
+entry:
+  %lt = fcmp olt float %x, -1.0
+  %x0 = select i1 %lt, float -1.0, float %x
+  %gt = fcmp ogt float %x0, 1.0
+  %xc = select i1 %gt, float 1.0, float %x0
+  %r = call float @lml_acosf(float %xc)
+  ret float %r
+}
+
+define dso_local float @lml_diff_of_products(float %a, float %b, float %c, float %d) nounwind memory(none) {
+entry:
+  ; f64 promotion makes 24x24->48-bit products bit-exact (zero catastrophic cancellation)
+  %ad = fpext float %a to double
+  %bd = fpext float %b to double
+  %cd = fpext float %c to double
+  %dd = fpext float %d to double
+  %ab = fmul double %ad, %bd
+  %cdp = fmul double %cd, %dd
+  %diff = fsub double %ab, %cdp
+  %res = fptrunc double %diff to float
+  ret float %res
+}
+
+define dso_local float @lml_sum_of_products(float %a, float %b, float %c, float %d) nounwind memory(none) {
+entry:
+  %ad = fpext float %a to double
+  %bd = fpext float %b to double
+  %cd = fpext float %c to double
+  %dd = fpext float %d to double
+  %ab = fmul double %ad, %bd
+  %cdp = fmul double %cd, %dd
+  %sum = fadd double %ab, %cdp
+  %res = fptrunc double %sum to float
+  ret float %res
+}
+
+; Solves a*t^2 + b*t + c = 0 with exact f64 discriminant; writes sorted roots to t0 <= t1.
+; Returns 1 if real roots exist, 0 otherwise.
+define dso_local i32 @lml_quadratic(float %af, float %bf, float %cf, ptr captures(none) %t0, ptr captures(none) %t1) nounwind memory(argmem: write) {
+entry:
+  %a = fpext float %af to double
+  %b = fpext float %bf to double
+  %c = fpext float %cf to double
+  %nab = fcmp uno double %a, %b
+  %nc0 = fcmp uno double %c, 0.0
+  %any_nan = or i1 %nab, %nc0
+  br i1 %any_nan, label %ret0, label %chk_a
+chk_a:
+  %a_z = fcmp oeq double %a, 0.0
+  br i1 %a_z, label %linear, label %quad
+linear:
+  %b_z = fcmp ueq double %b, 0.0
+  br i1 %b_z, label %ret0, label %lin_ok
+lin_ok:
+  %nc = fneg double %c
+  %t_lin = fdiv double %nc, %b
+  %t_bad = fcmp uno double %t_lin, %t_lin
+  br i1 %t_bad, label %ret0, label %lin_st
+lin_st:
+  %tf = fptrunc double %t_lin to float
+  store float %tf, ptr %t0, align 4
+  store float %tf, ptr %t1, align 4
+  ret i32 1
+quad:
+  %b2 = fmul double %b, %b
+  %ac = fmul double %a, %c
+  %ac4 = fmul double 4.0, %ac
+  %disc = fsub double %b2, %ac4
+  %neg_d = fcmp ult double %disc, 0.0
+  br i1 %neg_d, label %ret0, label %solve
+solve:
+  %rd = call double @llvm.sqrt.f64(double %disc)
+  %blt0 = fcmp olt double %b, 0.0
+  %s_neg = fsub double %b, %rd
+  %s_pos = fadd double %b, %rd
+  %s = select i1 %blt0, double %s_neg, double %s_pos
+  %q = fmul double -0.5, %s
+  %t0d = fdiv double %q, %a
+  %t1d = fdiv double %c, %q
+  %q_z = fcmp oeq double %q, 0.0
+  %t1_use = select i1 %q_z, double %t0d, double %t1d
+  %r_nan = fcmp uno double %t0d, %t1_use
+  br i1 %r_nan, label %ret0, label %store_roots
+store_roots:
+  %swap = fcmp ogt double %t0d, %t1_use
+  %r0d = select i1 %swap, double %t1_use, double %t0d
+  %r1d = select i1 %swap, double %t0d, double %t1_use
+  %r0 = fptrunc double %r0d to float
+  %r1 = fptrunc double %r1d to float
+  store float %r0, ptr %t0, align 4
+  store float %r1, ptr %t1, align 4
+  ret i32 1
+ret0:
+  ret i32 0
+}
+
+; Branch-clean binary search over sorted float array: returns largest i in [0, n-2] with arr[i] <= val.
+define dso_local i32 @lml_find_interval_f32(i32 %n, ptr captures(none) %arr, float %val) nounwind memory(argmem: read) {
+entry:
+  %too_small = icmp slt i32 %n, 2
+  %is_null = icmp eq ptr %arr, null
+  %bad = or i1 %too_small, %is_null
+  br i1 %bad, label %ret_zero, label %chk64
+ret_zero:
+  ret i32 0
+chk64:
+  %is64 = icmp eq i32 %n, 64
+  br i1 %is64, label %fast64, label %loop
+fast64:
+  ; Unrolled 6-step branchless binary search for n == 64 (e.g. RGB2Spec LUT)
+  %p32 = getelementptr float, ptr %arr, i64 32
+  %v32 = load float, ptr %p32, align 4
+  %c32 = fcmp ole float %v32, %val
+  %i0 = select i1 %c32, i64 32, i64 0
+  %o16 = add i64 %i0, 16
+  %p16 = getelementptr float, ptr %arr, i64 %o16
+  %v16 = load float, ptr %p16, align 4
+  %c16 = fcmp ole float %v16, %val
+  %i1 = select i1 %c16, i64 %o16, i64 %i0
+  %o8 = add i64 %i1, 8
+  %p8 = getelementptr float, ptr %arr, i64 %o8
+  %v8 = load float, ptr %p8, align 4
+  %c8 = fcmp ole float %v8, %val
+  %i2 = select i1 %c8, i64 %o8, i64 %i1
+  %o4 = add i64 %i2, 4
+  %p4 = getelementptr float, ptr %arr, i64 %o4
+  %v4 = load float, ptr %p4, align 4
+  %c4 = fcmp ole float %v4, %val
+  %i3 = select i1 %c4, i64 %o4, i64 %i2
+  %o2 = add i64 %i3, 2
+  %p2 = getelementptr float, ptr %arr, i64 %o2
+  %v2 = load float, ptr %p2, align 4
+  %c2 = fcmp ole float %v2, %val
+  %i4 = select i1 %c2, i64 %o2, i64 %i3
+  %o1 = add i64 %i4, 1
+  %p1 = getelementptr float, ptr %arr, i64 %o1
+  %v1 = load float, ptr %p1, align 4
+  %c1 = fcmp ole float %v1, %val
+  %i5 = select i1 %c1, i64 %o1, i64 %i4
+  %i5_32 = trunc i64 %i5 to i32
+  %gt62 = icmp sgt i32 %i5_32, 62
+  %res64 = select i1 %gt62, i32 62, i32 %i5_32
+  ret i32 %res64
+loop:
+  %size = phi i32 [ %n, %chk64 ], [ %size_n, %step ]
+  %first = phi i32 [ 0, %chk64 ], [ %first_n, %step ]
+  %more = icmp sgt i32 %size, 0
+  br i1 %more, label %step, label %done
+step:
+  %half = lshr i32 %size, 1
+  %mid = add i32 %first, %half
+  %m64 = sext i32 %mid to i64
+  %mp = getelementptr float, ptr %arr, i64 %m64
+  %mv = load float, ptr %mp, align 4
+  %le = fcmp ole float %mv, %val
+  %mid1 = add i32 %mid, 1
+  %rem = sub i32 %size, %half
+  %rem1 = sub i32 %rem, 1
+  %first_n = select i1 %le, i32 %mid1, i32 %first
+  %size_n = select i1 %le, i32 %rem1, i32 %half
+  br label %loop
+done:
+  %fm1 = sub i32 %first, 1
+  %lt0 = icmp slt i32 %fm1, 0
+  %c0 = select i1 %lt0, i32 0, i32 %fm1
+  %max_i = sub i32 %n, 2
+  %gt_m = icmp sgt i32 %c0, %max_i
+  %res = select i1 %gt_m, i32 %max_i, i32 %c0
+  ret i32 %res
+}
+
+; ============================================================================
+; sRGB Transfer Functions
 ; ============================================================================
 
 define dso_local float @lml_srgb_to_linear(float %v) nounwind memory(none) {
@@ -193,11 +344,11 @@ entry:
   %le = fcmp ole float %v, 0x3FA4B5DCC0000000 ; 0.04045
   br i1 %le, label %lin, label %pow_b
 lin:
-  %r1 = fmul float %v, 0x3FB3D07220000000 ; / 12.92
+  %r1 = fmul float %v, 0x3FB3D07220000000 ; 1 / 12.92
   ret float %r1
 pow_b:
-  %a = fadd float %v, 0x3FAC28F5C0000000 ; + 0.055
-  %q = fdiv float %a, 0x3FF0E147A0000000 ; / 1.055
+  ; v * (1/1.055) + (0.055/1.055) -- avoids fdiv and evaluates to exact 1.0f at v == 1.0f
+  %q = call float @llvm.fmuladd.f32(float %v, float 0x3FEE54EDC0000000, float 0x3FAAB12320000000)
   %r2 = call float @lml_powf(float %q, float 0x4003333340000000) ; ^ 2.4
   ret float %r2
 }
@@ -221,8 +372,6 @@ lin:
   ret float %r1
 pow_b:
   %p = call float @lml_powf(float %v, float 0x3FDAAAAAA0000000) ; ^ (1/2.4)
-  %s = fmul float %p, 0x3FF0E147A0000000 ; * 1.055
-  %r2 = fsub float %s, 0x3FAC28F5C0000000 ; - 0.055
+  %r2 = call float @llvm.fmuladd.f32(float %p, float 0x3FF0E147A0000000, float 0xBFAC28F5C0000000) ; * 1.055 - 0.055
   ret float %r2
 }
-

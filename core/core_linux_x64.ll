@@ -36,6 +36,12 @@ entry:
   ret i32 65536 ; 0200000 on x86_64
 }
 
+define dso_local void @lml_cpu_relax() nounwind {
+entry:
+  call void asm sideeffect "pause", ""()
+  ret void
+}
+
 define dso_local i64 @lml_sys1(i32 %id, i64 %a1) minsize optsize nounwind {
 entry:
   %ok = icmp ult i32 %id, 30

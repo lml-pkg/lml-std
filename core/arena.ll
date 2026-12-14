@@ -1,15 +1,17 @@
 ; lml/core (arena) -- Portable Zero-CRT 64-byte aligned bump Arena allocator.
 ; Blocks are recycled on @lml_arena_reset and released on @lml_arena_free.
 
-%struct.LmlArenaBlock = type { ptr, i64, i64, ptr }
+; 0: next (ptr), 1: size (i64), 2: used (i64), 3: raw (ptr), 4: is_fresh (i64: 1 if OS-zeroed & never reset)
+%struct.LmlArenaBlock = type { ptr, i64, i64, ptr, i64 }
 %struct.LmlArena = type { ptr, ptr, i64, i64 }
 
 declare ptr @memset(ptr, i32, i64)
+declare ptr @lml_alloc(i64)
 declare ptr @lml_alloc_zero(i64)
 declare void @lml_free(ptr)
 
-; Each allocated buffer is over-allocated by 128 bytes so the LmlArenaBlock
-; header (32 B) starts 64-byte aligned and payload starts at header + 64 (64B aligned).
+; Each allocated buffer is over-allocated by 64 + blk_align bytes so the LmlArenaBlock
+; header (40 B) sits at payload - 64 (64B-aligned) and payload is blk_align-aligned.
 
 define dso_local void @lml_arena_init(ptr captures(none) %arena, i64 %block_size) nounwind memory(argmem: write) {
 entry:
@@ -26,7 +28,7 @@ entry:
   ret void
 }
 
-define dso_local ptr @lml_arena_alloc(ptr captures(none) %arena, i64 %size, i64 %align) nounwind {
+define internal ptr @arena_alloc_impl(ptr captures(none) %arena, i64 %size, i64 %align, i1 %want_zero) nounwind {
 entry:
   %bad_sz = icmp slt i64 %size, 0
   br i1 %bad_sz, label %oom, label %chk_align
@@ -72,6 +74,16 @@ try_cur:
 bump_cur:
   store i64 %end_u, ptr %used_p, align 8
   %res = getelementptr i8, ptr %cur_base, i64 %aligned_u
+  br i1 %want_zero, label %chk_fresh_cur, label %ret_cur
+chk_fresh_cur:
+  %fr_p = getelementptr %struct.LmlArenaBlock, ptr %cur, i64 0, i32 4
+  %fr = load i64, ptr %fr_p, align 8
+  %need_z = icmp eq i64 %fr, 0
+  br i1 %need_z, label %zero_cur, label %ret_cur
+zero_cur:
+  %zc = call ptr @memset(ptr %res, i32 0, i64 %size)
+  br label %ret_cur
+ret_cur:
   ret ptr %res
 
 need_blk:
@@ -109,6 +121,12 @@ fl_take:
   store i64 %fend, ptr %fu_p, align 8
   store ptr %blk, ptr %f0, align 8
   %fres = getelementptr i8, ptr %fbase, i64 %fpad
+  br i1 %want_zero, label %zero_fl, label %ret_fl
+zero_fl:
+  ; Recycled blocks have is_fresh == 0, so zero only the requested slice.
+  %zf = call ptr @memset(ptr %fres, i32 0, i64 %size)
+  br label %ret_fl
+ret_fl:
   ret ptr %fres
 
 alloc_new:
@@ -125,7 +143,16 @@ do_alloc:
   ; and header sits at payload - 64 (always 64B-aligned since blk_align >= 64).
   %alloc0 = add i64 %want_pay, 64
   %alloc_tot = add i64 %alloc0, %blk_align
-  %raw = call ptr @lml_alloc_zero(i64 %alloc_tot)
+  br i1 %want_zero, label %alloc_z, label %alloc_u
+alloc_z:
+  %raw_z = call ptr @lml_alloc_zero(i64 %alloc_tot)
+  br label %chk_raw
+alloc_u:
+  %raw_u = call ptr @lml_alloc(i64 %alloc_tot)
+  br label %chk_raw
+chk_raw:
+  %raw = phi ptr [ %raw_z, %alloc_z ], [ %raw_u, %alloc_u ]
+  %fresh_flag = phi i64 [ 1, %alloc_z ], [ 0, %alloc_u ]
   %ok = icmp ne ptr %raw, null
   br i1 %ok, label %init_new, label %oom
 init_new:
@@ -142,10 +169,12 @@ init_new:
   %np1 = getelementptr %struct.LmlArenaBlock, ptr %nblk, i64 0, i32 1
   %np2 = getelementptr %struct.LmlArenaBlock, ptr %nblk, i64 0, i32 2
   %np3 = getelementptr %struct.LmlArenaBlock, ptr %nblk, i64 0, i32 3
+  %np4 = getelementptr %struct.LmlArenaBlock, ptr %nblk, i64 0, i32 4
   store ptr %cur, ptr %np0, align 8
   store i64 %want_pay, ptr %np1, align 8
   store i64 %size, ptr %np2, align 8
   store ptr %raw, ptr %np3, align 8
+  store i64 %fresh_flag, ptr %np4, align 8
   store ptr %nblk, ptr %f0, align 8
   %f3 = getelementptr %struct.LmlArena, ptr %arena, i64 0, i32 3
   %old_tot = load i64, ptr %f3, align 8
@@ -157,15 +186,15 @@ oom:
   ret ptr null
 }
 
+define dso_local ptr @lml_arena_alloc(ptr captures(none) %arena, i64 %size, i64 %align) nounwind {
+entry:
+  %p = tail call ptr @arena_alloc_impl(ptr %arena, i64 %size, i64 %align, i1 false)
+  ret ptr %p
+}
+
 define dso_local ptr @lml_arena_alloc_zero(ptr captures(none) %arena, i64 %size, i64 %align) nounwind {
 entry:
-  %p = call ptr @lml_arena_alloc(ptr %arena, i64 %size, i64 %align)
-  %ok = icmp ne ptr %p, null
-  br i1 %ok, label %do_z, label %done
-do_z:
-  %z = call ptr @memset(ptr %p, i32 0, i64 %size)
-  br label %done
-done:
+  %p = tail call ptr @arena_alloc_impl(ptr %arena, i64 %size, i64 %align, i1 true)
   ret ptr %p
 }
 
@@ -181,9 +210,11 @@ loop:
 move_blk:
   %np = getelementptr %struct.LmlArenaBlock, ptr %blk, i64 0, i32 0
   %up = getelementptr %struct.LmlArenaBlock, ptr %blk, i64 0, i32 2
+  %fp = getelementptr %struct.LmlArenaBlock, ptr %blk, i64 0, i32 4
   %nxt = load ptr, ptr %np, align 8
   store ptr %nxt, ptr %f0, align 8
   store i64 0, ptr %up, align 8
+  store i64 0, ptr %fp, align 8
   %fl = load ptr, ptr %f1, align 8
   store ptr %fl, ptr %np, align 8
   store ptr %blk, ptr %f1, align 8

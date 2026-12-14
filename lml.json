@@ -12,6 +12,7 @@
     "lml/compress": "path:compress",
     "lml/json": "path:json",
     "lml/fs": "path:fs",
+    "lml/cli": "path:cli",
     "lml/test": "path:test"
   },
   "targets": {

@@ -2,6 +2,7 @@
 ; startup argc/argv/envp storage, calloc/realloc/free heap allocators,
 ; stdout/stderr write (EINTR-safe), _exit, and ASCII/Latin-1 UTF-16 case folding.
 
+declare ptr @malloc(i64)
 declare ptr @calloc(i64, i64)
 declare ptr @realloc(ptr, i64)
 declare void @free(ptr)
@@ -44,7 +45,15 @@ entry:
 ; Heap Allocators (libSystem.B.dylib)
 ; ============================================================================
 
-define dso_local ptr @lml_alloc_zero(i64 %bytes) minsize optsize nounwind {
+define dso_local ptr @lml_alloc(i64 %bytes) nounwind {
+entry:
+  %is_z = icmp eq i64 %bytes, 0
+  %sz = select i1 %is_z, i64 1, i64 %bytes
+  %p = call ptr @malloc(i64 %sz)
+  ret ptr %p
+}
+
+define dso_local ptr @lml_alloc_zero(i64 %bytes) nounwind {
 entry:
   %is_z = icmp eq i64 %bytes, 0
   %sz = select i1 %is_z, i64 1, i64 %bytes
@@ -52,7 +61,7 @@ entry:
   ret ptr %p
 }
 
-define dso_local ptr @lml_realloc(ptr %old, i64 %bytes) minsize optsize nounwind {
+define dso_local ptr @lml_realloc(ptr %old, i64 %bytes) nounwind {
 entry:
   %is_null = icmp eq ptr %old, null
   br i1 %is_null, label %fresh, label %grow
@@ -66,7 +75,7 @@ grow:
   ret ptr %p1
 }
 
-define dso_local void @lml_free(ptr %p) minsize optsize nounwind {
+define dso_local void @lml_free(ptr %p) nounwind {
 entry:
   %is_null = icmp eq ptr %p, null
   br i1 %is_null, label %done, label %do_free

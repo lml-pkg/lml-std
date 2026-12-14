@@ -3,7 +3,9 @@
 ; range callbacks: void fn(i64 start, i64 end, i32 thread_id, ptr ctx).
 
 %struct.LmlThread = type { ptr, i64, i32, i32 }
-%struct.Pbrt2DCtx = type { ptr, ptr, i64, i64, i64, i64, i64 }
+%struct.Lml2DCtx = type { ptr, ptr, i64, i64, i64, i64, i64 }
+; Read-mostly job parameters grouped onto a dedicated 64-byte cache line
+%struct.LmlJobParams = type { i64, i64, i64, ptr, ptr, [24 x i8] }
 
 declare ptr @lml_alloc_zero(i64)
 declare void @lml_free(ptr)
@@ -14,25 +16,21 @@ declare void @lml_futex_wait(ptr, i32)
 declare void @lml_futex_wake(ptr, i32)
 declare i32 @lml_x64_gettid()
 
-; Global worker pool state (cache-line separated atomics)
+; Global worker pool state (full 64-byte cache-line isolation for hot atomics)
 @g_pool_nthreads = internal global i32 1, align 4
 @g_pool_threads = internal global ptr null, align 8
 @g_pool_shutdown = internal global i32 0, align 4
 ; 3-state futex mutex: 0=unlocked, 1=locked uncontended, 2=locked contended
-@g_pool_in_job = internal global i32 0, align 64
-@g_pool_owner_ktid = internal global i32 0, align 4
+@g_pool_in_job = internal global [16 x i32] zeroinitializer, align 64
+@g_pool_owner_ktid = internal global [16 x i32] zeroinitializer, align 64
 
-; Synchronization futexes (64-byte aligned to avoid false sharing)
-@g_job_epoch = internal global i32 0, align 64
-@g_job_active = internal global i32 0, align 64
-@g_job_next = internal global i64 0, align 64
+; Synchronization futexes & wait-free work counter (each padded to a full 64-byte cache line)
+@g_job_epoch = internal global [16 x i32] zeroinitializer, align 64
+@g_job_active = internal global [16 x i32] zeroinitializer, align 64
+@g_job_next = internal global [8 x i64] zeroinitializer, align 64
 
-; Current job parameters (written before release-store of g_job_epoch)
-@g_job_start = internal global i64 0, align 8
-@g_job_total = internal global i64 0, align 8
-@g_job_chunk = internal global i64 1, align 8
-@g_job_fn = internal global ptr null, align 8
-@g_job_ctx = internal global ptr null, align 8
+; Current job parameters (written before release-store of g_job_epoch; isolated from @g_job_next)
+@g_job_params = internal global %struct.LmlJobParams zeroinitializer, align 64
 
 ; Identify if the caller is a pool worker (1..nt-1) by checking stack address bounds.
 define internal i32 @find_worker_tid(ptr %sp_probe) nounwind memory(read) {
@@ -71,29 +69,28 @@ not_worker:
   ret i32 0
 }
 
-; Unsigned-offset atomic chunk claiming over total = (u64)end - (u64)start.
-; Immune to INT64_MAX signed overflow and UINT64_MAX counter wraparound.
+; Wait-free unsigned-offset atomic chunk claiming over total = (u64)end - (u64)start.
 define internal void @run_job_chunks(i32 %tid) nounwind {
 entry:
-  %start = load i64, ptr @g_job_start, align 8
-  %total = load i64, ptr @g_job_total, align 8
-  %chunk = load i64, ptr @g_job_chunk, align 8
-  %fn = load ptr, ptr @g_job_fn, align 8
-  %ctx = load ptr, ptr @g_job_ctx, align 8
+  %p_start = getelementptr %struct.LmlJobParams, ptr @g_job_params, i64 0, i32 0
+  %p_total = getelementptr %struct.LmlJobParams, ptr @g_job_params, i64 0, i32 1
+  %p_chunk = getelementptr %struct.LmlJobParams, ptr @g_job_params, i64 0, i32 2
+  %p_fn = getelementptr %struct.LmlJobParams, ptr @g_job_params, i64 0, i32 3
+  %p_ctx = getelementptr %struct.LmlJobParams, ptr @g_job_params, i64 0, i32 4
+  %start = load i64, ptr %p_start, align 8
+  %total = load i64, ptr %p_total, align 8
+  %chunk = load i64, ptr %p_chunk, align 8
+  %fn = load ptr, ptr %p_fn, align 8
+  %ctx = load ptr, ptr %p_ctx, align 8
   br label %claim
 claim:
-  %off = load atomic i64, ptr @g_job_next monotonic, align 8
+  %off = atomicrmw add ptr @g_job_next, i64 %chunk monotonic, align 8
   %done = icmp uge i64 %off, %total
-  br i1 %done, label %ret_done, label %calc_take
-calc_take:
+  br i1 %done, label %ret_done, label %exec
+exec:
   %rem = sub i64 %total, %off
   %gt = icmp ugt i64 %chunk, %rem
   %take = select i1 %gt, i64 %rem, i64 %chunk
-  %next_off = add i64 %off, %take
-  %cx = cmpxchg weak ptr @g_job_next, i64 %off, i64 %next_off monotonic monotonic
-  %ok = extractvalue { i64, i1 } %cx, 1
-  br i1 %ok, label %exec, label %claim
-exec:
   %s = add i64 %start, %off
   %e = add i64 %s, %take
   call void %fn(i64 %s, i64 %e, i32 %tid, ptr %ctx)
@@ -109,9 +106,19 @@ entry:
   br label %wait_epoch
 wait_epoch:
   %seen = phi i32 [ 0, %entry ], [ %seen_n, %after_job ], [ %seen, %sleep ]
+  br label %spin_epoch
+spin_epoch:
+  %sp_i = phi i32 [ 0, %wait_epoch ], [ %sp_n, %spin_pause ]
   %cur = load atomic i32, ptr @g_job_epoch acquire, align 4
   %same = icmp eq i32 %cur, %seen
-  br i1 %same, label %chk_shut, label %do_job
+  br i1 %same, label %spin_chk, label %do_job
+spin_chk:
+  %sp_more = icmp ult i32 %sp_i, 1024
+  br i1 %sp_more, label %spin_pause, label %chk_shut
+spin_pause:
+  call void asm sideeffect "pause", "~{dirflag},~{fpsr},~{flags}"()
+  %sp_n = add i32 %sp_i, 1
+  br label %spin_epoch
 chk_shut:
   %sd = load atomic i32, ptr @g_pool_shutdown acquire, align 4
   %is_sd = icmp ne i32 %sd, 0
@@ -237,8 +244,17 @@ define dso_local void @lml_parallel_for(i64 %start, i64 %end, i64 %chunk_req, pt
 entry:
   %sp_probe = alloca i8, align 1
   %empty = icmp sge i64 %start, %end
-  br i1 %empty, label %done, label %chk_worker
-chk_worker:
+  br i1 %empty, label %done, label %try_fast
+try_fast:
+  ; Fast path: attempt uncontended lock first (pool workers can only call while lock != 0)
+  %lk = cmpxchg ptr @g_pool_in_job, i32 0, i32 1 acquire monotonic
+  %got = extractvalue { i32, i1 } %lk, 1
+  br i1 %got, label %acquired_fast, label %slow_path
+acquired_fast:
+  %me_fast = call i32 @lml_x64_gettid()
+  br label %acquired
+slow_path:
+  ; Contended or nested/re-entrant call: identify pool workers without gettid syscall
   %wtid = call i32 @find_worker_tid(ptr %sp_probe)
   %is_worker = icmp ne i32 %wtid, 0
   br i1 %is_worker, label %run_worker_inline, label %chk_owner
@@ -246,17 +262,13 @@ run_worker_inline:
   call void %fn(i64 %start, i64 %end, i32 %wtid, ptr %ctx)
   br label %done
 chk_owner:
-  %me = call i32 @lml_x64_gettid()
+  %me_slow = call i32 @lml_x64_gettid()
   %cur_owner = load atomic i32, ptr @g_pool_owner_ktid acquire, align 4
-  %is_nested0 = icmp eq i32 %cur_owner, %me
-  br i1 %is_nested0, label %run_nested0, label %acquire_lock
+  %is_nested0 = icmp eq i32 %cur_owner, %me_slow
+  br i1 %is_nested0, label %run_nested0, label %wait_lock
 run_nested0:
   call void %fn(i64 %start, i64 %end, i32 0, ptr %ctx)
   br label %done
-acquire_lock:
-  %lk = cmpxchg ptr @g_pool_in_job, i32 0, i32 1 acquire monotonic
-  %got = extractvalue { i32, i1 } %lk, 1
-  br i1 %got, label %acquired, label %wait_lock
 wait_lock:
   %old_st = atomicrmw xchg ptr @g_pool_in_job, i32 2 acquire, align 4
   %was_free = icmp eq i32 %old_st, 0
@@ -265,6 +277,7 @@ do_sleep:
   call void @lml_futex_wait(ptr @g_pool_in_job, i32 2)
   br label %wait_lock
 acquired:
+  %me = phi i32 [ %me_fast, %acquired_fast ], [ %me_slow, %wait_lock ]
   store atomic i32 %me, ptr @g_pool_owner_ktid release, align 4
   %nt = load i32, ptr @g_pool_nthreads, align 4
   %total = sub i64 %end, %start
@@ -279,11 +292,16 @@ run_serial_locked:
   br label %unlock
 run_parallel:
   %nbg = sub i32 %nt, 1
-  store i64 %start, ptr @g_job_start, align 8
-  store i64 %total, ptr @g_job_total, align 8
-  store i64 %chunk, ptr @g_job_chunk, align 8
-  store ptr %fn, ptr @g_job_fn, align 8
-  store ptr %ctx, ptr @g_job_ctx, align 8
+  %jp_start = getelementptr %struct.LmlJobParams, ptr @g_job_params, i64 0, i32 0
+  %jp_total = getelementptr %struct.LmlJobParams, ptr @g_job_params, i64 0, i32 1
+  %jp_chunk = getelementptr %struct.LmlJobParams, ptr @g_job_params, i64 0, i32 2
+  %jp_fn = getelementptr %struct.LmlJobParams, ptr @g_job_params, i64 0, i32 3
+  %jp_ctx = getelementptr %struct.LmlJobParams, ptr @g_job_params, i64 0, i32 4
+  store i64 %start, ptr %jp_start, align 8
+  store i64 %total, ptr %jp_total, align 8
+  store i64 %chunk, ptr %jp_chunk, align 8
+  store ptr %fn, ptr %jp_fn, align 8
+  store ptr %ctx, ptr %jp_ctx, align 8
   store atomic i64 0, ptr @g_job_next release, align 8
   store atomic i32 %nbg, ptr @g_job_active release, align 4
   %ep = atomicrmw add ptr @g_job_epoch, i32 1 acq_rel, align 4
@@ -292,9 +310,19 @@ run_parallel:
   call void @run_job_chunks(i32 0)
   br label %wait_bg
 wait_bg:
+  br label %spin_bg
+spin_bg:
+  %bg_i = phi i32 [ 0, %wait_bg ], [ %bg_n, %spin_bg_pause ]
   %rem = load atomic i32, ptr @g_job_active acquire, align 4
   %all_done = icmp eq i32 %rem, 0
-  br i1 %all_done, label %unlock, label %sleep_bg
+  br i1 %all_done, label %unlock, label %spin_bg_chk
+spin_bg_chk:
+  %bg_more = icmp ult i32 %bg_i, 1024
+  br i1 %bg_more, label %spin_bg_pause, label %sleep_bg
+spin_bg_pause:
+  call void asm sideeffect "pause", "~{dirflag},~{fpsr},~{flags}"()
+  %bg_n = add i32 %bg_i, 1
+  br label %spin_bg
 sleep_bg:
   call void @lml_futex_wait(ptr @g_job_active, i32 %rem)
   br label %wait_bg
@@ -314,13 +342,13 @@ done:
 ; All coordinate and tile-bound arithmetic is performed in i64 to avoid i32 overflow.
 define internal void @p2d_trampoline(i64 %ts, i64 %te, i32 %tid, ptr %vctx) nounwind {
 entry:
-  %f0 = getelementptr %struct.Pbrt2DCtx, ptr %vctx, i64 0, i32 0
-  %f1 = getelementptr %struct.Pbrt2DCtx, ptr %vctx, i64 0, i32 1
-  %f2 = getelementptr %struct.Pbrt2DCtx, ptr %vctx, i64 0, i32 2
-  %f3 = getelementptr %struct.Pbrt2DCtx, ptr %vctx, i64 0, i32 3
-  %f4 = getelementptr %struct.Pbrt2DCtx, ptr %vctx, i64 0, i32 4
-  %f5 = getelementptr %struct.Pbrt2DCtx, ptr %vctx, i64 0, i32 5
-  %f6 = getelementptr %struct.Pbrt2DCtx, ptr %vctx, i64 0, i32 6
+  %f0 = getelementptr %struct.Lml2DCtx, ptr %vctx, i64 0, i32 0
+  %f1 = getelementptr %struct.Lml2DCtx, ptr %vctx, i64 0, i32 1
+  %f2 = getelementptr %struct.Lml2DCtx, ptr %vctx, i64 0, i32 2
+  %f3 = getelementptr %struct.Lml2DCtx, ptr %vctx, i64 0, i32 3
+  %f4 = getelementptr %struct.Lml2DCtx, ptr %vctx, i64 0, i32 4
+  %f5 = getelementptr %struct.Lml2DCtx, ptr %vctx, i64 0, i32 5
+  %f6 = getelementptr %struct.Lml2DCtx, ptr %vctx, i64 0, i32 6
   %fn = load ptr, ptr %f0, align 8
   %uctx = load ptr, ptr %f1, align 8
   %x0 = load i64, ptr %f2, align 8
@@ -357,7 +385,7 @@ done:
 
 define dso_local void @lml_parallel_for_2d(i32 %x0, i32 %y0, i32 %x1, i32 %y1, ptr %fn, ptr %ctx) nounwind {
 entry:
-  %p2d = alloca %struct.Pbrt2DCtx, align 8
+  %p2d = alloca %struct.Lml2DCtx, align 8
   %badw = icmp sge i32 %x0, %x1
   %badh = icmp sge i32 %y0, %y1
   %empty = or i1 %badw, %badh
@@ -374,13 +402,13 @@ run:
   %nxt64 = lshr i64 %w15, 4
   %nyt64 = lshr i64 %h15, 4
   %ntiles = mul i64 %nxt64, %nyt64
-  %f0 = getelementptr %struct.Pbrt2DCtx, ptr %p2d, i64 0, i32 0
-  %f1 = getelementptr %struct.Pbrt2DCtx, ptr %p2d, i64 0, i32 1
-  %f2 = getelementptr %struct.Pbrt2DCtx, ptr %p2d, i64 0, i32 2
-  %f3 = getelementptr %struct.Pbrt2DCtx, ptr %p2d, i64 0, i32 3
-  %f4 = getelementptr %struct.Pbrt2DCtx, ptr %p2d, i64 0, i32 4
-  %f5 = getelementptr %struct.Pbrt2DCtx, ptr %p2d, i64 0, i32 5
-  %f6 = getelementptr %struct.Pbrt2DCtx, ptr %p2d, i64 0, i32 6
+  %f0 = getelementptr %struct.Lml2DCtx, ptr %p2d, i64 0, i32 0
+  %f1 = getelementptr %struct.Lml2DCtx, ptr %p2d, i64 0, i32 1
+  %f2 = getelementptr %struct.Lml2DCtx, ptr %p2d, i64 0, i32 2
+  %f3 = getelementptr %struct.Lml2DCtx, ptr %p2d, i64 0, i32 3
+  %f4 = getelementptr %struct.Lml2DCtx, ptr %p2d, i64 0, i32 4
+  %f5 = getelementptr %struct.Lml2DCtx, ptr %p2d, i64 0, i32 5
+  %f6 = getelementptr %struct.Lml2DCtx, ptr %p2d, i64 0, i32 6
   store ptr %fn, ptr %f0, align 8
   store ptr %ctx, ptr %f1, align 8
   store i64 %x0_64, ptr %f2, align 8

@@ -791,8 +791,9 @@ do_ph:
   ret void
 do_cw:
   %kd = fmul double %x, 0x3FE45F306DC9C883 ; x * (2/pi)
-  %kr = call double @lml_rint(double %kd)
-  %ki = fptosi double %kr to i64
+  %k_sh = fadd double %kd, 6755399441055744.0 ; 1.5 * 2^52
+  %kr = fsub double %k_sh, 6755399441055744.0
+  %k_bits = bitcast double %k_sh to i64
   ; 3-part Cody-Waite reduction yielding r_hi + r_lo
   %r0 = call double @llvm.fmuladd.f64(double %kr, double 0xBFF921FB54400000, double %x)
   %w1 = fmul double %kr, 0xBDD0B4611A600000
@@ -806,7 +807,7 @@ do_cw:
   %r_lo = fadd double %r_df, %lo0
   %sr = call double @kernel_sin_dd(double %r_hi, double %r_lo)
   %cr = call double @kernel_cos_dd(double %r_hi, double %r_lo)
-  %q = and i64 %ki, 3
+  %q = and i64 %k_bits, 3
   %q1 = icmp eq i64 %q, 1
   %q2 = icmp eq i64 %q, 2
   %q3 = icmp eq i64 %q, 3
@@ -825,20 +826,130 @@ do_cw:
 
 define dso_local double @lml_sin(double %x) nounwind memory(none) {
 entry:
-  %s = alloca double, align 8
-  %c = alloca double, align 8
-  call void @lml_sincos(double %x, ptr %s, ptr %c)
-  %v = load double, ptr %s, align 8
-  ret double %v
+  %ph_hi = alloca double, align 8
+  %ph_lo = alloca double, align 8
+  %ax = call double @llvm.fabs.f64(double %x)
+  %bad = fcmp uge double %ax, 0x7FF0000000000000
+  br i1 %bad, label %ret_nan, label %chk_tiny
+ret_nan:
+  ret double 0x7FF8000000000000
+chk_tiny:
+  %tiny = fcmp olt double %ax, 0x3E40000000000000 ; 2^-27 (preserves -0.0 & subnormals)
+  br i1 %tiny, label %ret_x, label %chk_huge
+ret_x:
+  ret double %x
+chk_huge:
+  %huge = fcmp oge double %ax, 1048576.0
+  br i1 %huge, label %do_ph, label %do_cw
+do_ph:
+  %q_ph = call i32 @payne_hanek_reduce(double %ax, ptr %ph_hi, ptr %ph_lo)
+  %r_ph_hi = load double, ptr %ph_hi, align 8
+  %r_ph_lo = load double, ptr %ph_lo, align 8
+  %x_neg = fcmp olt double %x, 0.0
+  %x_neg_i = zext i1 %x_neg to i32
+  %x_flip = shl i32 %x_neg_i, 1
+  %q_ph_s = xor i32 %q_ph, %x_flip
+  br label %eval
+do_cw:
+  %kd = fmul double %x, 0x3FE45F306DC9C883
+  %k_sh = fadd double %kd, 6755399441055744.0
+  %kr = fsub double %k_sh, 6755399441055744.0
+  %k_bits = bitcast double %k_sh to i64
+  %q_cw64 = and i64 %k_bits, 3
+  %q_cw = trunc i64 %q_cw64 to i32
+  %r0 = call double @llvm.fmuladd.f64(double %kr, double 0xBFF921FB54400000, double %x)
+  %w1 = fmul double %kr, 0xBDD0B4611A600000
+  %r1 = fadd double %r0, %w1
+  %e1 = fsub double %r0, %r1
+  %t1 = fadd double %e1, %w1
+  %w2 = fmul double %kr, 0xBBA3198A2E037073
+  %lo0 = fadd double %t1, %w2
+  %r_cw_hi = fadd double %r1, %lo0
+  %r_df = fsub double %r1, %r_cw_hi
+  %r_cw_lo = fadd double %r_df, %lo0
+  br label %eval
+eval:
+  %r_hi = phi double [ %r_ph_hi, %do_ph ], [ %r_cw_hi, %do_cw ]
+  %r_lo = phi double [ %r_ph_lo, %do_ph ], [ %r_cw_lo, %do_cw ]
+  %q = phi i32 [ %q_ph_s, %do_ph ], [ %q_cw, %do_cw ]
+  %b0 = and i32 %q, 1
+  %is_cos = icmp ne i32 %b0, 0
+  %b1 = and i32 %q, 2
+  %is_neg = icmp ne i32 %b1, 0
+  br i1 %is_cos, label %eval_cos, label %eval_sin
+eval_sin:
+  %sv = call double @kernel_sin_dd(double %r_hi, double %r_lo)
+  %nsv = fneg double %sv
+  %res_s = select i1 %is_neg, double %nsv, double %sv
+  ret double %res_s
+eval_cos:
+  %cv = call double @kernel_cos_dd(double %r_hi, double %r_lo)
+  %ncv = fneg double %cv
+  %res_c = select i1 %is_neg, double %ncv, double %cv
+  ret double %res_c
 }
 
 define dso_local double @lml_cos(double %x) nounwind memory(none) {
 entry:
-  %s = alloca double, align 8
-  %c = alloca double, align 8
-  call void @lml_sincos(double %x, ptr %s, ptr %c)
-  %v = load double, ptr %c, align 8
-  ret double %v
+  %ph_hi = alloca double, align 8
+  %ph_lo = alloca double, align 8
+  %ax = call double @llvm.fabs.f64(double %x)
+  %bad = fcmp uge double %ax, 0x7FF0000000000000
+  br i1 %bad, label %ret_nan, label %chk_tiny
+ret_nan:
+  ret double 0x7FF8000000000000
+chk_tiny:
+  %tiny = fcmp olt double %ax, 0x3E40000000000000
+  br i1 %tiny, label %ret_one, label %chk_huge
+ret_one:
+  ret double 1.0
+chk_huge:
+  %huge = fcmp oge double %ax, 1048576.0
+  br i1 %huge, label %do_ph, label %do_cw
+do_ph:
+  %q_ph0 = call i32 @payne_hanek_reduce(double %ax, ptr %ph_hi, ptr %ph_lo)
+  %r_ph_hi = load double, ptr %ph_hi, align 8
+  %r_ph_lo = load double, ptr %ph_lo, align 8
+  %q_ph = add i32 %q_ph0, 1
+  br label %eval
+do_cw:
+  %kd = fmul double %x, 0x3FE45F306DC9C883
+  %k_sh = fadd double %kd, 6755399441055744.0
+  %kr = fsub double %k_sh, 6755399441055744.0
+  %k_bits = bitcast double %k_sh to i64
+  %kp1 = add i64 %k_bits, 1
+  %q_cw64 = and i64 %kp1, 3
+  %q_cw = trunc i64 %q_cw64 to i32
+  %r0 = call double @llvm.fmuladd.f64(double %kr, double 0xBFF921FB54400000, double %x)
+  %w1 = fmul double %kr, 0xBDD0B4611A600000
+  %r1 = fadd double %r0, %w1
+  %e1 = fsub double %r0, %r1
+  %t1 = fadd double %e1, %w1
+  %w2 = fmul double %kr, 0xBBA3198A2E037073
+  %lo0 = fadd double %t1, %w2
+  %r_cw_hi = fadd double %r1, %lo0
+  %r_df = fsub double %r1, %r_cw_hi
+  %r_cw_lo = fadd double %r_df, %lo0
+  br label %eval
+eval:
+  %r_hi = phi double [ %r_ph_hi, %do_ph ], [ %r_cw_hi, %do_cw ]
+  %r_lo = phi double [ %r_ph_lo, %do_ph ], [ %r_cw_lo, %do_cw ]
+  %q = phi i32 [ %q_ph, %do_ph ], [ %q_cw, %do_cw ]
+  %b0 = and i32 %q, 1
+  %is_cos = icmp ne i32 %b0, 0
+  %b1 = and i32 %q, 2
+  %is_neg = icmp ne i32 %b1, 0
+  br i1 %is_cos, label %eval_cos, label %eval_sin
+eval_sin:
+  %sv = call double @kernel_sin_dd(double %r_hi, double %r_lo)
+  %nsv = fneg double %sv
+  %res_s = select i1 %is_neg, double %nsv, double %sv
+  ret double %res_s
+eval_cos:
+  %cv = call double @kernel_cos_dd(double %r_hi, double %r_lo)
+  %ncv = fneg double %cv
+  %res_c = select i1 %is_neg, double %ncv, double %cv
+  ret double %res_c
 }
 
 define dso_local double @lml_tan(double %x) nounwind memory(none) {
