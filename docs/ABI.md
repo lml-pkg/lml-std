@@ -35,11 +35,18 @@ Portable `.ll` modules omit hardcoded `target datalayout` and `target triple` he
 | `lml/http` | `windows`, `linux` | Thread-safe refcount-pinned HTTP/HTTPS client (`winhttp.lib` on Windows; dynamic OpenSSL 3 + POSIX sockets on Linux) |
 | `lml/test` | `windows`, `linux`, `macos` | Console unit test harness |
 
-## LLVM 18–23 Compatibility Rules (Checked by `lml lint`)
+## LLVM 23+ IR Rules (Checked by `opt -passes=verify` & `lml lint`)
+
+`lml-std` targets **LLVM / Clang 23+** exclusively (no LLVM 18–22 backward compatibility):
 
 1. **Exact `float` literals**: Every `float` constant must be either an exact dyadic decimal (`0.0`, `1.0`, `5.000000e-01`, `1.250000e+00`, integers) or an exact IEEE-754 hex double literal (`0x...`) whose lower 29 bits are zero.
 2. **Entry-block `alloca` only**: All `alloca` instructions must appear in the function's `entry:` basic block.
-3. **Attributes**: Every `define` must specify `nounwind`. Prefer `memory(read)` / `memory(none)` over deprecated `readonly` / `readnone`.
+3. **Modern LLVM 23 attributes & idioms**:
+   - Every `define` must specify `nounwind`.
+   - Use `poison` instead of `undef`, and avoid removed intrinsics (`@llvm.convert.{to,from}.fp16`).
+   - Use `memory(none)`, `memory(read)`, `memory(argmem: write)`, and `memory(argmem: readwrite)` — never deprecated `readonly`, `readnone`, or `writeonly`.
+   - Use `captures(none)` on strictly non-escaping, non-null-checked pointer parameters and `captures(address_is_null)` when only a null check affects behavior — never deprecated `nocapture`, and never `captures(none)` on pointers passed to `ptrtoint`, stored to memory/struct, or returned.
+   - Use `ptrtoaddr` for pure non-escaping address arithmetic (alignment offsets, overlap checks, stack bounds); keep `ptrtoint` for Linux `@lml_sys*` kernel syscalls.
 
 ## Shared Struct Layouts (LP64 / LLP64 — identical across all 6 targets)
 

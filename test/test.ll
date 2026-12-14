@@ -37,12 +37,12 @@ define dso_local void @lml_test_reset() minsize optsize nounwind {
   ret void
 }
 
-define dso_local i32 @lml_test_passed() minsize optsize nounwind {
+define dso_local i32 @lml_test_passed() minsize optsize nounwind memory(read) {
   %v = load i32, ptr @g_lml_test_pass, align 4
   ret i32 %v
 }
 
-define dso_local i32 @lml_test_failed() minsize optsize nounwind {
+define dso_local i32 @lml_test_failed() minsize optsize nounwind memory(read) {
   %v = load i32, ptr @g_lml_test_fail, align 4
   ret i32 %v
 }

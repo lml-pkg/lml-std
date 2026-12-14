@@ -21,17 +21,17 @@
   i64 228, i64 35
 ], align 8
 
-define dso_local ptr @lml_arch_name() minsize optsize nounwind {
+define dso_local ptr @lml_arch_name() minsize optsize nounwind memory(none) {
 entry:
   ret ptr @s_arch_x64
 }
 
-define dso_local ptr @lml_arch_linux_triple() minsize optsize nounwind {
+define dso_local ptr @lml_arch_linux_triple() minsize optsize nounwind memory(none) {
 entry:
   ret ptr @s_triple_lx64
 }
 
-define dso_local i32 @lml_sys_o_directory() minsize optsize nounwind {
+define dso_local i32 @lml_sys_o_directory() minsize optsize nounwind memory(none) {
 entry:
   ret i32 65536 ; 0200000 on x86_64
 }

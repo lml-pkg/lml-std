@@ -35,7 +35,7 @@ declare i32 @lml_x64_gettid()
 @g_job_ctx = internal global ptr null, align 8
 
 ; Identify if the caller is a pool worker (1..nt-1) by checking stack address bounds.
-define internal i32 @find_worker_tid(ptr %sp_probe) nounwind {
+define internal i32 @find_worker_tid(ptr %sp_probe) nounwind memory(read) {
 entry:
   %tarr = load ptr, ptr @g_pool_threads, align 8
   %has = icmp ne ptr %tarr, null
@@ -46,7 +46,7 @@ chk_nt:
   %any = icmp sgt i32 %nbg, 0
   br i1 %any, label %scan_init, label %not_worker
 scan_init:
-  %sp = ptrtoint ptr %sp_probe to i64
+  %sp = ptrtoaddr ptr %sp_probe to i64
   br label %loop
 loop:
   %i = phi i32 [ 0, %scan_init ], [ %i1, %next ]
@@ -56,7 +56,7 @@ loop:
   %sp_sz = getelementptr %struct.LmlThread, ptr %tp, i64 0, i32 1
   %base_p = load ptr, ptr %bp, align 8
   %sz = load i64, ptr %sp_sz, align 8
-  %base = ptrtoint ptr %base_p to i64
+  %base = ptrtoaddr ptr %base_p to i64
   %off = sub i64 %sp, %base
   %in_stk = icmp ult i64 %off, %sz
   br i1 %in_stk, label %found, label %next
@@ -223,7 +223,7 @@ done:
   ret void
 }
 
-define dso_local i32 @lml_parallel_num_threads() nounwind {
+define dso_local i32 @lml_parallel_num_threads() nounwind memory(read) {
 entry:
   %n = load i32, ptr @g_pool_nthreads, align 4
   ret i32 %n

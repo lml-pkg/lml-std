@@ -22,19 +22,19 @@ entry:
   ret void
 }
 
-define dso_local i32 @lml_os_argc() minsize optsize nounwind {
+define dso_local i32 @lml_os_argc() minsize optsize nounwind memory(read) {
 entry:
   %v = load i32, ptr @g_lml_argc, align 4
   ret i32 %v
 }
 
-define dso_local ptr @lml_os_argv() minsize optsize nounwind {
+define dso_local ptr @lml_os_argv() minsize optsize nounwind memory(read) {
 entry:
   %v = load ptr, ptr @g_lml_argv, align 8
   ret ptr %v
 }
 
-define dso_local ptr @lml_os_envp() minsize optsize nounwind {
+define dso_local ptr @lml_os_envp() minsize optsize nounwind memory(read) {
 entry:
   %v = load ptr, ptr @g_lml_envp, align 8
   ret ptr %v

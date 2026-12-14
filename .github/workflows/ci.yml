@@ -16,6 +16,43 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Cache LLVM 23.1.7 (Windows x64)
+        id: cache-llvm-win
+        uses: actions/cache@v4
+        with:
+          path: C:\llvm-23
+          key: llvm-23.1.7-win-x64
+
+      - name: Install LLVM 23.1.7 (Windows x64)
+        if: steps.cache-llvm-win.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/clang+llvm-23.1.7-x86_64-pc-windows-msvc.tar.xz"
+          $tarball = Join-Path $env:RUNNER_TEMP "llvm-23.1.7-win-x64.tar.xz"
+          curl.exe -fsSL -o $tarball $url
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download LLVM 23.1.7 for Windows" }
+          New-Item -ItemType Directory -Force -Path "C:\llvm-23" | Out-Null
+          tar.exe -xf $tarball --strip-components=1 -C "C:\llvm-23"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to extract LLVM 23.1.7 for Windows" }
+          Remove-Item -Force $tarball
+          # Trim large non-compiler components so the cached toolchain stays compact
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue `
+            "C:\llvm-23\include", "C:\llvm-23\share", "C:\llvm-23\libexec", `
+            "C:\llvm-23\lib\*.lib", `
+            "C:\llvm-23\bin\clangd.exe", "C:\llvm-23\bin\clang-tidy.exe", `
+            "C:\llvm-23\bin\clang-repl.exe", "C:\llvm-23\bin\clang-check.exe", `
+            "C:\llvm-23\bin\clang-query.exe", "C:\llvm-23\bin\lldb*.exe", `
+            "C:\llvm-23\bin\flang*.exe", "C:\llvm-23\bin\mlir*.exe"
+
+      - name: Configure LLVM 23 PATH
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          "C:\llvm-23\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & "C:\llvm-23\bin\clang.exe" --version
+          & "C:\llvm-23\bin\lld-link.exe" --version
+
       - name: Build, zero-CRT check & run stdlib tests (Windows x64 & ARM64, -O1 and -O2)
         shell: pwsh
         run: |
@@ -89,10 +126,55 @@ jobs:
           repository: lml-pkg/lml
           path: _lml
 
-      - name: Install LLVM toolchain, OpenSSL dev & qemu-user (aarch64)
+      - name: Cache LLVM 23.1.7 (Linux x64)
+        id: cache-llvm-linux
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/llvm-23
+          key: llvm-23.1.7-linux-x64
+
+      - name: Install LLVM 23.1.7 (Linux x64)
+        if: steps.cache-llvm-linux.outputs.cache-hit != 'true'
+        shell: bash
         run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/llvm-23"
+          curl -fsSL "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/LLVM-23.1.7-Linux-X64.tar.xz" \
+            | tar -xJ --strip-components=1 -C "$HOME/.local/llvm-23" \
+              'LLVM-23.1.7-Linux-X64/bin/clang' \
+              'LLVM-23.1.7-Linux-X64/bin/clang-23' \
+              'LLVM-23.1.7-Linux-X64/bin/clang++' \
+              'LLVM-23.1.7-Linux-X64/bin/lld' \
+              'LLVM-23.1.7-Linux-X64/bin/ld.lld' \
+              'LLVM-23.1.7-Linux-X64/bin/lld-link' \
+              'LLVM-23.1.7-Linux-X64/bin/ld64.lld' \
+              'LLVM-23.1.7-Linux-X64/bin/opt' \
+              'LLVM-23.1.7-Linux-X64/bin/llc' \
+              'LLVM-23.1.7-Linux-X64/bin/llvm-readobj' \
+              'LLVM-23.1.7-Linux-X64/bin/llvm-readelf' \
+              'LLVM-23.1.7-Linux-X64/bin/llvm-link' \
+              'LLVM-23.1.7-Linux-X64/bin/llvm-ar' \
+              'LLVM-23.1.7-Linux-X64/bin/llvm-nm' \
+              'LLVM-23.1.7-Linux-X64/bin/llvm-as' \
+              'LLVM-23.1.7-Linux-X64/bin/llvm-dis' \
+              'LLVM-23.1.7-Linux-X64/bin/llvm-objdump' \
+              'LLVM-23.1.7-Linux-X64/lib/clang'
+
+      - name: Configure LLVM 23 PATH & install OpenSSL dev + qemu-user (aarch64)
+        run: |
+          set -eu
+          echo "$HOME/.local/llvm-23/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/llvm-23/bin/clang" --version
+          "$HOME/.local/llvm-23/bin/ld.lld" --version
           sudo apt-get update
-          sudo apt-get install -y clang lld llvm libssl-dev qemu-user
+          sudo apt-get install -y libssl-dev qemu-user
+
+      - name: Verify all LLVM IR modules with opt -passes=verify
+        run: |
+          set -eu
+          for f in core/*.ll math/*.ll compress/*.ll json/*.ll fs/*.ll http/*.ll thread/*.ll test/*.ll tests/*.ll; do
+            opt -passes=verify -disable-output "$f"
+          done
 
       - name: Bootstrap lml, run lml lint & lml test
         run: |
@@ -175,9 +257,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Install Homebrew LLVM 23
+        run: |
+          set -eu
+          brew install llvm
+          LLVM_BIN="$(brew --prefix llvm)/bin"
+          echo "$LLVM_BIN" >> "$GITHUB_PATH"
+          "$LLVM_BIN/clang" --version
+          "$LLVM_BIN/opt" --version
+
       - name: Build, libSystem-only check & run stdlib tests (macOS arm64 & x86_64, -O1 and -O2)
         run: |
           set -eu
+          export SDKROOT="$(xcrun --show-sdk-path)"
           run_macos() {
             local arch="$1"
             local triple="$2"
@@ -195,8 +287,12 @@ jobs:
               bcs="$bcs $bc"
               idx=$((idx + 1))
             done
+            # Merge LLVM 23 bitcode with llvm-link and lower to Mach-O .o so Apple ld links
+            # cleanly against $SDKROOT without Apple libLTO.dylib bitcode version skew.
             # shellcheck disable=SC2086
-            clang -target "$triple" -nostdlib -Wl,-dead_strip -Wl,-e,_main -o "build/test_std_$tag" $bcs -lSystem
+            llvm-link $bcs -o "build/obj-$tag/all.bc"
+            clang -target "$triple" "$opt" -fno-stack-protector -Wno-override-module -c "build/obj-$tag/all.bc" -o "build/obj-$tag/all.o"
+            clang -target "$triple" -isysroot "$SDKROOT" -nostdlib -Wl,-dead_strip -Wl,-e,_main -o "build/test_std_$tag" "build/obj-$tag/all.o" -lSystem
 
             file "build/test_std_$tag"
             otool -L "build/test_std_$tag"

@@ -24,12 +24,12 @@ module asm "  b.hi .Llml_chkstk_loop"
 module asm ".Llml_chkstk_done:"
 module asm "  ret"
 
-define dso_local ptr @lml_arch_name() minsize optsize nounwind {
+define dso_local ptr @lml_arch_name() minsize optsize nounwind memory(none) {
 entry:
   ret ptr @s_arch_name
 }
 
-define dso_local ptr @lml_arch_win_triple() minsize optsize nounwind {
+define dso_local ptr @lml_arch_win_triple() minsize optsize nounwind memory(none) {
 entry:
   ret ptr @s_win_triple
 }

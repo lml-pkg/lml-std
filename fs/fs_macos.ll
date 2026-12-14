@@ -43,7 +43,7 @@ declare i32 @_NSGetExecutablePath(ptr, ptr)
 @s_fs_app_sup = private unnamed_addr constant [29 x i8] c"/Library/Application Support\00", align 1
 @s_fs_tmp_dir = private unnamed_addr constant [5 x i8] c"/tmp\00", align 1
 
-define internal void @fs_store_err(ptr %out_err, i32 %err) minsize optsize nounwind {
+define internal void @fs_store_err(ptr captures(address_is_null) %out_err, i32 %err) minsize optsize nounwind memory(argmem: write) {
 entry:
   %has = icmp ne ptr %out_err, null
   br i1 %has, label %do_st, label %done
@@ -207,7 +207,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_fs_read_file(ptr %path_u8, ptr %out_buf, i32 %max_bytes, ptr %out_err) minsize optsize nounwind {
+define dso_local i32 @lml_fs_read_file(ptr %path_u8, ptr %out_buf, i32 %max_bytes, ptr captures(address_is_null) %out_err) minsize optsize nounwind {
 entry:
   %chunk = alloca [4096 x i8], align 1
   call void @fs_store_err(ptr %out_err, i32 0)
@@ -272,7 +272,7 @@ fail_read:
   ret i32 0
 }
 
-define dso_local i32 @lml_fs_write_file_atomic(ptr %path_u8, ptr %data, i32 %len, i32 %mode, ptr %out_err) minsize optsize nounwind {
+define dso_local i32 @lml_fs_write_file_atomic(ptr %path_u8, ptr %data, i32 %len, i32 %mode, ptr captures(address_is_null) %out_err) minsize optsize nounwind {
 entry:
   %tbuf = alloca %struct.LmlByteBuf, align 8
   call void @fs_store_err(ptr %out_err, i32 0)

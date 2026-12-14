@@ -99,7 +99,7 @@ declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
   i32 -1285129682, i32 -1000256840, i32 1567103746, i32 711928724, i32 -1274298825, i32 -1022587231, i32 1510334235, i32 755167117
 ], align 16
 
-define dso_local i32 @lml_crc32(ptr %data, i64 %len, i32 %init_crc) nounwind memory(read) {
+define dso_local i32 @lml_crc32(ptr captures(address_is_null) %data, i64 %len, i32 %init_crc) nounwind memory(read) {
 entry:
   %c0 = xor i32 %init_crc, -1
   %empty = icmp sle i64 %len, 0
@@ -128,7 +128,7 @@ done:
   ret i32 %res
 }
 
-define dso_local i32 @lml_adler32(ptr %data, i64 %len) nounwind memory(read) {
+define dso_local i32 @lml_adler32(ptr captures(address_is_null) %data, i64 %len) nounwind memory(read) {
 entry:
   %empty = icmp sle i64 %len, 0
   %is_null = icmp eq ptr %data, null
@@ -173,7 +173,7 @@ done:
 ; BitReader, OutSink & Canonical Huffman Decoder (RFC 1951 Inflate)
 ; ============================================================================
 
-define internal void @br_refill(ptr %br, i32 %need) nounwind {
+define internal void @br_refill(ptr captures(none) %br, i32 %need) nounwind {
 entry:
   %srcp = getelementptr %struct.BitReader, ptr %br, i64 0, i32 0
   %lenp = getelementptr %struct.BitReader, ptr %br, i64 0, i32 1
@@ -211,7 +211,7 @@ done:
   ret void
 }
 
-define internal i32 @br_read_bits(ptr %br, i32 %n) nounwind {
+define internal i32 @br_read_bits(ptr captures(none) %br, i32 %n) nounwind {
 entry:
   %z = icmp sle i32 %n, 0
   br i1 %z, label %ret0, label %do_read
@@ -242,7 +242,7 @@ consume:
   ret i32 %val
 }
 
-define internal i1 @br_has_err(ptr %br) nounwind {
+define internal i1 @br_has_err(ptr captures(none) %br) nounwind memory(read) {
 entry:
   %errp = getelementptr %struct.BitReader, ptr %br, i64 0, i32 5
   %ev = load i32, ptr %errp, align 4
@@ -250,7 +250,7 @@ entry:
   ret i1 %bad
 }
 
-define internal i64 @br_avail_bytes(ptr %br) nounwind {
+define internal i64 @br_avail_bytes(ptr captures(none) %br) nounwind memory(read) {
 entry:
   %lenp = getelementptr %struct.BitReader, ptr %br, i64 0, i32 1
   %posp = getelementptr %struct.BitReader, ptr %br, i64 0, i32 2
@@ -265,7 +265,7 @@ entry:
   ret i64 %tot
 }
 
-define internal void @br_align_byte(ptr %br) nounwind {
+define internal void @br_align_byte(ptr captures(none) %br) nounwind memory(argmem: readwrite) {
 entry:
   %bufp = getelementptr %struct.BitReader, ptr %br, i64 0, i32 3
   %cntp = getelementptr %struct.BitReader, ptr %br, i64 0, i32 4
@@ -282,7 +282,7 @@ entry:
 
 ; Ensures OutSink has capacity for %add additional bytes without exceeding max_cap.
 ; Returns 1 on success, 0 on cap violation or OOM.
-define internal i32 @out_ensure(ptr %sink, i64 %add) nounwind {
+define internal i32 @out_ensure(ptr captures(none) %sink, i64 %add) nounwind {
 entry:
   %is_z = icmp eq i64 %add, 0
   br i1 %is_z, label %ret1, label %chk_max
@@ -342,7 +342,7 @@ ret0:
 ;       1 = literal/length tree (complete or single 1-bit code),
 ;       2 = distance tree (complete, empty, or single 1-bit code).
 ; Returns 1 if valid, 0 if invalid/oversubscribed/incomplete.
-define internal i32 @huff_build(ptr %ht, ptr %lens, i32 %nsyms, i32 %mode) nounwind {
+define internal i32 @huff_build(ptr captures(none) %ht, ptr captures(none) %lens, i32 %nsyms, i32 %mode) nounwind memory(argmem: readwrite) {
 entry:
   %offs = alloca [16 x i32], align 4
   %cnt_base = getelementptr %struct.HuffTable, ptr %ht, i64 0, i32 0, i64 0
@@ -449,7 +449,7 @@ fail:
 }
 
 ; Decode one canonical Huffman symbol from BitReader (returns symbol or -1 on error/EOF)
-define internal i32 @huff_decode(ptr %br, ptr %ht) nounwind {
+define internal i32 @huff_decode(ptr captures(none) %br, ptr captures(none) %ht) nounwind {
 entry:
   call void @br_refill(ptr %br, i32 15)
   %bufp = getelementptr %struct.BitReader, ptr %br, i64 0, i32 3
@@ -510,7 +510,7 @@ fail:
 }
 
 ; Build RFC 1951 fixed Huffman tables
-define internal void @build_fixed_tables(ptr %lt, ptr %dt) nounwind {
+define internal void @build_fixed_tables(ptr captures(none) %lt, ptr captures(none) %dt) nounwind memory(argmem: readwrite) {
 entry:
   %ll = alloca [288 x i8], align 1
   %dl = alloca [32 x i8], align 1
@@ -539,7 +539,7 @@ d1:
 
 ; Shared RFC 1951 inflate core writing into OutSink (fixed or growable).
 ; Returns 1 on success, 0 on error/EOF/cap overflow.
-define internal i32 @inflate_core(ptr %src, i64 %src_len, ptr %sink) nounwind {
+define internal i32 @inflate_core(ptr %src, i64 %src_len, ptr captures(none) %sink) nounwind {
 entry:
   %br = alloca %struct.BitReader, align 8
   %lt = alloca %struct.HuffTable, align 4
@@ -910,7 +910,7 @@ fail:
 
 ; Raw RFC 1951 DEFLATE inflate into caller buffer.
 ; Returns 1 on success, 0 on error/overflow. Writes decompressed length to *out_len.
-define dso_local i32 @lml_inflate_raw(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr %out_len) nounwind {
+define dso_local i32 @lml_inflate_raw(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr captures(address_is_null) %out_len) nounwind {
 entry:
   %sink = alloca %struct.OutSink, align 8
   %neg_cap = icmp slt i64 %dst_cap, 0
@@ -950,7 +950,7 @@ fail:
 ; RFC 1950 zlib Decompress & RFC 1952 gzip Decompress
 ; ============================================================================
 
-define dso_local i32 @lml_zlib_decompress(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr %out_len) nounwind {
+define dso_local i32 @lml_zlib_decompress(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr captures(address_is_null) %out_len) nounwind {
 entry:
   %null_src = icmp eq ptr %src, null
   %ok_len = icmp sge i64 %src_len, 6
@@ -1019,13 +1019,13 @@ fail:
 
 ; Gzip decompress allocating output buffer (*out_buf via @lml_alloc, caller calls @lml_free).
 ; Enforces a 256 MiB default cap (268435456 bytes) against decompression bombs.
-define dso_local i32 @lml_gzip_decompress(ptr %src, i64 %src_len, ptr %out_buf, ptr %out_len) nounwind {
+define dso_local i32 @lml_gzip_decompress(ptr %src, i64 %src_len, ptr captures(address_is_null) %out_buf, ptr captures(address_is_null) %out_len) nounwind {
 entry:
   %r = call i32 @lml_gzip_decompress_capped(ptr %src, i64 %src_len, i64 268435456, ptr %out_buf, ptr %out_len)
   ret i32 %r
 }
 
-define dso_local i32 @lml_gzip_decompress_capped(ptr %src, i64 %src_len, i64 %max_out, ptr %out_buf, ptr %out_len) nounwind {
+define dso_local i32 @lml_gzip_decompress_capped(ptr %src, i64 %src_len, i64 %max_out, ptr captures(address_is_null) %out_buf, ptr captures(address_is_null) %out_len) nounwind {
 entry:
   %sink = alloca %struct.OutSink, align 8
   %null_s = icmp eq ptr %src, null
@@ -1173,7 +1173,7 @@ fail:
 ; BitWriter & RFC 1951 DEFLATE Compressor (LZ77 + Fixed Huffman, Stored fallback)
 ; ============================================================================
 
-define internal void @bw_write_bits(ptr %bw, i32 %val, i32 %nbits) nounwind {
+define internal void @bw_write_bits(ptr captures(none) %bw, i32 %val, i32 %nbits) nounwind {
 entry:
   %z = icmp sle i32 %nbits, 0
   br i1 %z, label %done, label %do_w
@@ -1225,7 +1225,7 @@ done:
   ret void
 }
 
-define internal void @bw_write_rev(ptr %bw, i32 %code, i32 %nbits) nounwind {
+define internal void @bw_write_rev(ptr captures(none) %bw, i32 %code, i32 %nbits) nounwind {
 entry:
   br label %loop
 loop:
@@ -1244,7 +1244,7 @@ done:
   ret void
 }
 
-define internal void @bw_emit_fixed_lit(ptr %bw, i32 %sym) nounwind {
+define internal void @bw_emit_fixed_lit(ptr captures(none) %bw, i32 %sym) nounwind {
 entry:
   %lt144 = icmp slt i32 %sym, 144
   br i1 %lt144, label %r0, label %c1
@@ -1274,7 +1274,7 @@ r3:
   ret void
 }
 
-define internal void @bw_emit_match(ptr %bw, i32 %mlen, i32 %mdist) nounwind {
+define internal void @bw_emit_match(ptr captures(none) %bw, i32 %mlen, i32 %mdist) nounwind {
 entry:
   ; Find length code 0..28
   br label %lloop
@@ -1334,7 +1334,7 @@ dfound:
 }
 
 ; Write stored-blocks fallback if fixed Huffman overflows, expands, or OOMs
-define internal i32 @deflate_stored(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr %out_len) nounwind {
+define internal i32 @deflate_stored(ptr captures(none) %src, i64 %src_len, ptr captures(none) %dst, i64 %dst_cap, ptr captures(none) %out_len) nounwind memory(argmem: readwrite) {
 entry:
   %neg_s = icmp slt i64 %src_len, 0
   %neg_c = icmp slt i64 %dst_cap, 0
@@ -1381,7 +1381,7 @@ fail:
 }
 
 ; Raw RFC 1951 DEFLATE compress: fast 3-byte hash LZ77 + fixed Huffman (auto fallback to stored).
-define dso_local i32 @lml_deflate_raw(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr %out_len) nounwind {
+define dso_local i32 @lml_deflate_raw(ptr captures(address_is_null) %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr captures(address_is_null) %out_len) nounwind {
 entry:
   %bw = alloca %struct.BitWriter, align 8
   %neg_s = icmp slt i64 %src_len, 0
@@ -1566,7 +1566,7 @@ fallback:
   ret i32 %sok
 }
 
-define dso_local i32 @lml_zlib_compress(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr %out_len) nounwind {
+define dso_local i32 @lml_zlib_compress(ptr captures(address_is_null) %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr captures(address_is_null) %out_len) nounwind {
 entry:
   %raw_len = alloca i64, align 8
   %ok_cap = icmp sge i64 %dst_cap, 6

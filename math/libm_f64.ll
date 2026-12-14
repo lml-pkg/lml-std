@@ -416,7 +416,7 @@ entry:
 
 ; Exact Payne-Hanek range reduction for finite |x| >= 2^20 (1048576.0).
 ; Writes r_hi + r_lo in [-pi/4, pi/4] and returns quadrant q in [0..3] for |x|.
-define internal i32 @payne_hanek_reduce(double %ax, ptr %out_rhi, ptr %out_rlo) nounwind {
+define internal i32 @payne_hanek_reduce(double %ax, ptr captures(none) %out_rhi, ptr captures(none) %out_rlo) nounwind memory(argmem: write) {
 entry:
   %u_arr = alloca [7 x i64], align 8
   %r_arr = alloca [6 x i64], align 8
@@ -603,7 +603,7 @@ to_rad:
   ret i32 %q32
 }
 
-define dso_local void @lml_sincos(double %x, ptr %out_s, ptr %out_c) nounwind {
+define dso_local void @lml_sincos(double %x, ptr captures(none) %out_s, ptr captures(none) %out_c) nounwind memory(argmem: write) {
 entry:
   %ph_hi = alloca double, align 8
   %ph_lo = alloca double, align 8

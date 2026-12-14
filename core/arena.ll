@@ -11,7 +11,7 @@ declare void @lml_free(ptr)
 ; Each allocated buffer is over-allocated by 128 bytes so the LmlArenaBlock
 ; header (32 B) starts 64-byte aligned and payload starts at header + 64 (64B aligned).
 
-define dso_local void @lml_arena_init(ptr %arena, i64 %block_size) nounwind {
+define dso_local void @lml_arena_init(ptr captures(none) %arena, i64 %block_size) nounwind memory(argmem: write) {
 entry:
   %use_def = icmp sle i64 %block_size, 0
   %bsz = select i1 %use_def, i64 262144, i64 %block_size
@@ -26,7 +26,7 @@ entry:
   ret void
 }
 
-define dso_local ptr @lml_arena_alloc(ptr %arena, i64 %size, i64 %align) nounwind {
+define dso_local ptr @lml_arena_alloc(ptr captures(none) %arena, i64 %size, i64 %align) nounwind {
 entry:
   %bad_sz = icmp slt i64 %size, 0
   br i1 %bad_sz, label %oom, label %chk_align
@@ -57,7 +57,7 @@ try_cur:
   %used = load i64, ptr %used_p, align 8
   %bsz = load i64, ptr %sz_p, align 8
   %cur_base = getelementptr i8, ptr %cur, i64 64
-  %base_i = ptrtoint ptr %cur_base to i64
+  %base_i = ptrtoaddr ptr %cur_base to i64
   %cur_i = add i64 %base_i, %used
   %cur_p = add i64 %cur_i, %am1
   %aln_i = and i64 %cur_p, %not_am1
@@ -86,7 +86,7 @@ fl_chk:
   %fsz_p = getelementptr %struct.LmlArenaBlock, ptr %blk, i64 0, i32 1
   %fsz = load i64, ptr %fsz_p, align 8
   %fbase = getelementptr i8, ptr %blk, i64 64
-  %fbase_i = ptrtoint ptr %fbase to i64
+  %fbase_i = ptrtoaddr ptr %fbase to i64
   %fbase_p = add i64 %fbase_i, %am1
   %faln_i = and i64 %fbase_p, %not_am1
   %fnw0 = icmp uge i64 %faln_i, %fbase_i
@@ -129,7 +129,7 @@ do_alloc:
   %ok = icmp ne ptr %raw, null
   br i1 %ok, label %init_new, label %oom
 init_new:
-  %raw_i = ptrtoint ptr %raw to i64
+  %raw_i = ptrtoaddr ptr %raw to i64
   %ba_m1 = sub i64 %blk_align, 1
   %not_bam1 = xor i64 %ba_m1, -1
   %raw_h = add i64 %raw_i, 64
@@ -157,7 +157,7 @@ oom:
   ret ptr null
 }
 
-define dso_local ptr @lml_arena_alloc_zero(ptr %arena, i64 %size, i64 %align) nounwind {
+define dso_local ptr @lml_arena_alloc_zero(ptr captures(none) %arena, i64 %size, i64 %align) nounwind {
 entry:
   %p = call ptr @lml_arena_alloc(ptr %arena, i64 %size, i64 %align)
   %ok = icmp ne ptr %p, null
@@ -169,7 +169,7 @@ done:
   ret ptr %p
 }
 
-define dso_local void @lml_arena_reset(ptr %arena) nounwind {
+define dso_local void @lml_arena_reset(ptr captures(none) %arena) nounwind {
 entry:
   %f0 = getelementptr %struct.LmlArena, ptr %arena, i64 0, i32 0
   %f1 = getelementptr %struct.LmlArena, ptr %arena, i64 0, i32 1
@@ -210,7 +210,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_arena_free(ptr %arena) nounwind {
+define dso_local void @lml_arena_free(ptr captures(none) %arena) nounwind {
 entry:
   %f0 = getelementptr %struct.LmlArena, ptr %arena, i64 0, i32 0
   %f1 = getelementptr %struct.LmlArena, ptr %arena, i64 0, i32 1

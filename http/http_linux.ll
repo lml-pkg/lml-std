@@ -153,7 +153,7 @@ entry:
   ret void
 }
 
-define dso_local void @lml_http_session_init(ptr %sess) minsize optsize nounwind {
+define dso_local void @lml_http_session_init(ptr captures(none) %sess) minsize optsize nounwind memory(argmem: write) {
 entry:
   %hp = getelementptr %struct.LmlHttpSession, ptr %sess, i64 0, i32 0
   store ptr null, ptr %hp, align 8
@@ -162,7 +162,7 @@ entry:
 
 ; Acquires the session's SSL_CTX*, creating one lazily if needed.
 ; Fails closed if SSL_CTX_set_default_verify_paths() fails.
-define internal ptr @http_session_acquire(ptr %sess, i32 %add_ref) minsize optsize nounwind {
+define internal ptr @http_session_acquire(ptr captures(address_is_null) %sess, i32 %add_ref) minsize optsize nounwind {
 entry:
   %s_null = icmp eq ptr %sess, null
   br i1 %s_null, label %ret_null, label %lock_read
@@ -234,13 +234,13 @@ ret_null:
   ret ptr null
 }
 
-define dso_local ptr @lml_http_session_get(ptr %sess, ptr %user_agent_w) minsize optsize nounwind {
+define dso_local ptr @lml_http_session_get(ptr captures(address_is_null) %sess, ptr %user_agent_w) minsize optsize nounwind {
 entry:
   %ctx = call ptr @http_session_acquire(ptr %sess, i32 0)
   ret ptr %ctx
 }
 
-define dso_local void @lml_http_session_close(ptr %sess) minsize optsize nounwind {
+define dso_local void @lml_http_session_close(ptr captures(address_is_null) %sess) minsize optsize nounwind {
 entry:
   %s_null = icmp eq ptr %sess, null
   br i1 %s_null, label %done, label %lock_clear
@@ -263,7 +263,7 @@ done:
 ; Internal Helpers: Input Validation (CRLF defense), Header & Chunked Parsers
 ; ============================================================================
 
-define internal i8 @http_ascii_lo(i8 %c) minsize optsize nounwind {
+define internal i8 @http_ascii_lo(i8 %c) minsize optsize nounwind memory(none) {
 entry:
   %g1 = icmp uge i8 %c, 65
   %g2 = icmp ule i8 %c, 90
@@ -274,7 +274,7 @@ entry:
 }
 
 ; Case-insensitive exact match of slice [buf, buf+len) against NUL-terminated cstr.
-define internal i32 @http_slice_eq_icase(ptr %buf, i32 %len, ptr %cstr) minsize optsize nounwind {
+define internal i32 @http_slice_eq_icase(ptr captures(none) %buf, i32 %len, ptr captures(address_is_null) %cstr) minsize optsize nounwind memory(read) {
 entry:
   %clen = call i32 @lml_str_len(ptr %cstr)
   %same_l = icmp eq i32 %len, %clen
@@ -303,7 +303,7 @@ ret0:
 }
 
 ; Validates non-empty visible ASCII string (0x21..0x7E) for verb/host/path (blocks CR/LF/SP/CTL).
-define internal i32 @http_valid_vchar_str(ptr %s) minsize optsize nounwind {
+define internal i32 @http_valid_vchar_str(ptr captures(address_is_null) %s) minsize optsize nounwind memory(read) {
 entry:
   %is_null = icmp eq ptr %s, null
   br i1 %is_null, label %ret0, label %chk_first
@@ -332,7 +332,7 @@ ret0:
 }
 
 ; Validates optional single-line header value (blocks CR/LF and CTLs except HTAB).
-define internal i32 @http_valid_hdr_val(ptr %s) minsize optsize nounwind {
+define internal i32 @http_valid_hdr_val(ptr captures(address_is_null) %s) minsize optsize nounwind memory(read) {
 entry:
   %is_null = icmp eq ptr %s, null
   br i1 %is_null, label %ret1, label %loop
@@ -360,7 +360,7 @@ ret0:
 
 ; Validates optional CRLF-delimited custom request headers ("Name: Value\r\n...").
 ; Rejects empty lines (\r\n\r\n), bare \r or \n, control bytes, and missing/invalid header names.
-define internal i32 @http_validate_headers(ptr %hdrs) minsize optsize nounwind {
+define internal i32 @http_validate_headers(ptr captures(address_is_null) %hdrs) minsize optsize nounwind memory(read) {
 entry:
   %is_null = icmp eq ptr %hdrs, null
   br i1 %is_null, label %ret1, label %line_start
@@ -427,7 +427,7 @@ ret0:
 }
 
 ; Finds "\r\n\r\n" in [buf, buf+len). Returns offset of first '\r' or -1.
-define internal i32 @http_find_hdr_end(ptr %buf, i32 %len) minsize optsize nounwind {
+define internal i32 @http_find_hdr_end(ptr captures(none) %buf, i32 %len) minsize optsize nounwind memory(read) {
 entry:
   %small = icmp slt i32 %len, 4
   br i1 %small, label %not_found, label %prep
@@ -467,7 +467,7 @@ not_found:
 }
 
 ; Parses HTTP status code from "HTTP/1.x NNN ...". Returns 100..599 or 0 if invalid.
-define internal i32 @http_parse_status(ptr %buf, i32 %hdr_end) minsize optsize nounwind {
+define internal i32 @http_parse_status(ptr captures(none) %buf, i32 %hdr_end) minsize optsize nounwind memory(read) {
 entry:
   ; Require at least "HTTP/1.x NNN" (12 bytes)
   %short = icmp slt i32 %hdr_end, 12
@@ -556,7 +556,7 @@ ret0:
 }
 
 ; Checks whether comma-separated Transfer-Encoding value contains the exact token "chunked".
-define internal i32 @http_te_has_chunked(ptr %val, i32 %vlen) minsize optsize nounwind {
+define internal i32 @http_te_has_chunked(ptr captures(none) %val, i32 %vlen) minsize optsize nounwind memory(read) {
 entry:
   br label %tok_loop
 tok_loop:
@@ -626,7 +626,7 @@ ret0:
 
 ; Parses strict decimal Content-Length from trimmed slice [val, val+vlen).
 ; Returns parsed non-negative i32 (<= 67108864) or -1 on error/overflow.
-define internal i32 @http_parse_cl_val(ptr %val, i32 %vlen) minsize optsize nounwind {
+define internal i32 @http_parse_cl_val(ptr captures(none) %val, i32 %vlen) minsize optsize nounwind memory(read) {
 entry:
   %empty = icmp sle i32 %vlen, 0
   br i1 %empty, label %fail, label %loop
@@ -663,7 +663,7 @@ fail:
 ; Line-anchored HTTP/1.1 response header parser over [hdr, hdr+hdr_len).
 ; Extracts exact Transfer-Encoding: chunked and Content-Length values.
 ; Returns 1 on valid headers, 0 on malformed/conflicting Content-Length.
-define internal i32 @http_parse_headers(ptr %hdr, i32 %hdr_len, ptr %out_chunked, ptr %out_has_cl, ptr %out_cl) minsize optsize nounwind {
+define internal i32 @http_parse_headers(ptr captures(none) %hdr, i32 %hdr_len, ptr captures(none) %out_chunked, ptr captures(none) %out_has_cl, ptr captures(none) %out_cl) minsize optsize nounwind {
 entry:
   store i32 0, ptr %out_chunked, align 4
   store i32 0, ptr %out_has_cl, align 4
@@ -1264,7 +1264,7 @@ ret1:
 ; UTF-8 Native HTTP/HTTPS Request
 ; ============================================================================
 
-define dso_local i32 @lml_http_request_u8(ptr %sess, ptr %user_agent_u8, ptr %verb_u8, ptr %host_u8, i16 %port, i32 %secure, ptr %path_u8, ptr %headers_u8, ptr %req_body, i32 %req_len, i32 %recv_timeout_ms, ptr %out_body, ptr %out_status, ptr %out_err) minsize optsize nounwind {
+define dso_local i32 @lml_http_request_u8(ptr captures(address_is_null) %sess, ptr %user_agent_u8, ptr %verb_u8, ptr %host_u8, i16 %port, i32 %secure, ptr %path_u8, ptr %headers_u8, ptr %req_body, i32 %req_len, i32 %recv_timeout_ms, ptr %out_body, ptr captures(address_is_null) %out_status, ptr captures(address_is_null) %out_err) minsize optsize nounwind {
 entry:
   %port_buf = alloca %struct.LmlByteBuf, align 8
   %req_buf = alloca %struct.LmlByteBuf, align 8
@@ -1726,7 +1726,7 @@ ret0:
 ; Heap-allocates UTF-8 conversions so long URLs/headers are never truncated.
 ; ============================================================================
 
-define dso_local i32 @lml_http_request(ptr %sess, ptr %user_agent_w, ptr %verb_w, ptr %host_w, i16 %port, i32 %secure, ptr %path_w, ptr %headers_w, ptr %req_body, i32 %req_len, i32 %recv_timeout_ms, ptr %out_body, ptr %out_status, ptr %out_win_err) minsize optsize nounwind {
+define dso_local i32 @lml_http_request(ptr captures(address_is_null) %sess, ptr %user_agent_w, ptr %verb_w, ptr %host_w, i16 %port, i32 %secure, ptr %path_w, ptr %headers_w, ptr %req_body, i32 %req_len, i32 %recv_timeout_ms, ptr %out_body, ptr captures(address_is_null) %out_status, ptr captures(address_is_null) %out_win_err) minsize optsize nounwind {
 entry:
   %has_os = icmp ne ptr %out_status, null
   br i1 %has_os, label %z_st, label %chk_oe

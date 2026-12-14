@@ -37,7 +37,7 @@ declare double @llvm.fabs.f64(double)
 @s_nan = private unnamed_addr constant [4 x i8] c"NaN\00", align 1
 @s_inf = private unnamed_addr constant [4 x i8] c"Inf\00", align 1
 
-define internal i64 @skip_ws_n(ptr %s, i64 %len) nounwind memory(read) {
+define internal i64 @skip_ws_n(ptr captures(none) %s, i64 %len) nounwind memory(read) {
 entry:
   br label %loop
 loop:
@@ -62,7 +62,7 @@ done:
   ret i64 %i
 }
 
-define dso_local i32 @lml_parse_i64_n(ptr %s, i64 %len, ptr %out_end, ptr %out_val) nounwind {
+define dso_local i32 @lml_parse_i64_n(ptr %s, i64 %len, ptr captures(address_is_null) %out_end, ptr captures(address_is_null) %out_val) nounwind memory(argmem: readwrite) {
 entry:
   %is_null = icmp eq ptr %s, null
   %bad_len = icmp sle i64 %len, 0
@@ -134,7 +134,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_parse_i64(ptr %s, ptr %out_end, ptr %out_val) nounwind {
+define dso_local i32 @lml_parse_i64(ptr %s, ptr captures(address_is_null) %out_end, ptr captures(address_is_null) %out_val) nounwind memory(argmem: readwrite) {
 entry:
   %r = call i32 @lml_parse_i64_n(ptr %s, i64 9223372036854775807, ptr %out_end, ptr %out_val)
   ret i32 %r
@@ -197,7 +197,7 @@ ret_cur:
   ret double %cur
 }
 
-define dso_local i32 @lml_parse_f64_n(ptr %s, i64 %len, ptr %out_end, ptr %out_val) nounwind {
+define dso_local i32 @lml_parse_f64_n(ptr %s, i64 %len, ptr captures(address_is_null) %out_end, ptr captures(address_is_null) %out_val) nounwind memory(argmem: readwrite) {
 entry:
   %is_null = icmp eq ptr %s, null
   %bad_len = icmp sle i64 %len, 0
@@ -501,13 +501,13 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_parse_f64(ptr %s, ptr %out_end, ptr %out_val) nounwind {
+define dso_local i32 @lml_parse_f64(ptr %s, ptr captures(address_is_null) %out_end, ptr captures(address_is_null) %out_val) nounwind memory(argmem: readwrite) {
 entry:
   %r = call i32 @lml_parse_f64_n(ptr %s, i64 9223372036854775807, ptr %out_end, ptr %out_val)
   ret i32 %r
 }
 
-define dso_local i32 @lml_parse_f32(ptr %s, ptr %out_end, ptr %out_val) nounwind {
+define dso_local i32 @lml_parse_f32(ptr %s, ptr captures(address_is_null) %out_end, ptr captures(address_is_null) %out_val) nounwind memory(argmem: readwrite) {
 entry:
   %dv = alloca double, align 8
   %ok = call i32 @lml_parse_f64(ptr %s, ptr %out_end, ptr %dv)
@@ -531,7 +531,7 @@ ret0:
 ; Formatting into LmlByteBuf
 ; ============================================================================
 
-define dso_local void @lml_fmt_u64(ptr %buf, i64 %v) nounwind {
+define dso_local void @lml_fmt_u64(ptr captures(none) %buf, i64 %v) nounwind {
 entry:
   %tmp = alloca [24 x i8], align 1
   %is_z = icmp eq i64 %v, 0
@@ -565,7 +565,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_fmt_i64(ptr %buf, i64 %v) nounwind {
+define dso_local void @lml_fmt_i64(ptr captures(none) %buf, i64 %v) nounwind {
 entry:
   %neg = icmp slt i64 %v, 0
   br i1 %neg, label %do_neg, label %do_pos
@@ -579,7 +579,7 @@ do_pos:
   ret void
 }
 
-define dso_local void @lml_fmt_f64(ptr %buf, double %v_in, i32 %prec_in) nounwind {
+define dso_local void @lml_fmt_f64(ptr captures(none) %buf, double %v_in, i32 %prec_in) nounwind {
 entry:
   %ftmp = alloca [16 x i8], align 1
   %is_nan = fcmp uno double %v_in, %v_in
@@ -712,7 +712,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_fmt_f32(ptr %buf, float %v, i32 %prec) nounwind {
+define dso_local void @lml_fmt_f32(ptr captures(none) %buf, float %v, i32 %prec) nounwind {
 entry:
   %d = fpext float %v to double
   call void @lml_fmt_f64(ptr %buf, double %d, i32 %prec)

@@ -3,7 +3,7 @@
 
 declare double @lml_sin(double)
 declare double @lml_cos(double)
-declare void @lml_sincos(double, ptr, ptr)
+declare void @lml_sincos(double, ptr captures(none), ptr captures(none)) nounwind memory(argmem: write)
 declare double @lml_tan(double)
 declare double @lml_asin(double)
 declare double @lml_acos(double)
@@ -172,7 +172,7 @@ do_cos:
   ret float %res_c
 }
 
-define dso_local void @lml_sincosf(float %x, ptr %out_s, ptr %out_c) nounwind {
+define dso_local void @lml_sincosf(float %x, ptr captures(none) %out_s, ptr captures(none) %out_c) nounwind memory(argmem: write) {
 entry:
   %sd = alloca double, align 8
   %cd = alloca double, align 8
@@ -489,7 +489,7 @@ entry:
   ret float %f
 }
 
-define dso_local float @lml_frexpf(float %x, ptr %out_exp) nounwind {
+define dso_local float @lml_frexpf(float %x, ptr captures(none) %out_exp) nounwind memory(argmem: write) {
 entry:
   %ax = call float @llvm.fabs.f32(float %x)
   %is_z = fcmp oeq float %ax, 0.0

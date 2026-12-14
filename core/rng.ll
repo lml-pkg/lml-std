@@ -6,7 +6,7 @@
 ; PCG32_DEFAULT_STREAM = 0xda3e39cb94b95bdb = -2720673578348880933
 ; PCG32_MULT = 0x5851f42d4c957f2d = 6364136223846793005
 
-define dso_local void @lml_rng_init_default(ptr %rng) nounwind {
+define dso_local void @lml_rng_init_default(ptr captures(none) %rng) nounwind memory(argmem: write) {
 entry:
   %sp = getelementptr %struct.LmlRng, ptr %rng, i64 0, i32 0
   %ip = getelementptr %struct.LmlRng, ptr %rng, i64 0, i32 1
@@ -15,7 +15,7 @@ entry:
   ret void
 }
 
-define dso_local i32 @lml_rng_uniform_u32(ptr %rng) nounwind {
+define dso_local i32 @lml_rng_uniform_u32(ptr captures(none) %rng) nounwind memory(argmem: readwrite) {
 entry:
   %sp = getelementptr %struct.LmlRng, ptr %rng, i64 0, i32 0
   %ip = getelementptr %struct.LmlRng, ptr %rng, i64 0, i32 1
@@ -38,7 +38,7 @@ entry:
   ret i32 %res
 }
 
-define dso_local void @lml_rng_set_sequence(ptr %rng, i64 %seq_idx, i64 %seed) nounwind {
+define dso_local void @lml_rng_set_sequence(ptr captures(none) %rng, i64 %seq_idx, i64 %seed) nounwind memory(argmem: readwrite) {
 entry:
   %sp = getelementptr %struct.LmlRng, ptr %rng, i64 0, i32 0
   %ip = getelementptr %struct.LmlRng, ptr %rng, i64 0, i32 1
@@ -54,7 +54,7 @@ entry:
   ret void
 }
 
-define dso_local i32 @lml_rng_uniform_u32_bound(ptr %rng, i32 %b) nounwind {
+define dso_local i32 @lml_rng_uniform_u32_bound(ptr captures(none) %rng, i32 %b) nounwind memory(argmem: readwrite) {
 entry:
   %le1 = icmp ule i32 %b, 1
   br i1 %le1, label %ret0, label %calc
@@ -73,7 +73,7 @@ done:
   ret i32 %res
 }
 
-define dso_local float @lml_rng_uniform_f32(ptr %rng) nounwind {
+define dso_local float @lml_rng_uniform_f32(ptr captures(none) %rng) nounwind memory(argmem: readwrite) {
 entry:
   %u = call i32 @lml_rng_uniform_u32(ptr %rng)
   %f = uitofp i32 %u to float
@@ -85,7 +85,7 @@ entry:
   ret float %res
 }
 
-define dso_local double @lml_rng_uniform_f64(ptr %rng) nounwind {
+define dso_local double @lml_rng_uniform_f64(ptr captures(none) %rng) nounwind memory(argmem: readwrite) {
 entry:
   %lo = call i32 @lml_rng_uniform_u32(ptr %rng)
   %hi = call i32 @lml_rng_uniform_u32(ptr %rng)
@@ -102,7 +102,7 @@ entry:
   ret double %res
 }
 
-define dso_local void @lml_rng_advance(ptr %rng, i64 %delta_in) nounwind {
+define dso_local void @lml_rng_advance(ptr captures(none) %rng, i64 %delta_in) nounwind memory(argmem: readwrite) {
 entry:
   %sp = getelementptr %struct.LmlRng, ptr %rng, i64 0, i32 0
   %ip = getelementptr %struct.LmlRng, ptr %rng, i64 0, i32 1

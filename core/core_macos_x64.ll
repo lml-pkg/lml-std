@@ -5,12 +5,12 @@ declare i32 @"stat$INODE64"(ptr, ptr)
 @s_arch_name = private unnamed_addr constant [7 x i8] c"x86_64\00", align 1
 @s_macos_triple = private unnamed_addr constant [21 x i8] c"x86_64-apple-macos11\00", align 1
 
-define dso_local ptr @lml_arch_name() minsize optsize nounwind {
+define dso_local ptr @lml_arch_name() minsize optsize nounwind memory(none) {
 entry:
   ret ptr @s_arch_name
 }
 
-define dso_local ptr @lml_arch_macos_triple() minsize optsize nounwind {
+define dso_local ptr @lml_arch_macos_triple() minsize optsize nounwind memory(none) {
 entry:
   ret ptr @s_macos_triple
 }

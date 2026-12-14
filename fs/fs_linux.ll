@@ -44,7 +44,7 @@ declare i64 @lml_sys5(i32, i64, i64, i64, i64, i64)
 ; Internal Helpers
 ; ============================================================================
 
-define internal void @fs_store_err(ptr %out_err, i32 %err) minsize optsize nounwind {
+define internal void @fs_store_err(ptr captures(address_is_null) %out_err, i32 %err) minsize optsize nounwind memory(argmem: write) {
 entry:
   %has = icmp ne ptr %out_err, null
   br i1 %has, label %do_st, label %done
@@ -82,7 +82,7 @@ fallback:
 
 ; Matches NUL-terminated entry "KEY=VALUE" against key name_u8 of length nlen.
 ; Returns pointer to VALUE if matched and non-empty, else null.
-define internal ptr @fs_match_env_entry(ptr %entry_s, ptr %name_u8, i32 %nlen) minsize optsize nounwind {
+define internal ptr @fs_match_env_entry(ptr %entry_s, ptr captures(none) %name_u8, i32 %nlen) minsize optsize nounwind memory(read) {
 entry:
   br label %loop
 loop:
@@ -283,7 +283,7 @@ ret0:
 ; File I/O (Capped Read + Atomic Write)
 ; ============================================================================
 
-define dso_local i32 @lml_fs_read_file(ptr %path_u8, ptr %out_buf, i32 %max_bytes, ptr %out_err) minsize optsize nounwind {
+define dso_local i32 @lml_fs_read_file(ptr %path_u8, ptr %out_buf, i32 %max_bytes, ptr captures(address_is_null) %out_err) minsize optsize nounwind {
 entry:
   %chunk = alloca [4096 x i8], align 1
   call void @fs_store_err(ptr %out_err, i32 0)
@@ -355,7 +355,7 @@ fail_read:
   ret i32 0
 }
 
-define dso_local i32 @lml_fs_write_file_atomic(ptr %path_u8, ptr %data, i32 %len, i32 %mode, ptr %out_err) minsize optsize nounwind {
+define dso_local i32 @lml_fs_write_file_atomic(ptr %path_u8, ptr %data, i32 %len, i32 %mode, ptr captures(address_is_null) %out_err) minsize optsize nounwind {
 entry:
   %tbuf = alloca %struct.LmlByteBuf, align 8
   %pid_s = alloca [32 x i8], align 1
