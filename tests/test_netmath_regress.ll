@@ -14,8 +14,10 @@ declare i32 @lml_test_finish()
 ; lml/core
 declare void @lml_buf_init(ptr)
 declare void @lml_buf_free(ptr)
+declare i32 @lml_buf_push_cstr(ptr, ptr)
 declare void @lml_free(ptr)
 declare i32 @lml_str_eq(ptr, ptr)
+declare i32 @lml_str_find(ptr, ptr)
 
 ; lml/compress
 declare i32 @lml_crc32(ptr, i64, i32)
@@ -62,6 +64,9 @@ declare i32 @fork()
 declare i32 @waitpid(i32, ptr, i32)
 declare void @_exit(i32)
 declare i32 @sigaction(i32, ptr, ptr)
+declare i32 @usleep(i32)
+declare i64 @SSL_CTX_ctrl(ptr, i32, i64, ptr)
+declare i64 @ERR_peek_error()
 
 ; Test names
 @t_gz_bomb    = private unnamed_addr constant [24 x i8] c"compress/gzip_4gib_bomb\00", align 1
@@ -78,6 +83,9 @@ declare i32 @sigaction(i32, ptr, ptr)
 @t_http_crlf  = private unnamed_addr constant [27 x i8] c"http/crlf_and_param_reject\00", align 1
 @t_http_proto = private unnamed_addr constant [30 x i8] c"http/loopback_cl_100_te_chunk\00", align 1
 @t_http_u16   = private unnamed_addr constant [28 x i8] c"http/utf16_long_and_sigpipe\00", align 1
+@t_http_std2_in = private unnamed_addr constant [28 x i8] c"http/std2_smug_host_port0\00\00\00", align 1
+@t_http_std2_io = private unnamed_addr constant [29 x i8] c"http/std2_framing_ka_drip_cl\00", align 1
+@t_http_std2_v6 = private unnamed_addr constant [28 x i8] c"http/std2_ipv6_host_tls_min\00", align 1
 
 ; Compress test vectors
 @gz_bomb_4g = private unnamed_addr constant [19 x i8] [
@@ -163,6 +171,39 @@ declare i32 @sigaction(i32, ptr, ptr)
 @resp_9_dup_cl  = private unnamed_addr constant [62 x i8] c"HTTP/1.1 200 OK\0D\0AContent-Length: 5\0D\0AContent-Length: 6\0D\0A\0D\0Ahello", align 1
 @resp_10_long   = private unnamed_addr constant [42 x i8] c"HTTP/1.1 200 OK\0D\0AContent-Length: 4\0D\0A\0D\0ALONG", align 1
 @resp_10_bad    = private unnamed_addr constant [42 x i8] c"HTTP/1.1 400 Bad\0D\0AContent-Length: 3\0D\0A\0D\0ABAD", align 1
+
+; STD2 HTTP validation & protocol test vectors
+@s2_hdr_host = private unnamed_addr constant [17 x i8] c"Host: evil.com\0D\0A\00", align 1
+@s2_hdr_cl   = private unnamed_addr constant [20 x i8] c"Content-Length: 0\0D\0A\00", align 1
+@s2_hdr_te   = private unnamed_addr constant [29 x i8] c"Transfer-Encoding: chunked\0D\0A\00", align 1
+@s2_hdr_conn = private unnamed_addr constant [25 x i8] c"Connection: keep-alive\0D\0A\00", align 1
+@s2_v_bad    = private unnamed_addr constant [6 x i8] c"GET/1\00", align 1
+@s2_h_at     = private unnamed_addr constant [12 x i8] c"u@127.0.0.1\00", align 1
+@s2_h_col    = private unnamed_addr constant [13 x i8] c"127.0.0.1:80\00", align 1
+@s2_p_nonorg = private unnamed_addr constant [10 x i8] c"http://x/\00", align 1
+@s2_pre      = private unnamed_addr constant [5 x i8] c"PRE:\00", align 1
+@s2_cl0_ndl  = private unnamed_addr constant [20 x i8] c"Content-Length: 0\0D\0A\00", align 1
+@s2_v6_host  = private unnamed_addr constant [4 x i8] c"::1\00", align 1
+@s2_v6_ndl   = private unnamed_addr constant [13 x i8] c"Host: [::1]:\00", align 1
+@s2_exp_v6   = private unnamed_addr constant [3 x i8] c"V6\00", align 1
+@s2_exp_cl0  = private unnamed_addr constant [4 x i8] c"CL0\00", align 1
+
+@r2_0_te_gz   = private unnamed_addr constant [49 x i8] c"HTTP/1.1 200 OK\0D\0ATransfer-Encoding: gzip\0D\0A\0D\0Ahello", align 1
+@r2_1_te_cg   = private unnamed_addr constant [58 x i8] c"HTTP/1.1 200 OK\0D\0ATransfer-Encoding: chunked, gzip\0D\0A\0D\0A0\0D\0A\0D\0A", align 1
+@r2_2_te_cl   = private unnamed_addr constant [81 x i8] c"HTTP/1.1 200 OK\0D\0ATransfer-Encoding: chunked\0D\0AContent-Length: 5\0D\0A\0D\0A5\0D\0Ahello\0D\0A0\0D\0A\0D\0A", align 1
+@r2_3_barelf  = private unnamed_addr constant [42 x i8] c"HTTP/1.1 200 OK\0AContent-Length: 5\0D\0A\0D\0Ahello", align 1
+@r2_4_noname  = private unnamed_addr constant [50 x i8] c"HTTP/1.1 200 OK\0D\0A: val\0D\0AContent-Length: 5\0D\0A\0D\0Ahello", align 1
+@r2_5_clsp    = private unnamed_addr constant [44 x i8] c"HTTP/1.1 200 OK\0D\0AContent-Length : 5\0D\0A\0D\0Ahello", align 1
+@r2_6_fold    = private unnamed_addr constant [41 x i8] c"HTTP/1.1 200 OK\0D\0AX-A: 1\0D\0A folded\0D\0A\0D\0Ahello", align 1
+@r2_7_st600   = private unnamed_addr constant [39 x i8] c"HTTP/1.1 600 Bad\0D\0AContent-Length: 0\0D\0A\0D\0A", align 1
+@r2_8_trnc    = private unnamed_addr constant [63 x i8] c"HTTP/1.1 200 OK\0D\0ATransfer-Encoding: chunked\0D\0A\0D\0A5\0D\0Ahello\0D\0A3\0D\0Aabc", align 1
+@r2_9_tr_bad  = private unnamed_addr constant [73 x i8] c"HTTP/1.1 200 OK\0D\0ATransfer-Encoding: chunked\0D\0A\0D\0A5\0D\0Ahello\0D\0A0\0D\0ANoColonTr\0D\0A\0D\0A", align 1
+@r2_10_ka_cl  = private unnamed_addr constant [67 x i8] c"HTTP/1.1 200 OK\0D\0AConnection: keep-alive\0D\0AContent-Length: 5\0D\0A\0D\0Ahello", align 1
+@r2_11_ka_ch  = private unnamed_addr constant [86 x i8] c"HTTP/1.1 200 OK\0D\0AConnection: keep-alive\0D\0ATransfer-Encoding: chunked\0D\0A\0D\0A5\0D\0Ahello\0D\0A0\0D\0A\0D\0A", align 1
+@r2_12_ka_204 = private unnamed_addr constant [51 x i8] c"HTTP/1.1 204 No Content\0D\0AConnection: keep-alive\0D\0A\0D\0A", align 1
+@r2_13_drip   = private unnamed_addr constant [59 x i8] c"HTTP/1.1 200 OK\0D\0AContent-Length: 20\0D\0A\0D\0A01234567890123456789", align 1
+@r2_14_cl0_ok = private unnamed_addr constant [41 x i8] c"HTTP/1.1 200 OK\0D\0AContent-Length: 3\0D\0A\0D\0ACL0", align 1
+@r2_15_v6_ok  = private unnamed_addr constant [40 x i8] c"HTTP/1.1 200 OK\0D\0AContent-Length: 2\0D\0A\0D\0AV6", align 1
 
 ; ============================================================================
 ; ULP comparison helpers (exact IEEE-754 ordered integer distance)
@@ -873,12 +914,418 @@ fail_srv:
   ret void
 }
 
+; ============================================================================
+; 4. Domain-2 HTTP Regression Tests (STD2-H2, H3, H4, M1, M3, L1, L2)
+; ============================================================================
+
+define internal void @run_std2_mock_child(i32 %srv_fd) nounwind {
+entry:
+  %rbuf = alloca [4096 x i8], align 1
+  %tmp = alloca [16 x i8], align 1
+  br label %loop
+loop:
+  %idx = phi i32 [ 0, %entry ], [ %idx1, %next_c ]
+  %done = icmp sge i32 %idx, 16
+  br i1 %done, label %exit_c, label %acc
+acc:
+  %cfd = call i32 @accept(i32 %srv_fd, ptr null, ptr null)
+  %cok = icmp sge i32 %cfd, 0
+  br i1 %cok, label %serve, label %exit_c
+serve:
+  %z = call ptr @memset(ptr %rbuf, i32 0, i64 4096)
+  %rn = call i32 @mock_read_req(i32 %cfd, ptr %rbuf)
+  switch i32 %idx, label %s15_tls [
+    i32 0,  label %s0
+    i32 1,  label %s1
+    i32 2,  label %s2
+    i32 3,  label %s3
+    i32 4,  label %s4
+    i32 5,  label %s5
+    i32 6,  label %s6
+    i32 7,  label %s7
+    i32 8,  label %s8
+    i32 9,  label %s9
+    i32 10, label %s10_ka_cl
+    i32 11, label %s11_ka_ch
+    i32 12, label %s12_ka_204
+    i32 13, label %s13_drip
+    i32 14, label %s14_post_cl0
+  ]
+s0:  call void @mock_send_all(i32 %cfd, ptr @r2_0_te_gz, i64 49)
+     br label %close_c
+s1:  call void @mock_send_all(i32 %cfd, ptr @r2_1_te_cg, i64 58)
+     br label %close_c
+s2:  call void @mock_send_all(i32 %cfd, ptr @r2_2_te_cl, i64 81)
+     br label %close_c
+s3:  call void @mock_send_all(i32 %cfd, ptr @r2_3_barelf, i64 42)
+     br label %close_c
+s4:  call void @mock_send_all(i32 %cfd, ptr @r2_4_noname, i64 50)
+     br label %close_c
+s5:  call void @mock_send_all(i32 %cfd, ptr @r2_5_clsp, i64 44)
+     br label %close_c
+s6:  call void @mock_send_all(i32 %cfd, ptr @r2_6_fold, i64 41)
+     br label %close_c
+s7:  call void @mock_send_all(i32 %cfd, ptr @r2_7_st600, i64 39)
+     br label %close_c
+s8:  call void @mock_send_all(i32 %cfd, ptr @r2_8_trnc, i64 63)
+     br label %close_c
+s9:  call void @mock_send_all(i32 %cfd, ptr @r2_9_tr_bad, i64 73)
+     br label %close_c
+s10_ka_cl:
+  call void @mock_send_all(i32 %cfd, ptr @r2_10_ka_cl, i64 67)
+  %ka0 = call i64 @recv(i32 %cfd, ptr %tmp, i64 16, i32 0) ; Keep-Alive: waits until client closes!
+  br label %close_c
+s11_ka_ch:
+  call void @mock_send_all(i32 %cfd, ptr @r2_11_ka_ch, i64 86)
+  %ka1 = call i64 @recv(i32 %cfd, ptr %tmp, i64 16, i32 0)
+  br label %close_c
+s12_ka_204:
+  call void @mock_send_all(i32 %cfd, ptr @r2_12_ka_204, i64 51)
+  %ka2 = call i64 @recv(i32 %cfd, ptr %tmp, i64 16, i32 0)
+  br label %close_c
+s13_drip:
+  br label %drip_loop
+drip_loop:
+  %di = phi i64 [ 0, %s13_drip ], [ %di1, %drip_step ]
+  %ddone = icmp sge i64 %di, 59
+  br i1 %ddone, label %close_c, label %drip_send
+drip_send:
+  %dp = getelementptr [59 x i8], ptr @r2_13_drip, i64 0, i64 %di
+  %sn = call i64 @send(i32 %cfd, ptr %dp, i64 1, i32 16384)
+  %sok = icmp sgt i64 %sn, 0
+  br i1 %sok, label %drip_step, label %close_c
+drip_step:
+  %us = call i32 @usleep(i32 40000) ; 40ms per byte -> 2.3s total vs 200ms client timeout
+  %di1 = add i64 %di, 1
+  br label %drip_loop
+s14_post_cl0:
+  %has_cl0 = call i32 @lml_str_find(ptr %rbuf, ptr @s2_cl0_ndl)
+  %cl0_ok = icmp sge i32 %has_cl0, 0
+  br i1 %cl0_ok, label %s14_ok, label %s14_bad
+s14_ok:
+  call void @mock_send_all(i32 %cfd, ptr @r2_14_cl0_ok, i64 41)
+  br label %close_c
+s14_bad:
+  call void @mock_send_all(i32 %cfd, ptr @resp_10_bad, i64 42)
+  br label %close_c
+s15_tls:
+  ; Plaintext HTTP response on TLS port triggers immediate SSL_connect error (tests ERR_clear_error)
+  call void @mock_send_all(i32 %cfd, ptr @resp_10_bad, i64 42)
+  br label %close_c
+close_c:
+  %cl = call i32 @close(i32 %cfd)
+  br label %next_c
+next_c:
+  %idx1 = add i32 %idx, 1
+  br label %loop
+exit_c:
+  %cl_s = call i32 @close(i32 %srv_fd)
+  call void @_exit(i32 0)
+  unreachable
+}
+
+define internal i1 @run_std2_fail_rollback(i16 %port) nounwind {
+entry:
+  %buf = alloca %struct.LmlByteBuf, align 8
+  %st = alloca i32, align 4
+  %err = alloca i32, align 4
+  call void @lml_buf_init(ptr %buf)
+  %p0 = call i32 @lml_buf_push_cstr(ptr %buf, ptr @s2_pre)
+  %rc = call i32 @lml_http_request_u8(ptr null, ptr @s_ua_ok, ptr @s_get, ptr @s_127, i16 %port, i32 0, ptr @s_p_ok, ptr null, ptr null, i32 0, i32 2000, ptr %buf, ptr %st, ptr %err)
+  %erv = load i32, ptr %err, align 4
+  %dp = load ptr, ptr %buf, align 8
+  %lp = getelementptr %struct.LmlByteBuf, ptr %buf, i64 0, i32 1
+  %lv = load i32, ptr %lp, align 4
+  %eq = call i32 @lml_str_eq(ptr %dp, ptr @s2_pre)
+  call void @lml_buf_free(ptr %buf)
+  %c0 = icmp eq i32 %rc, 0
+  %c1 = icmp eq i32 %erv, 12030
+  %c2 = icmp eq i32 %lv, 4
+  %c3 = icmp ne i32 %eq, 0
+  %a0 = and i1 %c0, %c1
+  %a1 = and i1 %c2, %c3
+  %ok = and i1 %a0, %a1
+  ret i1 %ok
+}
+
+define internal void @test_http_std2_regress() nounwind {
+entry:
+  %sess = alloca %struct.LmlHttpSession, align 8
+  %buf = alloca %struct.LmlByteBuf, align 8
+  %st = alloca i32, align 4
+  %err = alloca i32, align 4
+  %addr = alloca [16 x i8], align 4
+  %addr6 = alloca [28 x i8], align 4
+  %alen = alloca i32, align 4
+  %one = alloca i32, align 4
+  %wstat = alloca i32, align 4
+  %rbuf6 = alloca [4096 x i8], align 1
+
+  call void @lml_http_session_init(ptr %sess)
+
+  ; 1. STD2-H2 & L1: forbidden headers, port==0, bad verb/host/path
+  call void @lml_buf_init(ptr %buf)
+  %r0 = call i32 @lml_http_request_u8(ptr %sess, ptr @s_ua_ok, ptr @s_get, ptr @s_127, i16 80, i32 0, ptr @s_p_ok, ptr @s2_hdr_host, ptr null, i32 0, i32 1000, ptr %buf, ptr %st, ptr %err)
+  %e0 = load i32, ptr %err, align 4
+  %r1 = call i32 @lml_http_request_u8(ptr %sess, ptr @s_ua_ok, ptr @s_get, ptr @s_127, i16 80, i32 0, ptr @s_p_ok, ptr @s2_hdr_cl, ptr null, i32 0, i32 1000, ptr %buf, ptr %st, ptr %err)
+  %e1 = load i32, ptr %err, align 4
+  %r2 = call i32 @lml_http_request_u8(ptr %sess, ptr @s_ua_ok, ptr @s_get, ptr @s_127, i16 80, i32 0, ptr @s_p_ok, ptr @s2_hdr_te, ptr null, i32 0, i32 1000, ptr %buf, ptr %st, ptr %err)
+  %e2 = load i32, ptr %err, align 4
+  %r3 = call i32 @lml_http_request_u8(ptr %sess, ptr @s_ua_ok, ptr @s_get, ptr @s_127, i16 80, i32 0, ptr @s_p_ok, ptr @s2_hdr_conn, ptr null, i32 0, i32 1000, ptr %buf, ptr %st, ptr %err)
+  %e3 = load i32, ptr %err, align 4
+  %r4 = call i32 @lml_http_request_u8(ptr %sess, ptr @s_ua_ok, ptr @s_get, ptr @s_127, i16 0, i32 0, ptr @s_p_ok, ptr null, ptr null, i32 0, i32 1000, ptr %buf, ptr %st, ptr %err)
+  %e4 = load i32, ptr %err, align 4
+  %r5 = call i32 @lml_http_request_u8(ptr %sess, ptr @s_ua_ok, ptr @s2_v_bad, ptr @s_127, i16 80, i32 0, ptr @s_p_ok, ptr null, ptr null, i32 0, i32 1000, ptr %buf, ptr %st, ptr %err)
+  %e5 = load i32, ptr %err, align 4
+  %r6 = call i32 @lml_http_request_u8(ptr %sess, ptr @s_ua_ok, ptr @s_get, ptr @s2_h_at, i16 80, i32 0, ptr @s_p_ok, ptr null, ptr null, i32 0, i32 1000, ptr %buf, ptr %st, ptr %err)
+  %e6 = load i32, ptr %err, align 4
+  %r7 = call i32 @lml_http_request_u8(ptr %sess, ptr @s_ua_ok, ptr @s_get, ptr @s2_h_col, i16 80, i32 0, ptr @s_p_ok, ptr null, ptr null, i32 0, i32 1000, ptr %buf, ptr %st, ptr %err)
+  %e7 = load i32, ptr %err, align 4
+  %r8 = call i32 @lml_http_request_u8(ptr %sess, ptr @s_ua_ok, ptr @s_get, ptr @s_127, i16 80, i32 0, ptr @s2_p_nonorg, ptr null, ptr null, i32 0, i32 1000, ptr %buf, ptr %st, ptr %err)
+  %e8 = load i32, ptr %err, align 4
+  call void @lml_buf_free(ptr %buf)
+
+  %ro0 = or i32 %r0, %r1
+  %ro1 = or i32 %r2, %r3
+  %ro2 = or i32 %r4, %r5
+  %ro3 = or i32 %r6, %r7
+  %ro4 = or i32 %ro0, %ro1
+  %ro5 = or i32 %ro2, %ro3
+  %ro6 = or i32 %ro4, %ro5
+  %ro7 = or i32 %ro6, %r8
+  %in_r0 = icmp eq i32 %ro7, 0
+  %ie0 = icmp eq i32 %e0, 87
+  %ie1 = icmp eq i32 %e1, 87
+  %ie2 = icmp eq i32 %e2, 87
+  %ie3 = icmp eq i32 %e3, 87
+  %ie4 = icmp eq i32 %e4, 87
+  %ie5 = icmp eq i32 %e5, 87
+  %ie6 = icmp eq i32 %e6, 87
+  %ie7 = icmp eq i32 %e7, 87
+  %ie8 = icmp eq i32 %e8, 87
+  %ia0 = and i1 %in_r0, %ie0
+  %ia1 = and i1 %ie1, %ie2
+  %ia2 = and i1 %ie3, %ie4
+  %ia3 = and i1 %ie5, %ie6
+  %ia4 = and i1 %ie7, %ie8
+  %ib0 = and i1 %ia0, %ia1
+  %ib1 = and i1 %ia2, %ia3
+  %ib2 = and i1 %ib0, %ib1
+  %in_ok = and i1 %ib2, %ia4
+  %in_i = zext i1 %in_ok to i32
+  call void @lml_test_record(ptr @t_http_std2_in, i32 %in_i)
+
+  ; 2. STD2-H3, H4, M3, L1, L2 loopback server tests
+  %srv = call i32 @socket(i32 2, i32 1, i32 0)
+  %srv_ok = icmp sge i32 %srv, 0
+  br i1 %srv_ok, label %s2_bind, label %s2_fail
+s2_bind:
+  store i32 1, ptr %one, align 4
+  %so = call i32 @setsockopt(i32 %srv, i32 1, i32 2, ptr %one, i32 4)
+  %za = call ptr @memset(ptr %addr, i32 0, i64 16)
+  store i16 2, ptr %addr, align 2
+  %ap4 = getelementptr [16 x i8], ptr %addr, i64 0, i64 4
+  store i32 16777343, ptr %ap4, align 4
+  %brc = call i32 @bind(i32 %srv, ptr %addr, i32 16)
+  %bok = icmp eq i32 %brc, 0
+  br i1 %bok, label %s2_listen, label %s2_fail_cl
+s2_listen:
+  store i32 16, ptr %alen, align 4
+  %gn = call i32 @getsockname(i32 %srv, ptr %addr, ptr %alen)
+  %lrc = call i32 @listen(i32 %srv, i32 32)
+  %lok = icmp eq i32 %lrc, 0
+  br i1 %lok, label %s2_fork, label %s2_fail_cl
+s2_fork:
+  %ph_p = getelementptr [16 x i8], ptr %addr, i64 0, i64 2
+  %pl_p = getelementptr [16 x i8], ptr %addr, i64 0, i64 3
+  %ph8 = load i8, ptr %ph_p, align 1
+  %pl8 = load i8, ptr %pl_p, align 1
+  %ph16 = zext i8 %ph8 to i16
+  %pl16 = zext i8 %pl8 to i16
+  %psh = shl i16 %ph16, 8
+  %port = or i16 %psh, %pl16
+  %pid = call i32 @fork()
+  %is_ch = icmp eq i32 %pid, 0
+  br i1 %is_ch, label %s2_child, label %s2_parent
+s2_child:
+  call void @run_std2_mock_child(i32 %srv)
+  unreachable
+s2_parent:
+  %cl_ps = call i32 @close(i32 %srv)
+  %fok = icmp sgt i32 %pid, 0
+  br i1 %fok, label %s2_run, label %s2_fail
+s2_run:
+  ; Cases 0..9: H3/L1 malformed responses + chunked rollback on case 8
+  %k0 = call i1 @run_std2_fail_rollback(i16 %port)
+  %k1 = call i1 @run_std2_fail_rollback(i16 %port)
+  %k2 = call i1 @run_std2_fail_rollback(i16 %port)
+  %k3 = call i1 @run_std2_fail_rollback(i16 %port)
+  %k4 = call i1 @run_std2_fail_rollback(i16 %port)
+  %k5 = call i1 @run_std2_fail_rollback(i16 %port)
+  %k6 = call i1 @run_std2_fail_rollback(i16 %port)
+  %k7 = call i1 @run_std2_fail_rollback(i16 %port)
+  %k8 = call i1 @run_std2_fail_rollback(i16 %port)
+  %k9 = call i1 @run_std2_fail_rollback(i16 %port)
+  ; Cases 10..12: H4 Keep-Alive CL, chunked, 204
+  %k10 = call i1 @run_u8_expect(ptr null, i16 %port, ptr @s_exp_hello, i32 1, i32 200, i32 0)
+  %k11 = call i1 @run_u8_expect(ptr null, i16 %port, ptr @s_exp_hello, i32 1, i32 200, i32 0)
+  %k12 = call i1 @run_u8_expect(ptr null, i16 %port, ptr null, i32 1, i32 204, i32 0)
+  ; Case 13: H4 slow-drip 40ms/byte with 200ms timeout -> 12002
+  call void @lml_buf_init(ptr %buf)
+  %rc_dr = call i32 @lml_http_request_u8(ptr null, ptr @s_ua_ok, ptr @s_get, ptr @s_127, i16 %port, i32 0, ptr @s_p_ok, ptr null, ptr null, i32 0, i32 200, ptr %buf, ptr %st, ptr %err)
+  %er_dr = load i32, ptr %err, align 4
+  call void @lml_buf_free(ptr %buf)
+  %k13a = icmp eq i32 %rc_dr, 0
+  %k13b = icmp eq i32 %er_dr, 12002
+  %k13 = and i1 %k13a, %k13b
+  ; Case 14: M3 empty POST emits Content-Length: 0
+  call void @lml_buf_init(ptr %buf)
+  %rc_p0 = call i32 @lml_http_request_u8(ptr null, ptr @s_ua_ok, ptr @s_post, ptr @s_127, i16 %port, i32 0, ptr @s_p_ok, ptr null, ptr null, i32 0, i32 2000, ptr %buf, ptr %st, ptr %err)
+  %st_p0 = load i32, ptr %st, align 4
+  %dp_p0 = load ptr, ptr %buf, align 8
+  %eq_p0 = call i32 @lml_str_eq(ptr %dp_p0, ptr @s2_exp_cl0)
+  call void @lml_buf_free(ptr %buf)
+  %k14a = icmp eq i32 %rc_p0, 1
+  %k14b = icmp eq i32 %st_p0, 200
+  %k14c = icmp ne i32 %eq_p0, 0
+  %k14ab = and i1 %k14a, %k14b
+  %k14 = and i1 %k14ab, %k14c
+  ; Case 15: L2 TLS failure leaves OpenSSL error queue empty (ERR_clear_error) & min_proto == 0x0303
+  call void @lml_buf_init(ptr %buf)
+  %rc_tl = call i32 @lml_http_request_u8(ptr %sess, ptr @s_ua_ok, ptr @s_get, ptr @s_127, i16 %port, i32 1, ptr @s_p_ok, ptr null, ptr null, i32 0, i32 2000, ptr %buf, ptr %st, ptr %err)
+  %er_tl = load i32, ptr %err, align 4
+  %ssl_q = call i64 @ERR_peek_error()
+  call void @lml_buf_free(ptr %buf)
+  %wp_rc = call i32 @waitpid(i32 %pid, ptr %wstat, i32 0)
+
+  %pa0 = and i1 %k0, %k1
+  %pa1 = and i1 %k2, %k3
+  %pa2 = and i1 %k4, %k5
+  %pa3 = and i1 %k6, %k7
+  %pa4 = and i1 %k8, %k9
+  %pa5 = and i1 %k10, %k11
+  %pa6 = and i1 %k12, %k13
+  %pb0 = and i1 %pa0, %pa1
+  %pb1 = and i1 %pa2, %pa3
+  %pb2 = and i1 %pa4, %pa5
+  %pb3 = and i1 %pa6, %k14
+  %pc0 = and i1 %pb0, %pb1
+  %pc1 = and i1 %pb2, %pb3
+  %io_ok = and i1 %pc0, %pc1
+  %io_i = zext i1 %io_ok to i32
+  call void @lml_test_record(ptr @t_http_std2_io, i32 %io_i)
+
+  ; 3. STD2-L2 TLS min proto version == 0x0303 + ERR_peek_error == 0 + STD2-M1 IPv6 Host brackets
+  %ctx = call ptr @lml_http_session_get(ptr %sess, ptr null)
+  %min_p = call i64 @SSL_CTX_ctrl(ptr %ctx, i32 130, i64 0, ptr null) ; SSL_CTRL_GET_MIN_PROTO_VERSION
+  call void @lml_http_session_close(ptr %sess)
+  %t_tl0 = icmp eq i32 %rc_tl, 0
+  %t_tl1 = icmp eq i32 %er_tl, 12175
+  %t_tl2 = icmp eq i64 %ssl_q, 0
+  %t_tl3 = icmp eq i64 %min_p, 771 ; TLS1_2_VERSION = 0x0303
+  %tl_01 = and i1 %t_tl0, %t_tl1
+  %tl_23 = and i1 %t_tl2, %t_tl3
+  %tls_ok = and i1 %tl_01, %tl_23
+
+  ; IPv6 loopback Host: [::1]:port test
+  %s6 = call i32 @socket(i32 10, i32 1, i32 0) ; AF_INET6 = 10
+  %s6_ok = icmp sge i32 %s6, 0
+  br i1 %s6_ok, label %v6_bind, label %v6_skip
+v6_bind:
+  store i32 1, ptr %one, align 4
+  %so6 = call i32 @setsockopt(i32 %s6, i32 1, i32 2, ptr %one, i32 4)
+  %z6 = call ptr @memset(ptr %addr6, i32 0, i64 28)
+  store i16 10, ptr %addr6, align 2 ; AF_INET6
+  %a6_lo = getelementptr [28 x i8], ptr %addr6, i64 0, i64 23 ; sin6_addr[15] = 1 (::1)
+  store i8 1, ptr %a6_lo, align 1
+  %b6 = call i32 @bind(i32 %s6, ptr %addr6, i32 28)
+  %b6_ok = icmp eq i32 %b6, 0
+  br i1 %b6_ok, label %v6_listen, label %v6_close_skip
+v6_listen:
+  store i32 28, ptr %alen, align 4
+  %gn6 = call i32 @getsockname(i32 %s6, ptr %addr6, ptr %alen)
+  %l6 = call i32 @listen(i32 %s6, i32 8)
+  %l6_ok = icmp eq i32 %l6, 0
+  br i1 %l6_ok, label %v6_fork, label %v6_close_skip
+v6_fork:
+  %p6h_p = getelementptr [28 x i8], ptr %addr6, i64 0, i64 2
+  %p6l_p = getelementptr [28 x i8], ptr %addr6, i64 0, i64 3
+  %p6h8 = load i8, ptr %p6h_p, align 1
+  %p6l8 = load i8, ptr %p6l_p, align 1
+  %p6h16 = zext i8 %p6h8 to i16
+  %p6l16 = zext i8 %p6l8 to i16
+  %p6sh = shl i16 %p6h16, 8
+  %port6 = or i16 %p6sh, %p6l16
+  %pid6 = call i32 @fork()
+  %ch6 = icmp eq i32 %pid6, 0
+  br i1 %ch6, label %v6_child, label %v6_parent
+v6_child:
+  %c6 = call i32 @accept(i32 %s6, ptr null, ptr null)
+  %c6_ok = icmp sge i32 %c6, 0
+  br i1 %c6_ok, label %v6_serve, label %v6_ch_exit
+v6_serve:
+  %z6r = call ptr @memset(ptr %rbuf6, i32 0, i64 4096)
+  %rn6 = call i32 @mock_read_req(i32 %c6, ptr %rbuf6)
+  %f6 = call i32 @lml_str_find(ptr %rbuf6, ptr @s2_v6_ndl)
+  %f6_ok = icmp sge i32 %f6, 0
+  br i1 %f6_ok, label %v6_send_ok, label %v6_send_bad
+v6_send_ok:
+  call void @mock_send_all(i32 %c6, ptr @r2_15_v6_ok, i64 40)
+  br label %v6_cl_c
+v6_send_bad:
+  call void @mock_send_all(i32 %c6, ptr @resp_10_bad, i64 42)
+  br label %v6_cl_c
+v6_cl_c:
+  %cl_c6 = call i32 @close(i32 %c6)
+  br label %v6_ch_exit
+v6_ch_exit:
+  %cl_s6c = call i32 @close(i32 %s6)
+  call void @_exit(i32 0)
+  unreachable
+v6_parent:
+  %cl_s6p = call i32 @close(i32 %s6)
+  call void @lml_buf_init(ptr %buf)
+  %rc_v6 = call i32 @lml_http_request_u8(ptr null, ptr @s_ua_ok, ptr @s_get, ptr @s2_v6_host, i16 %port6, i32 0, ptr @s_p_ok, ptr null, ptr null, i32 0, i32 2000, ptr %buf, ptr %st, ptr %err)
+  %st_v6 = load i32, ptr %st, align 4
+  %dp_v6 = load ptr, ptr %buf, align 8
+  %eq_v6 = call i32 @lml_str_eq(ptr %dp_v6, ptr @s2_exp_v6)
+  call void @lml_buf_free(ptr %buf)
+  %wp6 = call i32 @waitpid(i32 %pid6, ptr %wstat, i32 0)
+  %v6a = icmp eq i32 %rc_v6, 1
+  %v6b = icmp eq i32 %st_v6, 200
+  %v6c = icmp ne i32 %eq_v6, 0
+  %v6ab = and i1 %v6a, %v6b
+  %v6_ok = and i1 %v6ab, %v6c
+  br label %v6_done
+v6_close_skip:
+  %cl_s6k = call i32 @close(i32 %s6)
+  br label %v6_skip
+v6_skip:
+  br label %v6_done
+v6_done:
+  %v6_res = phi i1 [ %v6_ok, %v6_parent ], [ true, %v6_skip ]
+  %all_v6_tls = and i1 %tls_ok, %v6_res
+  %v6_i = zext i1 %all_v6_tls to i32
+  call void @lml_test_record(ptr @t_http_std2_v6, i32 %v6_i)
+  ret void
+
+s2_fail_cl:
+  %cl_sf = call i32 @close(i32 %srv)
+  br label %s2_fail
+s2_fail:
+  call void @lml_http_session_close(ptr %sess)
+  call void @lml_test_record(ptr @t_http_std2_io, i32 0)
+  call void @lml_test_record(ptr @t_http_std2_v6, i32 0)
+  ret void
+}
+
 define dso_local i32 @main() nounwind {
 entry:
   call void @lml_test_reset()
   call void @test_compress_regress()
   call void @test_math_regress()
   call void @test_http_regress()
+  call void @test_http_std2_regress()
   %rc = call i32 @lml_test_finish()
   ret i32 %rc
 }

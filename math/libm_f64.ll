@@ -115,60 +115,70 @@ entry:
   %is_z = fcmp oeq double %ax, 0.0
   %is_inf_nan = fcmp uge double %ax, 0x7FF0000000000000
   %pass = or i1 %is_z, %is_inf_nan
-  br i1 %pass, label %ret_x, label %loop
+  br i1 %pass, label %ret_x, label %normalize
 ret_x:
   ret double %x
-loop:
-  %cur = phi double [ %x, %entry ], [ %cur_n, %chk_zero_inf ]
-  %e = phi i32 [ %exp_in, %entry ], [ %e_n, %chk_zero_inf ]
-  %done = icmp eq i32 %e, 0
-  br i1 %done, label %ret_cur, label %step
-step:
-  %hi = icmp sgt i32 %e, 1023
-  br i1 %hi, label %s_hi, label %chk_lo
-s_hi:
-  %c_hi = fmul double %cur, 0x7FE0000000000000 ; 2^1023
-  %e_hi = sub i32 %e, 1023
-  br label %next
-chk_lo:
-  %lo = icmp slt i32 %e, -1022
-  br i1 %lo, label %s_lo, label %s_final
-s_lo:
-  %c_lo = fmul double %cur, 0x0010000000000000 ; 2^-1022
-  %e_lo = add i32 %e, 1022
-  br label %next
-s_final:
-  %eb = add i32 %e, 1023
-  %eb64 = zext i32 %eb to i64
-  %sh = shl i64 %eb64, 52
-  %scale = bitcast i64 %sh to double
-  %c_fin = fmul double %cur, %scale
-  br label %next
-next:
-  %cur_n = phi double [ %c_hi, %s_hi ], [ %c_lo, %s_lo ], [ %c_fin, %s_final ]
-  %e_n = phi i32 [ %e_hi, %s_hi ], [ %e_lo, %s_lo ], [ 0, %s_final ]
-  %end_chk = icmp eq i32 %e_n, 0
-  br i1 %end_chk, label %ret_n, label %chk_zero_inf
-chk_zero_inf:
-  %ac = call double @llvm.fabs.f64(double %cur_n)
-  %cz = fcmp oeq double %ac, 0.0
-  %ci = fcmp uge double %ac, 0x7FF0000000000000
-  %stop = or i1 %cz, %ci
-  br i1 %stop, label %ret_n, label %loop
-ret_n:
-  ret double %cur_n
-ret_cur:
-  ret double %cur
+normalize:
+  %bits0 = bitcast double %x to i64
+  %exp0_s = lshr i64 %bits0, 52
+  %exp0 = and i64 %exp0_s, 2047
+  %is_sub = icmp eq i64 %exp0, 0
+  br i1 %is_sub, label %norm_sub, label %compute
+norm_sub:
+  ; Scale subnormal up by 2^54 (exact) to normal form, adjusting exponent by -54
+  %xs = fmul double %x, 0x4350000000000000
+  %bs = bitcast double %xs to i64
+  %es_s = lshr i64 %bs, 52
+  %es = and i64 %es_s, 2047
+  br label %compute
+compute:
+  %bits = phi i64 [ %bits0, %normalize ], [ %bs, %norm_sub ]
+  %bexp = phi i64 [ %exp0, %normalize ], [ %es, %norm_sub ]
+  %adj = phi i64 [ 0, %normalize ], [ -54, %norm_sub ]
+  %e64 = sext i32 %exp_in to i64
+  %e_tot = add i64 %e64, %adj
+  %nb = add i64 %bexp, %e_tot
+  %ovf = icmp sge i64 %nb, 2047
+  br i1 %ovf, label %ret_inf, label %chk_norm
+ret_inf:
+  %ri = call double @llvm.copysign.f64(double 0x7FF0000000000000, double %x)
+  ret double %ri
+chk_norm:
+  %is_norm = icmp sge i64 %nb, 1
+  br i1 %is_norm, label %ret_norm, label %chk_udf
+ret_norm:
+  %cleared = and i64 %bits, -9218868437227405313 ; ~0x7FF0000000000000
+  %nb_sh = shl i64 %nb, 52
+  %res_b = or i64 %cleared, %nb_sh
+  %res_n = bitcast i64 %res_b to double
+  ret double %res_n
+chk_udf:
+  %udf = icmp slt i64 %nb, -53
+  br i1 %udf, label %ret_zero, label %do_sub_out
+ret_zero:
+  %rz = call double @llvm.copysign.f64(double 0.0, double %x)
+  ret double %rz
+do_sub_out:
+  ; nb in [-53, 0]: place exact normal exponent (nb + 54) in [1, 54], then single multiply by 2^-54
+  %nb_up = add i64 %nb, 54
+  %cl_s = and i64 %bits, -9218868437227405313
+  %sh_s = shl i64 %nb_up, 52
+  %tmp_b = or i64 %cl_s, %sh_s
+  %tmp_d = bitcast i64 %tmp_b to double
+  %res_s = fmul double %tmp_d, 0x3C90000000000000 ; 2^-54
+  ret double %res_s
 }
 
 ; ============================================================================
 ; exp(x), exp2(x), expm1(x)
 ; ============================================================================
 
-define internal double @exp_poly(double %r) nounwind memory(none) {
+define internal double @exp_tail(double %r) nounwind memory(none) {
 entry:
-  ; Evaluates exp(r) - 1 on [-ln2/2, ln2/2] to < 1e-17
-  %p1 = call double @llvm.fmuladd.f64(double %r, double 0x3E21EED8EFF8D898, double 0x3E5AE64567F544E4)
+  ; Evaluates exp(r) - 1 - r = r^2 * (1/2 + r/6 + ... + r^12/14!) on [-ln2/2, ln2/2]
+  %pa = call double @llvm.fmuladd.f64(double %r, double 0x3DA93974A8C07C9D, double 0x3DE6124613A86D09)
+  %p0 = call double @llvm.fmuladd.f64(double %r, double %pa, double 0x3E21EED8EFF8D898)
+  %p1 = call double @llvm.fmuladd.f64(double %r, double %p0, double 0x3E5AE64567F544E4)
   %p2 = call double @llvm.fmuladd.f64(double %r, double %p1, double 0x3E927E4FB7789F5C)
   %p3 = call double @llvm.fmuladd.f64(double %r, double %p2, double 0x3EC71DE3A556C734)
   %p4 = call double @llvm.fmuladd.f64(double %r, double %p3, double 0x3EFA01A01A01A01A)
@@ -178,8 +188,22 @@ entry:
   %p8 = call double @llvm.fmuladd.f64(double %r, double %p7, double 0x3FA5555555555555)
   %p9 = call double @llvm.fmuladd.f64(double %r, double %p8, double 0x3FC5555555555555)
   %p10 = call double @llvm.fmuladd.f64(double %r, double %p9, double 0.5)
-  %p11 = call double @llvm.fmuladd.f64(double %r, double %p10, double 1.0)
-  %res = fmul double %r, %p11
+  %r2 = fmul double %r, %r
+  %res = fmul double %r2, %p10
+  ret double %res
+}
+
+define internal double @exp_poly(double %r) nounwind memory(none) {
+entry:
+  ; Evaluates exp(r) - 1 on [-ln2/2, ln2/2] to < 1e-18 (preserving -0.0 and subnormals)
+  %ar = call double @llvm.fabs.f64(double %r)
+  %tiny = fcmp olt double %ar, 0x3C90000000000000 ; 2^-54
+  br i1 %tiny, label %ret_r, label %do_poly
+ret_r:
+  ret double %r
+do_poly:
+  %t = call double @exp_tail(double %r)
+  %res = fadd double %r, %t
   ret double %res
 }
 
@@ -241,16 +265,77 @@ compute:
 
 define dso_local double @lml_expm1(double %x) nounwind memory(none) {
 entry:
+  %is_nan = fcmp uno double %x, %x
+  br i1 %is_nan, label %ret_x, label %chk_ovf
+ret_x:
+  ret double %x
+chk_ovf:
+  %ovf = fcmp ogt double %x, 0x40862E42FEFA39EF
+  br i1 %ovf, label %ret_inf, label %chk_neg_sat
+ret_inf:
+  ret double 0x7FF0000000000000
+chk_neg_sat:
+  %neg_sat = fcmp ole double %x, -40.0
+  br i1 %neg_sat, label %ret_m1, label %chk_small
+ret_m1:
+  ret double -1.0
+chk_small:
   %ax = call double @llvm.fabs.f64(double %x)
-  %small = fcmp olt double %ax, 0.34657359027997264
-  br i1 %small, label %do_small, label %do_large
+  %small = fcmp olt double %ax, 0x3FD62E42FEFA39EF ; ln(2)/2
+  br i1 %small, label %do_small, label %chk_pos_sat
 do_small:
-  %r = call double @exp_poly(double %x)
-  ret double %r
-do_large:
-  %e = call double @lml_exp(double %x)
-  %res = fsub double %e, 1.0
-  ret double %res
+  %rs = call double @exp_poly(double %x)
+  ret double %rs
+chk_pos_sat:
+  ; For x >= 38.0 (k >= 55), 1.0 < 0.5 ULP of exp(x)
+  %pos_sat = fcmp oge double %x, 38.0
+  br i1 %pos_sat, label %do_exp, label %do_reduced
+do_exp:
+  %re = call double @lml_exp(double %x)
+  ret double %re
+do_reduced:
+  ; x = k * ln(2) + r_hi + r_lo with k != 0, k in [-58, 55]
+  %kd = fmul double %x, 0x3FF71547652B82FE ; x / ln(2)
+  %kr = call double @lml_rint(double %kd)
+  %k = fptosi double %kr to i32
+  %r0 = call double @llvm.fmuladd.f64(double %kr, double 0xBFE62E42FEE00000, double %x)
+  %r1 = fmul double %kr, 0xBDEA39EF35793C76
+  %rr = call { double, double } @dd_two_sum(double %r0, double %r1)
+  %rh = extractvalue { double, double } %rr, 0
+  %rl = extractvalue { double, double } %rr, 1
+  %pt = call double @exp_tail(double %rh)
+  %op_r = fadd double 1.0, %rh
+  %rl_c = fmul double %rl, %op_r
+  %ttot = fadd double %pt, %rl_c
+  %k_ge54 = icmp sge i32 %k, 54
+  br i1 %k_ge54, label %k_hi, label %chk_k_neg
+k_hi:
+  %em_h = fadd double %rh, %ttot
+  %ep_h = fadd double 1.0, %em_h
+  %res_h = call double @lml_ldexp(double %ep_h, i32 %k)
+  ret double %res_h
+chk_k_neg:
+  %k_le_m2 = icmp sle i32 %k, -2
+  br i1 %k_le_m2, label %k_lo, label %k_mid
+k_lo:
+  ; 2^k <= 0.25 -> 2^k * exp(r) <= 0.354 -> subtracting 1.0 has no cancellation
+  %em_l = fadd double %rh, %ttot
+  %ep_l = fadd double 1.0, %em_l
+  %ev_l = call double @lml_ldexp(double %ep_l, i32 %k)
+  %res_l = fsub double %ev_l, 1.0
+  ret double %res_l
+k_mid:
+  ; k == -1 or 1 <= k <= 53: c = 1 - 2^-k is exact; 2^k * ((c + rh) + ttot) avoids cancellation
+  %nk = sub i32 0, %k
+  %twomk = call double @lml_ldexp(double 1.0, i32 %nk)
+  %c = fsub double 1.0, %twomk
+  %ss = call { double, double } @dd_two_sum(double %c, double %rh)
+  %sh = extractvalue { double, double } %ss, 0
+  %sl = extractvalue { double, double } %ss, 1
+  %sl_t = fadd double %sl, %ttot
+  %sum = fadd double %sh, %sl_t
+  %res_m = call double @lml_ldexp(double %sum, i32 %k)
+  ret double %res_m
 }
 
 ; ============================================================================
@@ -329,27 +414,75 @@ extract:
 
 define dso_local double @lml_log2(double %x) nounwind memory(none) {
 entry:
-  %l = call double @lml_log(double %x)
-  %res = fmul double %l, 0x3FF71547652B82FE
+  %is_nan = fcmp uno double %x, %x
+  br i1 %is_nan, label %ret_x, label %chk_zero
+ret_x:
+  ret double %x
+chk_zero:
+  %is_z = fcmp oeq double %x, 0.0
+  br i1 %is_z, label %ret_ninf, label %chk_lt0
+ret_ninf:
+  ret double 0xFFF0000000000000
+chk_lt0:
+  %lt0 = fcmp olt double %x, 0.0
+  br i1 %lt0, label %ret_nan, label %chk_inf
+ret_nan:
+  ret double 0x7FF8000000000000
+chk_inf:
+  %is_inf = fcmp oeq double %x, 0x7FF0000000000000
+  br i1 %is_inf, label %ret_x, label %compute
+compute:
+  %dd = call { double, double } @log2_dd(double %x)
+  %res = extractvalue { double, double } %dd, 0
   ret double %res
 }
 
 define dso_local double @lml_log1p(double %x) nounwind memory(none) {
 entry:
-  %ax = call double @llvm.fabs.f64(double %x)
-  %small = fcmp olt double %ax, 0.25
-  br i1 %small, label %do_small, label %do_large
-do_small:
-  %is_z = fcmp oeq double %x, 0.0
-  br i1 %is_z, label %ret_x, label %poly
+  %is_nan = fcmp uno double %x, %x
+  br i1 %is_nan, label %ret_x, label %chk_m1
 ret_x:
   ret double %x
-poly:
-  ; s = x / (2 + x), log(1+x) = 2*s + s*z*(L1 + ...)
-  %den = fadd double 2.0, %x
-  %s = fdiv double %x, %den
-  %z = fmul double %s, %s
-  %p1 = call double @llvm.fmuladd.f64(double %z, double 0x3FBAF286BCA1AF28, double 0x3FBE1E1E1E1E1E1E)
+chk_m1:
+  %is_m1 = fcmp oeq double %x, -1.0
+  br i1 %is_m1, label %ret_ninf, label %chk_lt_m1
+ret_ninf:
+  ret double 0xFFF0000000000000
+chk_lt_m1:
+  %lt_m1 = fcmp olt double %x, -1.0
+  br i1 %lt_m1, label %ret_nan, label %chk_inf
+ret_nan:
+  ret double 0x7FF8000000000000
+chk_inf:
+  %is_inf = fcmp oeq double %x, 0x7FF0000000000000
+  br i1 %is_inf, label %ret_x, label %chk_tiny
+chk_tiny:
+  %ax = call double @llvm.fabs.f64(double %x)
+  %tiny = fcmp olt double %ax, 0x3C90000000000000 ; 2^-54 (preserves -0.0 and subnormals)
+  br i1 %tiny, label %ret_x, label %chk_small
+chk_small:
+  ; [sqrt(0.5)-1, sqrt(2)-1] -> |s| = |x/(2+x)| <= 3 - 2*sqrt(2) ~= 0.17157
+  %ge_lo = fcmp oge double %x, 0xBFD2BEC333018866
+  %le_hi = fcmp ole double %x, 0x3FDA827999FCEF34
+  %in_small = and i1 %ge_lo, %le_hi
+  br i1 %in_small, label %do_small, label %do_large
+do_small:
+  ; Double-double s = x / (2 + x), log(1+x) = 2*sh + (2*sl + sh*z*(2/3 + z*(2/5 + ...)))
+  %vv = call { double, double } @dd_two_sum(double 2.0, double %x)
+  %vh = extractvalue { double, double } %vv, 0
+  %vl = extractvalue { double, double } %vv, 1
+  %sh = fdiv double %x, %vh
+  %sv = call { double, double } @dd_two_prod(double %sh, double %vh)
+  %svh = extractvalue { double, double } %sv, 0
+  %svl = extractvalue { double, double } %sv, 1
+  %rem0 = fsub double %x, %svh
+  %rem1 = fsub double %rem0, %svl
+  %shvl = fmul double %sh, %vl
+  %rem2 = fsub double %rem1, %shvl
+  %sl = fdiv double %rem2, %vh
+  %z = fmul double %sh, %sh
+  %p0 = call double @llvm.fmuladd.f64(double %z, double 0x3FB8618618618618, double 0x3FBAF286BCA1AF28)
+  %p1 = call double @llvm.fmuladd.f64(double %z, double %p0, double 0x3FBE1E1E1E1E1E1E)
   %p2 = call double @llvm.fmuladd.f64(double %z, double %p1, double 0x3FC1111111111111)
   %p3 = call double @llvm.fmuladd.f64(double %z, double %p2, double 0x3FC3B13B13B13B14)
   %p4 = call double @llvm.fmuladd.f64(double %z, double %p3, double 0x3FC745D1745D1746)
@@ -357,13 +490,20 @@ poly:
   %p6 = call double @llvm.fmuladd.f64(double %z, double %p5, double 0x3FD2492492492492)
   %p7 = call double @llvm.fmuladd.f64(double %z, double %p6, double 0x3FD999999999999A)
   %p8 = call double @llvm.fmuladd.f64(double %z, double %p7, double 0x3FE5555555555555)
-  %sz = fmul double %s, %z
-  %s2 = fmul double 2.0, %s
-  %res = call double @llvm.fmuladd.f64(double %sz, double %p8, double %s2)
+  %sz = fmul double %sh, %z
+  %sl2 = fmul double 2.0, %sl
+  %tail = call double @llvm.fmuladd.f64(double %sz, double %p8, double %sl2)
+  %sh2 = fmul double 2.0, %sh
+  %res = fadd double %sh2, %tail
   ret double %res
 do_large:
-  %xp1 = fadd double 1.0, %x
-  %r = call double @lml_log(double %xp1)
+  ; TwoSum(1.0, x) = (u, c) -> log(1 + x) = log(u) + c/u
+  %uc = call { double, double } @dd_two_sum(double 1.0, double %x)
+  %u = extractvalue { double, double } %uc, 0
+  %c = extractvalue { double, double } %uc, 1
+  %lu = call double @lml_log(double %u)
+  %corr = fdiv double %c, %u
+  %r = fadd double %lu, %corr
   ret double %r
 }
 
@@ -1238,7 +1378,7 @@ compute:
   %ab_div3 = udiv i64 %abits, 3
   %guess_b = add i64 %ab_div3, 3071303152301506560 ; 0x2A9F7893E6000000
   %y0 = bitcast i64 %guess_b to double
-  ; 4 Halley/Newton iterations -> < 0.55 ULP
+  ; 3 Halley iterations + 1 double-double Newton refinement -> <= 1 ULP
   br label %iter
 iter:
   %i = phi i32 [ 0, %compute ], [ %i1, %iter ]
@@ -1252,12 +1392,25 @@ iter:
   %ratio = fdiv double %num2, %den2
   %yn = fmul double %y, %ratio
   %i1 = add i32 %i, 1
-  %more = icmp slt i32 %i1, 4
-  br i1 %more, label %iter, label %done
+  %more = icmp slt i32 %i1, 3
+  br i1 %more, label %iter, label %refine
+refine:
+  %y2_dd = call { double, double } @dd_two_prod(double %yn, double %yn)
+  %y2h = extractvalue { double, double } %y2_dd, 0
+  %y2l = extractvalue { double, double } %y2_dd, 1
+  %y3_dd = call { double, double } @dd_mul(double %y2h, double %y2l, double %yn, double 0.0)
+  %y3h = extractvalue { double, double } %y3_dd, 0
+  %y3l = extractvalue { double, double } %y3_dd, 1
+  %r0 = fsub double %a, %y3h
+  %r1 = fsub double %r0, %y3l
+  %d3 = fmul double 3.0, %y2h
+  %delta = fdiv double %r1, %d3
+  %yfin = fadd double %yn, %delta
+  br label %done
 done:
-  %y_dn = fmul double %yn, 0x3ED0000000000000 ; 2^-18
-  %y_up = fmul double %yn, 0x4110000000000000 ; 2^18
-  %m0 = select i1 %sub, double %y_dn, double %yn
+  %y_dn = fmul double %yfin, 0x3ED0000000000000 ; 2^-18
+  %y_up = fmul double %yfin, 0x4110000000000000 ; 2^18
+  %m0 = select i1 %sub, double %y_dn, double %yfin
   %mag = select i1 %big, double %y_up, double %m0
   %res = call double @llvm.copysign.f64(double %mag, double %x)
   ret double %res
@@ -1295,18 +1448,50 @@ compute:
   ret double %res
 }
 
+define internal double @exp_half(double %x) nounwind memory(none) {
+entry:
+  ; Computes 0.5 * exp(x) for x > 22.0 without premature overflow up to ln(2*DBL_MAX)
+  %is_nan = fcmp uno double %x, %x
+  br i1 %is_nan, label %ret_x, label %chk_ovf
+ret_x:
+  ret double %x
+chk_ovf:
+  %ovf = fcmp ogt double %x, 0x408633CE8FB9F87D ; ln(2 * DBL_MAX) = 710.4758600739439
+  br i1 %ovf, label %ret_inf, label %compute
+ret_inf:
+  ret double 0x7FF0000000000000
+compute:
+  %kd = fmul double %x, 0x3FF71547652B82FE ; x / ln(2)
+  %kr = call double @lml_rint(double %kd)
+  %k = fptosi double %kr to i32
+  %r0 = call double @llvm.fmuladd.f64(double %kr, double 0xBFE62E42FEE00000, double %x)
+  %r = call double @llvm.fmuladd.f64(double %kr, double 0xBDEA39EF35793C76, double %r0)
+  %em1 = call double @exp_poly(double %r)
+  %ep = fadd double 1.0, %em1
+  %km1 = sub i32 %k, 1
+  %res = call double @lml_ldexp(double %ep, i32 %km1)
+  ret double %res
+}
+
 define dso_local double @lml_sinh(double %x) nounwind memory(none) {
 entry:
   %ax = call double @llvm.fabs.f64(double %x)
   %small = fcmp olt double %ax, 1.0
   br i1 %small, label %do_small, label %do_large
 do_small:
-  %t = call double @lml_expm1(double %ax)
-  %tp1 = fadd double %t, 1.0
-  %q = fdiv double %t, %tp1
-  %sum = fadd double %t, %q
-  %mag = fmul double 0.5, %sum
-  %r1 = call double @llvm.copysign.f64(double %mag, double %x)
+  ; Direct odd Taylor series x + x*(x^2*P(x^2)) up to x^19/19! avoids
+  ; expm1(x) binade-crossing amplification on |x| < 1 (all terms positive, <= 1 ULP)
+  %x2 = fmul double %x, %x
+  %p8 = call double @llvm.fmuladd.f64(double %x2, double 0x3C62F49B46814157, double 0x3CE952C77030AD4A) ; 1/19!, 1/17!
+  %p7 = call double @llvm.fmuladd.f64(double %x2, double %p8, double 0x3D6AE7F3E733B81F) ; 1/15!
+  %p6 = call double @llvm.fmuladd.f64(double %x2, double %p7, double 0x3DE6124613A86D09) ; 1/13!
+  %p5 = call double @llvm.fmuladd.f64(double %x2, double %p6, double 0x3E5AE64567F544E4) ; 1/11!
+  %p4 = call double @llvm.fmuladd.f64(double %x2, double %p5, double 0x3EC71DE3A556C734) ; 1/9!
+  %p3 = call double @llvm.fmuladd.f64(double %x2, double %p4, double 0x3F2A01A01A01A01A) ; 1/7!
+  %p2 = call double @llvm.fmuladd.f64(double %x2, double %p3, double 0x3F81111111111111) ; 1/5!
+  %p1 = call double @llvm.fmuladd.f64(double %x2, double %p2, double 0x3FC5555555555555) ; 1/3!
+  %x2p = fmul double %x2, %p1
+  %r1 = call double @llvm.fmuladd.f64(double %x, double %x2p, double %x)
   ret double %r1
 do_large:
   %big = fcmp ogt double %ax, 22.0
@@ -1319,12 +1504,9 @@ do_mid:
   %r2 = call double @llvm.copysign.f64(double %m2, double %x)
   ret double %r2
 do_big:
-  %h = fmul double %ax, 0.5
-  %eh = call double @lml_exp(double %h)
-  %eh2 = fmul double 0.5, %eh
-  %m3 = fmul double %eh2, %eh
-  %r3 = call double @llvm.copysign.f64(double %m3, double %x)
-  ret double %r3
+  %mb = call double @exp_half(double %ax)
+  %rb = call double @llvm.copysign.f64(double %mb, double %x)
+  ret double %rb
 }
 
 define dso_local double @lml_cosh(double %x) nounwind memory(none) {
@@ -1339,17 +1521,14 @@ do_mid:
   %res = fmul double 0.5, %sum
   ret double %res
 do_big:
-  %h = fmul double %ax, 0.5
-  %eh = call double @lml_exp(double %h)
-  %eh2 = fmul double 0.5, %eh
-  %res2 = fmul double %eh2, %eh
-  ret double %res2
+  %resb = call double @exp_half(double %ax)
+  ret double %resb
 }
 
 define dso_local double @lml_tanh(double %x) nounwind memory(none) {
 entry:
   %ax = call double @llvm.fabs.f64(double %x)
-  %big = fcmp oge double %ax, 22.0
+  %big = fcmp uge double %ax, 22.0
   br i1 %big, label %ret_one, label %compute
 ret_one:
   %is_nan = fcmp uno double %x, %x
@@ -1362,8 +1541,13 @@ ret_s1:
 compute:
   %x2 = fmul double 2.0, %ax
   %em1 = call double @lml_expm1(double %x2)
-  %den = fadd double %em1, 2.0
-  %mag = fdiv double %em1, %den
+  %dd = call { double, double } @dd_two_sum(double 2.0, double %em1)
+  %dh = extractvalue { double, double } %dd, 0
+  %dl = extractvalue { double, double } %dd, 1
+  %q0 = fdiv double %em1, %dh
+  %ql = fmul double %q0, %dl
+  %qc = fdiv double %ql, %dh
+  %mag = fsub double %q0, %qc
   %res = call double @llvm.copysign.f64(double %mag, double %x)
   ret double %res
 }

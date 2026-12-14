@@ -71,29 +71,44 @@ done:
 
 define dso_local i32 @lml_thread_num_cpus() nounwind {
 entry:
-  %mask = alloca [16 x i64], align 8
+  %mask = alloca [128 x i64], align 8
   br label %zloop
 zloop:
   %zi = phi i64 [ 0, %entry ], [ %zi1, %zloop ]
-  %zp = getelementptr [16 x i64], ptr %mask, i64 0, i64 %zi
+  %zp = getelementptr [128 x i64], ptr %mask, i64 0, i64 %zi
   store i64 0, ptr %zp, align 8
   %zi1 = add i64 %zi, 1
-  %zmore = icmp ult i64 %zi1, 16
-  br i1 %zmore, label %zloop, label %do_sys
-do_sys:
+  %zmore = icmp ult i64 %zi1, 128
+  br i1 %zmore, label %zloop, label %try_sys
+try_sys:
+  %sz = phi i64 [ 128, %zloop ], [ %sz2, %retry_sz ]
   %mp = ptrtoint ptr %mask to i64
-  %r = call i64 @lml_sys3(i32 27, i64 0, i64 128, i64 %mp)
+  %r = call i64 @lml_sys3(i32 27, i64 0, i64 %sz, i64 %mp)
+  %is_einval = icmp eq i64 %r, -22
+  %can_grow = icmp ult i64 %sz, 1024
+  %do_retry = and i1 %is_einval, %can_grow
+  br i1 %do_retry, label %retry_sz, label %chk_res
+retry_sz:
+  %sz2 = shl i64 %sz, 1
+  br label %try_sys
+chk_res:
   %bad = icmp sle i64 %r, 0
-  br i1 %bad, label %ret1, label %loop
+  br i1 %bad, label %ret1, label %prep_cnt
+prep_cnt:
+  %r7 = add i64 %r, 7
+  %nw0 = lshr i64 %r7, 3
+  %over = icmp ugt i64 %nw0, 128
+  %nw = select i1 %over, i64 128, i64 %nw0
+  br label %loop
 loop:
-  %i = phi i64 [ 0, %do_sys ], [ %i1, %loop ]
-  %sum = phi i64 [ 0, %do_sys ], [ %sum1, %loop ]
-  %wp = getelementptr [16 x i64], ptr %mask, i64 0, i64 %i
+  %i = phi i64 [ 0, %prep_cnt ], [ %i1, %loop ]
+  %sum = phi i64 [ 0, %prep_cnt ], [ %sum1, %loop ]
+  %wp = getelementptr [128 x i64], ptr %mask, i64 0, i64 %i
   %w = load i64, ptr %wp, align 8
   %pc = call i64 @llvm.ctpop.i64(i64 %w)
   %sum1 = add i64 %sum, %pc
   %i1 = add i64 %i, 1
-  %more = icmp ult i64 %i1, 16
+  %more = icmp ult i64 %i1, %nw
   br i1 %more, label %loop, label %finish
 finish:
   %z = icmp sle i64 %sum1, 0
@@ -134,8 +149,25 @@ entry:
 
 define dso_local i32 @lml_thread_spawn(ptr %out_thread, ptr %fn_ptr, ptr %arg_ptr, i64 %stack_bytes) nounwind {
 entry:
+  %out_null = icmp eq ptr %out_thread, null
+  br i1 %out_null, label %fail, label %init_out
+init_out:
+  %f0 = getelementptr %struct.LmlThread, ptr %out_thread, i64 0, i32 0
+  %f1 = getelementptr %struct.LmlThread, ptr %out_thread, i64 0, i32 1
+  %f2 = getelementptr %struct.LmlThread, ptr %out_thread, i64 0, i32 2
+  %f3 = getelementptr %struct.LmlThread, ptr %out_thread, i64 0, i32 3
+  store ptr null, ptr %f0, align 8
+  store i64 0, ptr %f1, align 8
+  store atomic i32 0, ptr %f2 release, align 4
+  store i32 0, ptr %f3, align 4
+  %fn_null = icmp eq ptr %fn_ptr, null
+  br i1 %fn_null, label %fail, label %prep_stack
+prep_stack:
   %use_def = icmp sle i64 %stack_bytes, 0
   %req = select i1 %use_def, i64 4194304, i64 %stack_bytes
+  %ovf = icmp ugt i64 %req, -8192
+  br i1 %ovf, label %fail, label %do_mmap
+do_mmap:
   %req1 = add i64 %req, 4095
   %req_pg = and i64 %req1, -4096
   %total = add i64 %req_pg, 4096
@@ -147,10 +179,6 @@ got_stack:
   %stk = inttoptr i64 %raw to ptr
   ; 24 = mprotect(stk, 4096, PROT_NONE=0) guard page
   %mp = call i64 @lml_sys3(i32 24, i64 %raw, i64 4096, i64 0)
-  %f0 = getelementptr %struct.LmlThread, ptr %out_thread, i64 0, i32 0
-  %f1 = getelementptr %struct.LmlThread, ptr %out_thread, i64 0, i32 1
-  %f2 = getelementptr %struct.LmlThread, ptr %out_thread, i64 0, i32 2
-  %f3 = getelementptr %struct.LmlThread, ptr %out_thread, i64 0, i32 3
   store ptr %stk, ptr %f0, align 8
   store i64 %total, ptr %f1, align 8
   store atomic i32 1, ptr %f2 release, align 4
@@ -168,6 +196,7 @@ fail_unmap:
   store ptr null, ptr %f0, align 8
   store i64 0, ptr %f1, align 8
   store atomic i32 0, ptr %f2 release, align 4
+  store i32 0, ptr %f3, align 4
   ret i32 0
 fail:
   ret i32 0
@@ -175,6 +204,9 @@ fail:
 
 define dso_local void @lml_thread_join(ptr %handle) nounwind {
 entry:
+  %h_null = icmp eq ptr %handle, null
+  br i1 %h_null, label %done, label %check_stk
+check_stk:
   %f0 = getelementptr %struct.LmlThread, ptr %handle, i64 0, i32 0
   %f1 = getelementptr %struct.LmlThread, ptr %handle, i64 0, i32 1
   %f2 = getelementptr %struct.LmlThread, ptr %handle, i64 0, i32 2

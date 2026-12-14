@@ -32,18 +32,18 @@ done:
 }
 
 define dso_local void @lml_test_reset() minsize optsize nounwind {
-  store i32 0, ptr @g_lml_test_pass, align 4
-  store i32 0, ptr @g_lml_test_fail, align 4
+  store atomic i32 0, ptr @g_lml_test_pass monotonic, align 4
+  store atomic i32 0, ptr @g_lml_test_fail monotonic, align 4
   ret void
 }
 
-define dso_local i32 @lml_test_passed() minsize optsize nounwind memory(read) {
-  %v = load i32, ptr @g_lml_test_pass, align 4
+define dso_local i32 @lml_test_passed() minsize optsize nounwind {
+  %v = load atomic i32, ptr @g_lml_test_pass monotonic, align 4
   ret i32 %v
 }
 
-define dso_local i32 @lml_test_failed() minsize optsize nounwind memory(read) {
-  %v = load i32, ptr @g_lml_test_fail, align 4
+define dso_local i32 @lml_test_failed() minsize optsize nounwind {
+  %v = load atomic i32, ptr @g_lml_test_fail monotonic, align 4
   ret i32 %v
 }
 
@@ -52,17 +52,13 @@ entry:
   %is_ok = icmp ne i32 %ok, 0
   br i1 %is_ok, label %pass, label %fail
 pass:
-  %p = load i32, ptr @g_lml_test_pass, align 4
-  %p1 = add i32 %p, 1
-  store i32 %p1, ptr @g_lml_test_pass, align 4
+  %p_old = atomicrmw add ptr @g_lml_test_pass, i32 1 monotonic, align 4
   call void @lml_test_print(ptr @s_pass)
   call void @lml_test_print(ptr %name)
   call void @lml_test_print(ptr @s_nl)
   ret void
 fail:
-  %f = load i32, ptr @g_lml_test_fail, align 4
-  %f1 = add i32 %f, 1
-  store i32 %f1, ptr @g_lml_test_fail, align 4
+  %f_old = atomicrmw add ptr @g_lml_test_fail, i32 1 monotonic, align 4
   call void @lml_test_print(ptr @s_fail)
   call void @lml_test_print(ptr %name)
   call void @lml_test_print(ptr @s_nl)
@@ -73,8 +69,8 @@ fail:
 define dso_local i32 @lml_test_finish() minsize optsize nounwind {
 entry:
   %sb = alloca %struct.LmlByteBuf, align 8
-  %p = load i32, ptr @g_lml_test_pass, align 4
-  %f = load i32, ptr @g_lml_test_fail, align 4
+  %p = load atomic i32, ptr @g_lml_test_pass monotonic, align 4
+  %f = load atomic i32, ptr @g_lml_test_fail monotonic, align 4
   call void @lml_buf_init(ptr %sb)
   %a1 = call i32 @lml_buf_push_cstr(ptr %sb, ptr @s_sum1)
   %a2 = call i32 @lml_buf_push_u32_dec(ptr %sb, i32 %p)

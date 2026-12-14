@@ -538,8 +538,9 @@ d1:
 }
 
 ; Shared RFC 1951 inflate core writing into OutSink (fixed or growable).
+; If out_consumed != null, writes byte-aligned consumed input byte count on success.
 ; Returns 1 on success, 0 on error/EOF/cap overflow.
-define internal i32 @inflate_core(ptr %src, i64 %src_len, ptr captures(none) %sink) nounwind {
+define internal i32 @inflate_core(ptr %src, i64 %src_len, ptr captures(none) %sink, ptr captures(address_is_null) %out_consumed) nounwind {
 entry:
   %br = alloca %struct.BitReader, align 8
   %lt = alloca %struct.HuffTable, align 4
@@ -902,6 +903,18 @@ block_done:
   br i1 %is_final, label %success, label %block_loop
 
 success:
+  call void @br_align_byte(ptr %br)
+  %has_oc = icmp ne ptr %out_consumed, null
+  br i1 %has_oc, label %store_cons, label %ret1
+store_cons:
+  %fpos = load i64, ptr %br2, align 8
+  %fcnt = load i32, ptr %br4, align 4
+  %fbytes32 = lshr i32 %fcnt, 3
+  %fbytes = zext i32 %fbytes32 to i64
+  %cons = sub i64 %fpos, %fbytes
+  store i64 %cons, ptr %out_consumed, align 8
+  br label %ret1
+ret1:
   ret i32 1
 
 fail:
@@ -933,7 +946,7 @@ run:
   store i64 0, ptr %s2, align 8
   store i64 %dst_cap, ptr %s3, align 8
   store i32 0, ptr %s4, align 4
-  %ok = call i32 @inflate_core(ptr %src, i64 %src_len, ptr %sink)
+  %ok = call i32 @inflate_core(ptr %src, i64 %src_len, ptr %sink, ptr null)
   %is_ok = icmp ne i32 %ok, 0
   br i1 %is_ok, label %success, label %fail
 
@@ -952,11 +965,20 @@ fail:
 
 define dso_local i32 @lml_zlib_decompress(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr captures(address_is_null) %out_len) nounwind {
 entry:
+  %sink = alloca %struct.OutSink, align 8
+  %consumed = alloca i64, align 8
   %null_src = icmp eq ptr %src, null
-  %ok_len = icmp sge i64 %src_len, 6
-  %not_null = xor i1 %null_src, true
-  %pre_ok = and i1 %not_null, %ok_len
-  br i1 %pre_ok, label %chk_hdr, label %fail
+  %short_s = icmp slt i64 %src_len, 6
+  %neg_cap = icmp slt i64 %dst_cap, 0
+  %null_ol = icmp eq ptr %out_len, null
+  %null_dst = icmp eq ptr %dst, null
+  %pos_cap = icmp sgt i64 %dst_cap, 0
+  %bad_dst = and i1 %null_dst, %pos_cap
+  %b01 = or i1 %null_src, %short_s
+  %b23 = or i1 %neg_cap, %null_ol
+  %b03 = or i1 %b01, %b23
+  %bad_arg = or i1 %b03, %bad_dst
+  br i1 %bad_arg, label %fail, label %chk_hdr
 chk_hdr:
   %b0 = load i8, ptr %src, align 1
   %p1 = getelementptr i8, ptr %src, i64 1
@@ -979,13 +1001,27 @@ chk_hdr:
   %hok = and i1 %h01, %h23
   br i1 %hok, label %do_inf, label %fail
 do_inf:
+  %s0 = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 0
+  %s1 = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 1
+  %s2 = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 2
+  %s3 = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 3
+  %s4 = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 4
+  store ptr %dst, ptr %s0, align 8
+  store i64 %dst_cap, ptr %s1, align 8
+  store i64 0, ptr %s2, align 8
+  store i64 %dst_cap, ptr %s3, align 8
+  store i32 0, ptr %s4, align 4
+  store i64 0, ptr %consumed, align 8
   %raw_p = getelementptr i8, ptr %src, i64 2
   %raw_len = sub i64 %src_len, 6
-  %inf_ok = call i32 @lml_inflate_raw(ptr %raw_p, i64 %raw_len, ptr %dst, i64 %dst_cap, ptr %out_len)
+  %inf_ok = call i32 @inflate_core(ptr %raw_p, i64 %raw_len, ptr %sink, ptr %consumed)
   %iok = icmp ne i32 %inf_ok, 0
-  br i1 %iok, label %chk_adler, label %fail
+  %cons = load i64, ptr %consumed, align 8
+  %exact_end = icmp eq i64 %cons, %raw_len
+  %inf_exact = and i1 %iok, %exact_end
+  br i1 %inf_exact, label %chk_adler, label %fail
 chk_adler:
-  %olen = load i64, ptr %out_len, align 8
+  %olen = load i64, ptr %s2, align 8
   %calc = call i32 @lml_adler32(ptr %dst, i64 %olen)
   %ao = sub i64 %src_len, 4
   %ap0 = getelementptr i8, ptr %src, i64 %ao
@@ -1003,15 +1039,16 @@ chk_adler:
   %a1_32 = zext i8 %a1 to i32
   %a2_32 = zext i8 %a2 to i32
   %a3_32 = zext i8 %a3 to i32
-  %s0 = shl i32 %a0_32, 24
-  %s1 = shl i32 %a1_32, 16
-  %s2 = shl i32 %a2_32, 8
-  %e01 = or i32 %s0, %s1
-  %e23 = or i32 %s2, %a3_32
+  %s0a = shl i32 %a0_32, 24
+  %s1a = shl i32 %a1_32, 16
+  %s2a = shl i32 %a2_32, 8
+  %e01 = or i32 %s0a, %s1a
+  %e23 = or i32 %s2a, %a3_32
   %exp_adler = or i32 %e01, %e23
   %eq = icmp eq i32 %calc, %exp_adler
   br i1 %eq, label %ok, label %fail
 ok:
+  store i64 %olen, ptr %out_len, align 8
   ret i32 1
 fail:
   ret i32 0
@@ -1025,9 +1062,25 @@ entry:
   ret i32 %r
 }
 
+; RFC 1952 gzip decompress with strict output cap (max_out == 0 allows only 0-byte empty streams),
+; reserved FLG bit rejection, FHCRC verification, trailing-garbage rejection, and concatenated
+; multi-member gzip support (RFC 1952 §2.2).
 define dso_local i32 @lml_gzip_decompress_capped(ptr %src, i64 %src_len, i64 %max_out, ptr captures(address_is_null) %out_buf, ptr captures(address_is_null) %out_len) nounwind {
 entry:
   %sink = alloca %struct.OutSink, align 8
+  %consumed = alloca i64, align 8
+  %has_ob = icmp ne ptr %out_buf, null
+  br i1 %has_ob, label %z_ob, label %chk_ol
+z_ob:
+  store ptr null, ptr %out_buf, align 8
+  br label %chk_ol
+chk_ol:
+  %has_ol = icmp ne ptr %out_len, null
+  br i1 %has_ol, label %z_ol, label %validate
+z_ol:
+  store i64 0, ptr %out_len, align 8
+  br label %validate
+validate:
   %null_s = icmp eq ptr %src, null
   %null_ob = icmp eq ptr %out_buf, null
   %null_ol = icmp eq ptr %out_len, null
@@ -1037,47 +1090,76 @@ entry:
   %b23 = or i1 %null_ol, %neg_cap
   %b03 = or i1 %b01, %b23
   %bad_arg = or i1 %b03, %short_s
-  br i1 %bad_arg, label %fail, label %chk_magic
+  br i1 %bad_arg, label %fail, label %init_sink
+init_sink:
+  ; Growable sink starting empty (0 bytes pre-allocated), bounded strictly by %max_out
+  %s0 = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 0
+  %s1 = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 1
+  %s2 = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 2
+  %s3 = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 3
+  %s4 = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 4
+  store ptr null, ptr %s0, align 8
+  store i64 0, ptr %s1, align 8
+  store i64 0, ptr %s2, align 8
+  store i64 %max_out, ptr %s3, align 8
+  store i32 1, ptr %s4, align 4
+  br label %member_loop
+
+member_loop:
+  %mstart = phi i64 [ 0, %init_sink ], [ %next_mstart, %member_next ]
+  %rem_m = sub i64 %src_len, %mstart
+  %short_m = icmp slt i64 %rem_m, 18
+  br i1 %short_m, label %fail_free, label %chk_magic
 chk_magic:
-  %m0 = load i8, ptr %src, align 1
-  %p1 = getelementptr i8, ptr %src, i64 1
-  %p2 = getelementptr i8, ptr %src, i64 2
-  %p3 = getelementptr i8, ptr %src, i64 3
+  %mptr = getelementptr i8, ptr %src, i64 %mstart
+  %m0 = load i8, ptr %mptr, align 1
+  %p1 = getelementptr i8, ptr %mptr, i64 1
+  %p2 = getelementptr i8, ptr %mptr, i64 2
+  %p3 = getelementptr i8, ptr %mptr, i64 3
   %m1 = load i8, ptr %p1, align 1
   %cm = load i8, ptr %p2, align 1
   %flg = load i8, ptr %p3, align 1
   %ok0 = icmp eq i8 %m0, 31 ; 0x1F
   %ok1 = icmp eq i8 %m1, -117 ; 0x8B
   %ok2 = icmp eq i8 %cm, 8
+  ; RFC 1952 §2.3.1: reserved FLG bits (0xE0) must be zero
+  %rsv = and i8 %flg, -32
+  %ok3 = icmp eq i8 %rsv, 0
   %a01 = and i1 %ok0, %ok1
-  %a012 = and i1 %a01, %ok2
-  br i1 %a012, label %parse_hdr, label %fail
+  %a23 = and i1 %ok2, %ok3
+  %hdr_ok = and i1 %a01, %a23
+  br i1 %hdr_ok, label %parse_hdr, label %fail_free
 parse_hdr:
-  ; Skip FEXTRA (4), FNAME (8), FCOMMENT (16), FHCRC (2)
+  %hpos0 = add i64 %mstart, 10
   %has_ex = and i8 %flg, 4
   %b_ex = icmp ne i8 %has_ex, 0
   br i1 %b_ex, label %skip_ex, label %chk_name
 skip_ex:
-  %ex_lo_p = getelementptr i8, ptr %src, i64 10
-  %ex_hi_p = getelementptr i8, ptr %src, i64 11
+  %ex_hdr_end = add i64 %hpos0, 2
+  %ex_hdr_oob = icmp sgt i64 %ex_hdr_end, %src_len
+  br i1 %ex_hdr_oob, label %fail_free, label %rd_xlen
+rd_xlen:
+  %ex_lo_p = getelementptr i8, ptr %src, i64 %hpos0
+  %ex_hi_i = add i64 %hpos0, 1
+  %ex_hi_p = getelementptr i8, ptr %src, i64 %ex_hi_i
   %ex_lo = load i8, ptr %ex_lo_p, align 1
   %ex_hi = load i8, ptr %ex_hi_p, align 1
   %ex_l64 = zext i8 %ex_lo to i64
   %ex_h64 = zext i8 %ex_hi to i64
   %ex_hs = shl i64 %ex_h64, 8
   %ex_len = or i64 %ex_l64, %ex_hs
-  %pos_ex = add i64 12, %ex_len
+  %pos_ex = add i64 %ex_hdr_end, %ex_len
   %ex_oob = icmp sgt i64 %pos_ex, %src_len
-  br i1 %ex_oob, label %fail, label %chk_name
+  br i1 %ex_oob, label %fail_free, label %chk_name
 chk_name:
-  %pos1 = phi i64 [ 10, %parse_hdr ], [ %pos_ex, %skip_ex ]
+  %pos1 = phi i64 [ %hpos0, %parse_hdr ], [ %pos_ex, %rd_xlen ]
   %has_nm = and i8 %flg, 8
   %b_nm = icmp ne i8 %has_nm, 0
   br i1 %b_nm, label %skip_nm, label %chk_cmt
 skip_nm:
   %pn = phi i64 [ %pos1, %chk_name ], [ %pn1, %sn_ld ]
   %oob_n = icmp sge i64 %pn, %src_len
-  br i1 %oob_n, label %fail, label %sn_ld
+  br i1 %oob_n, label %fail_free, label %sn_ld
 sn_ld:
   %np = getelementptr i8, ptr %src, i64 %pn
   %nb = load i8, ptr %np, align 1
@@ -1092,7 +1174,7 @@ chk_cmt:
 skip_cm:
   %pc = phi i64 [ %pos2, %chk_cmt ], [ %pc1, %sc_ld ]
   %oob_c = icmp sge i64 %pc, %src_len
-  br i1 %oob_c, label %fail, label %sc_ld
+  br i1 %oob_c, label %fail_free, label %sc_ld
 sc_ld:
   %cp = getelementptr i8, ptr %src, i64 %pc
   %cb = load i8, ptr %cp, align 1
@@ -1103,51 +1185,72 @@ chk_hcrc:
   %pos3 = phi i64 [ %pos2, %chk_cmt ], [ %pc1, %sc_ld ]
   %has_hc = and i8 %flg, 2
   %b_hc = icmp ne i8 %has_hc, 0
+  br i1 %b_hc, label %verify_hcrc, label %chk_body_bounds
+verify_hcrc:
   %pos3_2 = add i64 %pos3, 2
-  %pos = select i1 %b_hc, i64 %pos3_2, i64 %pos3
-  %tail_start = sub i64 %src_len, 8
-  %ok_pos = icmp slt i64 %pos, %tail_start
-  br i1 %ok_pos, label %read_isize, label %fail
-read_isize:
-  ; Read ISIZE (little-endian u32 at src_len - 4) without trusting it for allocation
-  %is_off = sub i64 %src_len, 4
-  %isp = getelementptr i8, ptr %src, i64 %is_off
-  %isize32 = load i32, ptr %isp, align 1
-  %isize = zext i32 %isize32 to i64
-  %cap_is_0 = icmp eq i64 %max_out, 0
-  %eff_cap = select i1 %cap_is_0, i64 268435456, i64 %max_out
-  %over_cap = icmp ugt i64 %isize, %eff_cap
-  br i1 %over_cap, label %fail, label %do_gz_inf
+  %hc_oob = icmp sgt i64 %pos3_2, %src_len
+  br i1 %hc_oob, label %fail_free, label %do_hcrc
+do_hcrc:
+  %hdr_bytes = sub i64 %pos3, %mstart
+  %hcrc32 = call i32 @lml_crc32(ptr %mptr, i64 %hdr_bytes, i32 0)
+  %calc_hc16 = and i32 %hcrc32, 65535
+  %hc0_p = getelementptr i8, ptr %src, i64 %pos3
+  %hc1_i = add i64 %pos3, 1
+  %hc1_p = getelementptr i8, ptr %src, i64 %hc1_i
+  %hc0 = load i8, ptr %hc0_p, align 1
+  %hc1 = load i8, ptr %hc1_p, align 1
+  %hc0_32 = zext i8 %hc0 to i32
+  %hc1_32 = zext i8 %hc1 to i32
+  %hc1_sh = shl i32 %hc1_32, 8
+  %exp_hc16 = or i32 %hc0_32, %hc1_sh
+  %hc_eq = icmp eq i32 %calc_hc16, %exp_hc16
+  br i1 %hc_eq, label %chk_body_bounds, label %fail_free
+chk_body_bounds:
+  %pos = phi i64 [ %pos3, %chk_hcrc ], [ %pos3_2, %do_hcrc ]
+  %tail_lim = sub i64 %src_len, 8
+  %ok_pos = icmp slt i64 %pos, %tail_lim
+  br i1 %ok_pos, label %do_gz_inf, label %fail_free
 do_gz_inf:
-  ; Growable sink starting empty (0 bytes pre-allocated), bounded strictly by eff_cap
-  %s0 = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 0
-  %s1 = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 1
-  %s2 = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 2
-  %s3 = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 3
-  %s4 = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 4
-  store ptr null, ptr %s0, align 8
-  store i64 0, ptr %s1, align 8
-  store i64 0, ptr %s2, align 8
-  store i64 %eff_cap, ptr %s3, align 8
-  store i32 1, ptr %s4, align 4
+  %m_out_start = load i64, ptr %s2, align 8
+  store i64 0, ptr %consumed, align 8
   %raw_p = getelementptr i8, ptr %src, i64 %pos
-  %raw_len = sub i64 %tail_start, %pos
-  %inf_ok = call i32 @inflate_core(ptr %raw_p, i64 %raw_len, ptr %sink)
-  %buf0 = load ptr, ptr %s0, align 8
-  %olen = load i64, ptr %s2, align 8
+  %raw_avail = sub i64 %tail_lim, %pos
+  %inf_ok = call i32 @inflate_core(ptr %raw_p, i64 %raw_avail, ptr %sink, ptr %consumed)
   %iok = icmp ne i32 %inf_ok, 0
   br i1 %iok, label %chk_trailer, label %fail_free
 chk_trailer:
-  ; RFC 1952 §2.3.1: verify both (uint32_t)*out_len == ISIZE and CRC32
-  %olen32 = trunc i64 %olen to i32
-  %isize_eq = icmp eq i32 %olen32, %isize32
-  %calc = call i32 @lml_crc32(ptr %buf0, i64 %olen, i32 0)
-  %crcp = getelementptr i8, ptr %src, i64 %tail_start
+  %cons = load i64, ptr %consumed, align 8
+  %tr_off = add i64 %pos, %cons
+  %buf_cur = load ptr, ptr %s0, align 8
+  %m_out_end = load i64, ptr %s2, align 8
+  %m_len = sub i64 %m_out_end, %m_out_start
+  %m_len32 = trunc i64 %m_len to i32
+  ; Read little-endian CRC32 (at tr_off) and ISIZE (at tr_off + 4) immediately after DEFLATE stream
+  %crcp = getelementptr i8, ptr %src, i64 %tr_off
+  %is_off = add i64 %tr_off, 4
+  %isp = getelementptr i8, ptr %src, i64 %is_off
   %exp_crc = load i32, ptr %crcp, align 1
-  %crc_eq = icmp eq i32 %calc, %exp_crc
-  %tr_ok = and i1 %isize_eq, %crc_eq
-  br i1 %tr_ok, label %ensure_nonnull, label %fail_free
+  %exp_isize = load i32, ptr %isp, align 1
+  %isize_eq = icmp eq i32 %m_len32, %exp_isize
+  %m_empty = icmp eq i64 %m_len, 0
+  br i1 %m_empty, label %crc_empty, label %crc_nonempty
+crc_empty:
+  %crc_eq_e = icmp eq i32 0, %exp_crc
+  %tr_ok_e = and i1 %isize_eq, %crc_eq_e
+  br i1 %tr_ok_e, label %member_next, label %fail_free
+crc_nonempty:
+  %m_slice = getelementptr i8, ptr %buf_cur, i64 %m_out_start
+  %calc = call i32 @lml_crc32(ptr %m_slice, i64 %m_len, i32 0)
+  %crc_eq_n = icmp eq i32 %calc, %exp_crc
+  %tr_ok_n = and i1 %isize_eq, %crc_eq_n
+  br i1 %tr_ok_n, label %member_next, label %fail_free
+member_next:
+  %next_mstart = add i64 %tr_off, 8
+  %all_done = icmp eq i64 %next_mstart, %src_len
+  br i1 %all_done, label %ensure_nonnull, label %member_loop
 ensure_nonnull:
+  %buf0 = load ptr, ptr %s0, align 8
+  %olen = load i64, ptr %s2, align 8
   %is_empty_buf = icmp eq ptr %buf0, null
   br i1 %is_empty_buf, label %alloc_empty, label %ok
 alloc_empty:
@@ -1160,10 +1263,11 @@ ok:
   store i64 %olen, ptr %out_len, align 8
   ret i32 1
 fail_free:
-  %has_buf = icmp ne ptr %buf0, null
+  %buf_f = load ptr, ptr %s0, align 8
+  %has_buf = icmp ne ptr %buf_f, null
   br i1 %has_buf, label %do_free, label %fail
 do_free:
-  call void @lml_free(ptr %buf0)
+  call void @lml_free(ptr %buf_f)
   br label %fail
 fail:
   ret i32 0
@@ -1569,25 +1673,29 @@ fallback:
 define dso_local i32 @lml_zlib_compress(ptr captures(address_is_null) %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr captures(address_is_null) %out_len) nounwind {
 entry:
   %raw_len = alloca i64, align 8
-  %ok_cap = icmp sge i64 %dst_cap, 6
+  %neg_s = icmp slt i64 %src_len, 0
+  %null_s = icmp eq ptr %src, null
+  %pos_s = icmp sgt i64 %src_len, 0
+  %bad_s = and i1 %null_s, %pos_s
+  %short_cap = icmp slt i64 %dst_cap, 6
   %null_d = icmp eq ptr %dst, null
   %null_ol = icmp eq ptr %out_len, null
-  %not_nd = xor i1 %null_d, true
-  %not_nol = xor i1 %null_ol, true
-  %a0 = and i1 %ok_cap, %not_nd
-  %a1 = and i1 %a0, %not_nol
-  br i1 %a1, label %do_comp, label %fail
+  %e01 = or i1 %neg_s, %bad_s
+  %e23 = or i1 %short_cap, %null_d
+  %e03 = or i1 %e01, %e23
+  %bad_arg = or i1 %e03, %null_ol
+  br i1 %bad_arg, label %fail, label %do_comp
 do_comp:
-  ; Zlib header: CMF=0x78 (deflate, 32K window), FLG=0x01 ((0x7801 % 31) == 0)
-  store i8 120, ptr %dst, align 1
-  %p1 = getelementptr i8, ptr %dst, i64 1
-  store i8 1, ptr %p1, align 1
   %body = getelementptr i8, ptr %dst, i64 2
   %body_cap = sub i64 %dst_cap, 6
   %dok = call i32 @lml_deflate_raw(ptr %src, i64 %src_len, ptr %body, i64 %body_cap, ptr %raw_len)
   %ok1 = icmp ne i32 %dok, 0
   br i1 %ok1, label %write_adler, label %fail
 write_adler:
+  ; Zlib header: CMF=0x78 (deflate, 32K window), FLG=0x01 ((0x7801 % 31) == 0)
+  store i8 120, ptr %dst, align 1
+  %p1 = getelementptr i8, ptr %dst, i64 1
+  store i8 1, ptr %p1, align 1
   %rlen = load i64, ptr %raw_len, align 8
   %ad = call i32 @lml_adler32(ptr %src, i64 %src_len)
   %off0 = add i64 %rlen, 2

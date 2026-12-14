@@ -221,16 +221,21 @@ fail_inval:
 do_open:
   %has_cap = icmp sgt i32 %max_bytes, 0
   %cap = select i1 %has_cap, i32 %max_bytes, i32 67108864
+  br label %open_loop
+open_loop:
   ; Darwin: O_RDONLY(0) | O_CLOEXEC(0x1000000) = 16777216
   %fd = call i32 (ptr, i32, ...) @open(ptr %path_u8, i32 16777216)
   %bad = icmp slt i32 %fd, 0
-  br i1 %bad, label %fail_open, label %rloop
-fail_open:
+  br i1 %bad, label %open_err, label %rloop
+open_err:
   %eo = call i32 @fs_errno()
+  %is_oin = icmp eq i32 %eo, 4 ; EINTR
+  br i1 %is_oin, label %open_loop, label %fail_open
+fail_open:
   call void @fs_store_err(ptr %out_err, i32 %eo)
   ret i32 0
 rloop:
-  %total = phi i32 [ 0, %do_open ], [ %total_next, %rpush_ok ], [ %total, %r_eintr ]
+  %total = phi i32 [ 0, %open_loop ], [ %total_next, %rpush_ok ], [ %total, %r_eintr ]
   %n = call i64 @read(i32 %fd, ptr %chunk, i64 4096)
   %eof = icmp eq i64 %n, 0
   br i1 %eof, label %ok_close, label %chk_err
@@ -326,7 +331,7 @@ open_eintr:
   ; Darwin: O_WRONLY(1)|O_NOFOLLOW(256)|O_CREAT(512)|O_EXCL(2048)|O_CLOEXEC(16777216) = 16780033
   %fd = call i32 (ptr, i32, ...) @open(ptr %tmp, i32 16780033, i32 %use_m32)
   %bad = icmp slt i32 %fd, 0
-  br i1 %bad, label %open_err, label %do_chmod
+  br i1 %bad, label %open_err, label %chk_chmod
 open_err:
   %eo = call i32 @fs_errno()
   %is_in = icmp eq i32 %eo, 4 ; EINTR
@@ -343,11 +348,13 @@ fail_open:
   call void @lml_buf_free(ptr %tbuf)
   call void @fs_store_err(ptr %out_err, i32 %eo)
   ret i32 0
+chk_chmod:
+  br i1 %has_m, label %do_chmod, label %wloop
 do_chmod:
   %cm = call i32 @fchmod(i32 %fd, i16 zeroext %use_m16)
   br label %wloop
 wloop:
-  %off = phi i32 [ 0, %do_chmod ], [ %off_n, %wstep ]
+  %off = phi i32 [ 0, %chk_chmod ], [ 0, %do_chmod ], [ %off_n, %wstep ]
   %done = icmp sge i32 %off, %len
   br i1 %done, label %close_mv, label %do_wr
 do_wr:
@@ -556,9 +563,11 @@ ret_z:
   ret i64 0
 prep:
   %fd32 = trunc i64 %fd to i32
+  %big = icmp sgt i64 %len, 1073741824
+  %chunk = select i1 %big, i64 1073741824, i64 %len
   br label %loop
 loop:
-  %r = call i64 @read(i32 %fd32, ptr %buf, i64 %len)
+  %r = call i64 @read(i32 %fd32, ptr %buf, i64 %chunk)
   %neg = icmp slt i64 %r, 0
   br i1 %neg, label %chk_err, label %done
 chk_err:
@@ -595,7 +604,9 @@ loop:
 do_wr:
   %p = getelementptr i8, ptr %buf, i64 %off
   %rem = sub i64 %len, %off
-  %r = call i64 @write(i32 %fd32, ptr %p, i64 %rem)
+  %big = icmp sgt i64 %rem, 1073741824
+  %chunk = select i1 %big, i64 1073741824, i64 %rem
+  %r = call i64 @write(i32 %fd32, ptr %p, i64 %chunk)
   %neg = icmp slt i64 %r, 0
   br i1 %neg, label %chk_err, label %chk_zero
 chk_err:

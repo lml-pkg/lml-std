@@ -137,7 +137,11 @@ define dso_local i32 @lml_wstr_tolower_buf(ptr %src, i32 %len, ptr %dst, i32 %ca
 entry:
   %bad1 = icmp sle i32 %len, 0
   %bad2 = icmp sle i32 %cap, 0
-  %bad = or i1 %bad1, %bad2
+  %bad3 = icmp eq ptr %src, null
+  %bad4 = icmp eq ptr %dst, null
+  %ba = or i1 %bad1, %bad2
+  %bb = or i1 %bad3, %bad4
+  %bad = or i1 %ba, %bb
   br i1 %bad, label %ret0, label %calc
 calc:
   %lt = icmp slt i32 %len, %cap

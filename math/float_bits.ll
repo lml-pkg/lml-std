@@ -197,7 +197,7 @@ lin:
   ret float %r1
 pow_b:
   %a = fadd float %v, 0x3FAC28F5C0000000 ; + 0.055
-  %q = fmul float %a, 0x3FEE54EDC0000000 ; / 1.055
+  %q = fdiv float %a, 0x3FF0E147A0000000 ; / 1.055
   %r2 = call float @lml_powf(float %q, float 0x4003333340000000) ; ^ 2.4
   ret float %r2
 }

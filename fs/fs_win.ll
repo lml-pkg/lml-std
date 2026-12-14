@@ -18,6 +18,7 @@ declare i32 @lml_str_copy(ptr, i32, ptr)
 declare i32 @lml_str_append(ptr, i32, ptr)
 declare ptr @lml_utf8_to_utf16_alloc(ptr, i32)
 declare i32 @lml_utf16_to_utf8_buf(ptr, i32, ptr, i32)
+declare ptr @lml_utf16_to_utf8_alloc(ptr, ptr)
 
 ; Win32 kernel32.lib imports
 declare dllimport i32 @GetLastError()
@@ -305,7 +306,7 @@ fail_oom_pre:
   call void @fs_store_err(ptr %out_err, i32 8) ; ERROR_NOT_ENOUGH_MEMORY
   ret i32 0
 open_h:
-  %h = call ptr @CreateFileW(ptr %pw, i32 -2147483648, i32 1, ptr null, i32 3, i32 128, ptr null)
+  %h = call ptr @CreateFileW(ptr %pw, i32 -2147483648, i32 7, ptr null, i32 3, i32 128, ptr null)
   call void @lml_free(ptr %pw)
   %bad = icmp eq ptr %h, inttoptr (i64 -1 to ptr)
   br i1 %bad, label %fail_open, label %rloop
@@ -566,8 +567,9 @@ ret1:
 define dso_local i32 @lml_fs_exe_path(ptr %out_u8, i32 %cap) minsize optsize nounwind {
 entry:
   %ew = alloca [1024 x i16], align 2
+  %need_p = alloca i32, align 4
   %ok1 = icmp ne ptr %out_u8, null
-  %ok2 = icmp sgt i32 %cap, 0
+  %ok2 = icmp sgt i32 %cap, 1
   %ok = and i1 %ok1, %ok2
   br i1 %ok, label %do_get, label %ret0
 do_get:
@@ -578,8 +580,27 @@ do_get:
   %good = and i1 %ok1n, %ok2n
   br i1 %good, label %conv, label %ret0
 conv:
-  %u8 = call i32 @lml_utf16_to_utf8_buf(ptr %ew, i32 %n, ptr %out_u8, i32 %cap)
+  %n64 = zext i32 %n to i64
+  %term_p = getelementptr [1024 x i16], ptr %ew, i64 0, i64 %n64
+  store i16 0, ptr %term_p, align 2
+  store i32 0, ptr %need_p, align 4
+  %u8_s = call ptr @lml_utf16_to_utf8_alloc(ptr %ew, ptr %need_p)
+  %u8_null = icmp eq ptr %u8_s, null
+  br i1 %u8_null, label %ret0, label %chk_fit
+chk_fit:
+  %need = load i32, ptr %need_p, align 4
+  %pos = icmp sgt i32 %need, 0
+  %fits = icmp slt i32 %need, %cap
+  %fit_ok = and i1 %pos, %fits
+  br i1 %fit_ok, label %do_copy, label %free_ret0
+do_copy:
+  %copied = call i32 @lml_str_copy(ptr %out_u8, i32 %cap, ptr %u8_s)
+  call void @lml_free(ptr %u8_s)
   ret i32 1
+free_ret0:
+  call void @lml_free(ptr %u8_s)
+  store i8 0, ptr %out_u8, align 1
+  ret i32 0
 ret0:
   ret i32 0
 }

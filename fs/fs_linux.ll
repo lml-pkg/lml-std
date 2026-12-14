@@ -298,8 +298,13 @@ do_open:
   %has_cap = icmp sgt i32 %max_bytes, 0
   %cap = select i1 %has_cap, i32 %max_bytes, i32 67108864 ; 64 MiB default
   %pi = ptrtoint ptr %path_u8 to i64
+  br label %open_loop
+open_loop:
   ; sys 13 = openat(AT_FDCWD=-100, path, O_RDONLY|O_CLOEXEC=524288, 0)
   %fdr = call i64 @lml_sys4(i32 13, i64 -100, i64 %pi, i64 524288, i64 0)
+  %is_oin = icmp eq i64 %fdr, -4 ; -EINTR
+  br i1 %is_oin, label %open_loop, label %open_chk
+open_chk:
   %bad_fd = icmp ugt i64 %fdr, -4096
   br i1 %bad_fd, label %fail_open, label %rinit
 fail_open:
@@ -420,7 +425,7 @@ open_eintr:
   br i1 %is_oin, label %open_eintr, label %open_chk
 open_chk:
   %bad_fd = icmp ugt i64 %fdr, -4096
-  br i1 %bad_fd, label %open_err, label %do_chmod
+  br i1 %bad_fd, label %open_err, label %chk_chmod
 open_err:
   %eo64 = sub i64 0, %fdr
   %eo = trunc i64 %eo64 to i32
@@ -435,12 +440,14 @@ fail_open:
   call void @lml_buf_free(ptr %tbuf)
   call void @fs_store_err(ptr %out_err, i32 %eo)
   ret i32 0
+chk_chmod:
+  br i1 %has_m, label %do_chmod, label %wloop
 do_chmod:
   ; sys 20 = fchmod(fd, mode)
   %cm = call i64 @lml_sys2(i32 20, i64 %fdr, i64 %use_m)
   br label %wloop
 wloop:
-  %off = phi i32 [ 0, %do_chmod ], [ %off_n, %wstep ]
+  %off = phi i32 [ 0, %chk_chmod ], [ 0, %do_chmod ], [ %off_n, %wstep ]
   %done = icmp sge i32 %off, %len
   br i1 %done, label %close_mv, label %do_wr
 do_wr:
@@ -645,19 +652,23 @@ do_rl:
   store i8 0, ptr %out_u8, align 1
   %pi = ptrtoint ptr @s_fs_proc_exe to i64
   %oi = ptrtoint ptr %out_u8 to i64
-  %max32 = sub i32 %cap, 1
-  %max64 = zext i32 %max32 to i64
-  ; sys 21 = readlinkat(AT_FDCWD=-100, "/proc/self/exe", out, cap-1)
-  %n = call i64 @lml_sys4(i32 21, i64 -100, i64 %pi, i64 %oi, i64 %max64)
+  %cap64 = zext i32 %cap to i64
+  ; sys 21 = readlinkat(AT_FDCWD=-100, "/proc/self/exe", out, cap)
+  %n = call i64 @lml_sys4(i32 21, i64 -100, i64 %pi, i64 %oi, i64 %cap64)
   %bad = icmp ugt i64 %n, -4096
   %pos = icmp sgt i64 %n, 0
+  %fits = icmp slt i64 %n, %cap64
   %not_bad = xor i1 %bad, true
-  %good = and i1 %not_bad, %pos
-  br i1 %good, label %term, label %ret0
+  %ok_a = and i1 %not_bad, %pos
+  %good = and i1 %ok_a, %fits
+  br i1 %good, label %term, label %fail_clr
 term:
   %np = getelementptr i8, ptr %out_u8, i64 %n
   store i8 0, ptr %np, align 1
   ret i32 1
+fail_clr:
+  store i8 0, ptr %out_u8, align 1
+  ret i32 0
 ret0:
   ret i32 0
 }
@@ -701,12 +712,14 @@ done:
 
 define dso_local i64 @lml_fs_read(i64 %fd, ptr %buf, i64 %len) nounwind {
 entry:
-  %bad_fd = icmp slt i64 %fd, 0
+  %bad_fd1 = icmp slt i64 %fd, 0
+  %bad_fd2 = icmp sgt i64 %fd, 2147483647
   %bad_buf = icmp eq ptr %buf, null
   %bad_len = icmp slt i64 %len, 0
-  %b0 = or i1 %bad_fd, %bad_buf
-  %b1 = or i1 %b0, %bad_len
-  br i1 %b1, label %bad_arg, label %chk_zero
+  %b0 = or i1 %bad_fd1, %bad_fd2
+  %b1 = or i1 %bad_buf, %bad_len
+  %bad = or i1 %b0, %b1
+  br i1 %bad, label %bad_arg, label %chk_zero
 bad_arg:
   ret i64 -22 ; -EINVAL
 chk_zero:
@@ -727,12 +740,14 @@ done:
 
 define dso_local i64 @lml_fs_write(i64 %fd, ptr %buf, i64 %len) nounwind {
 entry:
-  %bad_fd = icmp slt i64 %fd, 0
+  %bad_fd1 = icmp slt i64 %fd, 0
+  %bad_fd2 = icmp sgt i64 %fd, 2147483647
   %bad_buf = icmp eq ptr %buf, null
   %bad_len = icmp slt i64 %len, 0
-  %b0 = or i1 %bad_fd, %bad_buf
-  %b1 = or i1 %b0, %bad_len
-  br i1 %b1, label %bad_arg, label %loop
+  %b0 = or i1 %bad_fd1, %bad_fd2
+  %b1 = or i1 %bad_buf, %bad_len
+  %bad = or i1 %b0, %b1
+  br i1 %bad, label %bad_arg, label %loop
 bad_arg:
   ret i64 -22 ; -EINVAL
 loop:
@@ -772,7 +787,9 @@ ret_err:
 
 define dso_local i64 @lml_fs_seek(i64 %fd, i64 %offset, i32 %whence) nounwind {
 entry:
-  %bad_fd = icmp slt i64 %fd, 0
+  %bad_fd1 = icmp slt i64 %fd, 0
+  %bad_fd2 = icmp sgt i64 %fd, 2147483647
+  %bad_fd = or i1 %bad_fd1, %bad_fd2
   br i1 %bad_fd, label %bad_fd_ret, label %chk_whence
 bad_fd_ret:
   ret i64 -9 ; -EBADF
@@ -790,7 +807,9 @@ do_seek:
 
 define dso_local i32 @lml_fs_close(i64 %fd) nounwind {
 entry:
-  %bad = icmp slt i64 %fd, 0
+  %bad1 = icmp slt i64 %fd, 0
+  %bad2 = icmp sgt i64 %fd, 2147483647
+  %bad = or i1 %bad1, %bad2
   br i1 %bad, label %ret_bad, label %do_cl
 ret_bad:
   ret i32 -9 ; -EBADF

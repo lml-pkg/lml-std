@@ -34,6 +34,10 @@ declare i32 @lml_str_copy(ptr, i32, ptr)
 declare i32 @lml_str_append(ptr, i32, ptr)
 declare void @lml_str_trim_inplace(ptr)
 declare i32 @lml_wstr_copy(ptr, i32, ptr)
+declare i32 @lml_wstr_append(ptr, i32, ptr)
+declare i32 @lml_wstr_append_ch(ptr, i32, i16)
+declare i32 @lml_wstr_from_u32(ptr, i32, i32)
+declare i32 @lml_wstr_tolower_buf(ptr, i32, ptr, i32)
 declare i32 @lml_wstr_find_icase(ptr, ptr)
 declare i32 @lml_utf8_to_utf16_buf(ptr, i32, ptr, i32)
 declare i32 @lml_utf16_to_utf8_buf(ptr, i32, ptr, i32)
@@ -88,11 +92,14 @@ declare void @test_math_compress_all()
 @t_core_m5l1 = private unnamed_addr constant [22 x i8] c"core/m5_rng_l1_arena\00\00", align 1
 @t_core_utf = private unnamed_addr constant [21 x i8] c"core/utf8_utf16_surr\00", align 1
 @t_core_bad = private unnamed_addr constant [24 x i8] c"core/utf8_overlong_surr\00", align 1
+@t_core_self = private unnamed_addr constant [25 x i8] c"core/std1_h1_self_append\00", align 1
+@t_core_grd = private unnamed_addr constant [26 x i8] c"core/std1_m1_m5_l3_guards\00", align 1
 @t_json_esc = private unnamed_addr constant [19 x i8] c"json/escape_string\00", align 1
 @t_json_prs = private unnamed_addr constant [24 x i8] c"json/parse_surr_num_skp\00", align 1
 @t_json_lsr = private unnamed_addr constant [25 x i8] c"json/lone_surrogate_fffd\00", align 1
 @t_json_m6 = private unnamed_addr constant [20 x i8] c"json/m6_rfc8259_reg\00", align 1
 @t_fs_dirs = private unnamed_addr constant [16 x i8] c"fs/env_and_dirs\00", align 1
+@t_fs_exe = private unnamed_addr constant [25 x i8] c"fs/std1_m2_exe_small_cap\00", align 1
 @t_fs_io = private unnamed_addr constant [24 x i8] c"fs/mkdir_atomic_read_io\00", align 1
 @t_fs_stream = private unnamed_addr constant [22 x i8] c"fs/xr6_stream_h1_edge\00", align 1
 
@@ -126,6 +133,9 @@ declare void @test_math_compress_all()
 @d_f64_nan = private unnamed_addr constant [7 x i8] c" -nAn!\00", align 1
 @d_f64_inf = private unnamed_addr constant [11 x i8] c"+Infinity!\00", align 1
 @d_f64_sci_ex = private unnamed_addr constant [9 x i8] c"1.00e+21\00", align 1
+@d_f64_e12_ex = private unnamed_addr constant [17 x i8] c"1000000000000.00\00", align 1
+@d_f64_e12h_ex = private unnamed_addr constant [16 x i8] c"1000000000000.5\00", align 1
+@d_abcd = private unnamed_addr constant [5 x i8] c"ABCD\00", align 1
 
 ; M6 json strict strings
 @d_j_trux = private unnamed_addr constant [5 x i8] c"trux\00", align 1
@@ -163,6 +173,9 @@ entry:
   %dv = alloca double, align 8
   %rng = alloca %struct.LmlRng, align 8
   %arena = alloca %struct.LmlArena, align 8
+  %sbuf_h1 = alloca %struct.LmlByteBuf, align 8
+  %w1_l3 = alloca [2 x i16], align 2
+  %fbuf_l3 = alloca %struct.LmlByteBuf, align 8
 
   call void @lml_buf_init(ptr %buf)
   %b1 = call i32 @lml_buf_push_cstr(ptr %buf, ptr @d_val)
@@ -411,6 +424,130 @@ fin_n1:
   %bok = and i1 %boa, %bo3
   %boki = zext i1 %bok to i32
   call void @lml_test_record(ptr @t_core_bad, i32 %boki)
+
+  ; STD1-H1 regression: LmlByteBuf slab + mmap self-append (base & interior slice)
+  call void @lml_buf_init(ptr %sbuf_h1)
+  %h1_p0 = call i32 @lml_buf_push_cstr(ptr %sbuf_h1, ptr @d_abcd)
+  %h1_dp = getelementptr %struct.LmlByteBuf, ptr %sbuf_h1, i64 0, i32 0
+  %h1_lp = getelementptr %struct.LmlByteBuf, ptr %sbuf_h1, i64 0, i32 1
+  br label %h1_dbl
+h1_dbl:
+  %h1_k = phi i32 [ 0, %fin_n1 ], [ %h1_k1, %h1_dbl_next ]
+  %h1_ok_acc = phi i32 [ %h1_p0, %fin_n1 ], [ %h1_ok_n, %h1_dbl_next ]
+  %h1_cur = load ptr, ptr %h1_dp, align 8
+  %h1_len = load i32, ptr %h1_lp, align 4
+  %h1_odd = and i32 %h1_k, 1
+  %h1_use_b = icmp ne i32 %h1_odd, 0
+  br i1 %h1_use_b, label %h1_do_bytes, label %h1_do_cstr
+h1_do_cstr:
+  %h1_rc = call i32 @lml_buf_push_cstr(ptr %sbuf_h1, ptr %h1_cur)
+  br label %h1_dbl_next
+h1_do_bytes:
+  %h1_rb = call i32 @lml_buf_push_bytes(ptr %sbuf_h1, ptr %h1_cur, i32 %h1_len)
+  br label %h1_dbl_next
+h1_dbl_next:
+  %h1_r = phi i32 [ %h1_rc, %h1_do_cstr ], [ %h1_rb, %h1_do_bytes ]
+  %h1_ok_n = and i32 %h1_ok_acc, %h1_r
+  %h1_k1 = add i32 %h1_k, 1
+  %h1_more = icmp slt i32 %h1_k1, 12
+  br i1 %h1_more, label %h1_dbl, label %h1_interior
+h1_interior:
+  ; Length is now 4 * 2^12 = 16384 (mmap-backed). Append interior slice [data+2, +10000) triggering mremap.
+  %h1_base1 = load ptr, ptr %h1_dp, align 8
+  %h1_slice = getelementptr i8, ptr %h1_base1, i64 2
+  %h1_ri = call i32 @lml_buf_push_bytes(ptr %sbuf_h1, ptr %h1_slice, i32 10000)
+  %h1_fin_data = load ptr, ptr %h1_dp, align 8
+  %h1_fin_len = load i32, ptr %h1_lp, align 4
+  %h1_len_ok = icmp eq i32 %h1_fin_len, 26384
+  br i1 %h1_len_ok, label %h1_chk_loop, label %h1_rec
+h1_chk_loop:
+  %h1_idx = phi i32 [ 0, %h1_interior ], [ %h1_idx1, %h1_chk_step ]
+  %h1_bad = phi i32 [ 0, %h1_interior ], [ %h1_bad1, %h1_chk_step ]
+  %h1_done = icmp sge i32 %h1_idx, 26384
+  br i1 %h1_done, label %h1_rec, label %h1_chk_step
+h1_chk_step:
+  %h1_i64 = zext i32 %h1_idx to i64
+  %h1_cp = getelementptr i8, ptr %h1_fin_data, i64 %h1_i64
+  %h1_got = load i8, ptr %h1_cp, align 1
+  %h1_in_tail = icmp sge i32 %h1_idx, 16384
+  %h1_sh = select i1 %h1_in_tail, i32 2, i32 0
+  %h1_adj = add i32 %h1_idx, %h1_sh
+  %h1_mod = and i32 %h1_adj, 3
+  %h1_exp32 = add i32 %h1_mod, 65 ; 'A'..'D'
+  %h1_exp = trunc i32 %h1_exp32 to i8
+  %h1_mis = icmp ne i8 %h1_got, %h1_exp
+  %h1_misi = zext i1 %h1_mis to i32
+  %h1_bad1 = or i32 %h1_bad, %h1_misi
+  %h1_idx1 = add i32 %h1_idx, 1
+  br label %h1_chk_loop
+h1_rec:
+  %h1_mism = phi i32 [ 1, %h1_interior ], [ %h1_bad, %h1_chk_loop ]
+  call void @lml_buf_free(ptr %sbuf_h1)
+  %h1_c1 = icmp ne i32 %h1_ok_n, 0
+  %h1_c2 = icmp ne i32 %h1_ri, 0
+  %h1_c3 = icmp eq i32 %h1_mism, 0
+  %h1_ca = and i1 %h1_c1, %h1_c2
+  %h1_ok = and i1 %h1_ca, %h1_c3
+  %h1_oki = zext i1 %h1_ok to i32
+  call void @lml_test_record(ptr @t_core_self, i32 %h1_oki)
+
+  ; STD1-M1 + STD1-M5 + STD1-L3 regressions: null-pointer safe returns, wstr_from_u32(cap=1), fmt_f64 [1e12, 2^64)
+  %g_u8w = call i32 @lml_utf8_to_utf16_buf(ptr @d_val, i32 3, ptr null, i32 16)
+  %g_wu8 = call i32 @lml_utf16_to_utf8_buf(ptr %wbuf, i32 4, ptr null, i32 16)
+  %g_sa = call i32 @lml_str_append(ptr null, i32 16, ptr @d_val)
+  %g_wa = call i32 @lml_wstr_append(ptr null, i32 16, ptr %wbuf)
+  %g_wac = call i32 @lml_wstr_append_ch(ptr null, i32 16, i16 65)
+  %g_tl1 = call i32 @lml_wstr_tolower_buf(ptr null, i32 4, ptr %wbuf, i32 16)
+  %g_tl2 = call i32 @lml_wstr_tolower_buf(ptr %wbuf, i32 4, ptr null, i32 16)
+  %g_fi1 = call i32 @lml_wstr_find_icase(ptr null, ptr null)
+  %g_fi2 = call i32 @lml_wstr_find_icase(ptr %wbuf, ptr null)
+  %g_fi3 = call i32 @lml_wstr_find_icase(ptr null, ptr %wbuf)
+  store i16 99, ptr %w1_l3, align 2
+  %g_u32_1 = call i32 @lml_wstr_from_u32(ptr %w1_l3, i32 1, i32 12345)
+  %g_w1_c0 = load i16, ptr %w1_l3, align 2
+  %g_u32_n = call i32 @lml_wstr_from_u32(ptr null, i32 8, i32 123)
+  call void @lml_buf_init(ptr %fbuf_l3)
+  call void @lml_fmt_f64(ptr %fbuf_l3, double 1000000000000.0, i32 2)
+  %fl3_p = getelementptr %struct.LmlByteBuf, ptr %fbuf_l3, i64 0, i32 0
+  %fl3_s1 = load ptr, ptr %fl3_p, align 8
+  %g_f1 = call i32 @lml_str_eq(ptr %fl3_s1, ptr @d_f64_e12_ex)
+  call void @lml_buf_free(ptr %fbuf_l3)
+  call void @lml_buf_init(ptr %fbuf_l3)
+  call void @lml_fmt_f64(ptr %fbuf_l3, double 1000000000000.5, i32 1)
+  %fl3_s2 = load ptr, ptr %fl3_p, align 8
+  %g_f2 = call i32 @lml_str_eq(ptr %fl3_s2, ptr @d_f64_e12h_ex)
+  call void @lml_buf_free(ptr %fbuf_l3)
+  %gc1 = icmp eq i32 %g_u8w, 0
+  %gc2 = icmp eq i32 %g_wu8, 0
+  %gc3 = icmp eq i32 %g_sa, 0
+  %gc4 = icmp eq i32 %g_wa, 0
+  %gc5 = icmp eq i32 %g_wac, 0
+  %gc6 = icmp eq i32 %g_tl1, 0
+  %gc7 = icmp eq i32 %g_tl2, 0
+  %gc8 = icmp eq i32 %g_fi1, -1
+  %gc9 = icmp eq i32 %g_fi2, -1
+  %gc10 = icmp eq i32 %g_fi3, -1
+  %gc11 = icmp eq i32 %g_u32_1, 0
+  %gc12 = icmp eq i16 %g_w1_c0, 0
+  %gc13 = icmp eq i32 %g_u32_n, 0
+  %gc14 = icmp ne i32 %g_f1, 0
+  %gc15 = icmp ne i32 %g_f2, 0
+  %ga1 = and i1 %gc1, %gc2
+  %ga2 = and i1 %gc3, %gc4
+  %ga3 = and i1 %gc5, %gc6
+  %ga4 = and i1 %gc7, %gc8
+  %ga5 = and i1 %gc9, %gc10
+  %ga6 = and i1 %gc11, %gc12
+  %ga7 = and i1 %gc13, %gc14
+  %gb1 = and i1 %ga1, %ga2
+  %gb2 = and i1 %ga3, %ga4
+  %gb3 = and i1 %ga5, %ga6
+  %gb4 = and i1 %ga7, %gc15
+  %gd1 = and i1 %gb1, %gb2
+  %gd2 = and i1 %gb3, %gb4
+  %gok = and i1 %gd1, %gd2
+  %goki = zext i1 %gok to i32
+  call void @lml_test_record(ptr @t_core_grd, i32 %goki)
   ret void
 }
 
@@ -539,6 +676,8 @@ entry:
   %cfg = alloca [1024 x i8], align 1
   %run = alloca [1024 x i8], align 1
   %exe = alloca [1024 x i8], align 1
+  %exe_sm = alloca [16 x i8], align 1
+  %exe_ex = alloca [1024 x i8], align 1
   %base = alloca [1024 x i8], align 1
   %dir = alloca [1024 x i8], align 1
   %fa = alloca [1024 x i8], align 1
@@ -563,6 +702,37 @@ entry:
   %dok = and i1 %da, %db
   %doki = zext i1 %dok to i32
   call void @lml_test_record(ptr @t_fs_dirs, i32 %doki)
+
+  ; STD1-M2 regression: lml_fs_exe_path rejects small / exact-without-NUL caps cleanly
+  store i8 88, ptr %exe_sm, align 1
+  %re_sm = call i32 @lml_fs_exe_path(ptr %exe_sm, i32 4)
+  %sm_c0 = load i8, ptr %exe_sm, align 1
+  %re_c1 = call i32 @lml_fs_exe_path(ptr %exe_sm, i32 1)
+  %re_nl = call i32 @lml_fs_exe_path(ptr null, i32 1024)
+  %ex_len = call i32 @lml_str_len(ptr %exe)
+  store i8 89, ptr %exe_ex, align 1
+  %re_exact_no = call i32 @lml_fs_exe_path(ptr %exe_ex, i32 %ex_len)
+  %ex_no_c0 = load i8, ptr %exe_ex, align 1
+  %ex_cap_ok = add i32 %ex_len, 1
+  %re_exact_ok = call i32 @lml_fs_exe_path(ptr %exe_ex, i32 %ex_cap_ok)
+  %ex_match = call i32 @lml_str_eq(ptr %exe_ex, ptr %exe)
+  %m2_1 = icmp eq i32 %re_sm, 0
+  %m2_2 = icmp eq i8 %sm_c0, 0
+  %m2_3 = icmp eq i32 %re_c1, 0
+  %m2_4 = icmp eq i32 %re_nl, 0
+  %m2_5 = icmp eq i32 %re_exact_no, 0
+  %m2_6 = icmp eq i8 %ex_no_c0, 0
+  %m2_7 = icmp ne i32 %re_exact_ok, 0
+  %m2_8 = icmp ne i32 %ex_match, 0
+  %m2a = and i1 %m2_1, %m2_2
+  %m2b = and i1 %m2_3, %m2_4
+  %m2c = and i1 %m2_5, %m2_6
+  %m2d = and i1 %m2_7, %m2_8
+  %m2e = and i1 %m2a, %m2b
+  %m2f = and i1 %m2c, %m2d
+  %m2ok = and i1 %m2e, %m2f
+  %m2oki = zext i1 %m2ok to i32
+  call void @lml_test_record(ptr @t_fs_exe, i32 %m2oki)
 
   %b0 = call i32 @lml_str_copy(ptr %base, i32 1024, ptr %run)
   %b1 = call i32 @lml_str_append(ptr %base, i32 1024, ptr @d_fs_base)

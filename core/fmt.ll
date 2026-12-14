@@ -609,16 +609,10 @@ format_fixed:
   %p64 = zext i32 %prec to i64
   %sp = getelementptr [23 x double], ptr @g_pow10, i64 0, i64 %p64
   %scale = load double, ptr %sp, align 8
-  %big = fcmp oge double %av, 1000000000000.0
-  br i1 %big, label %emit_big, label %do_round
-emit_big:
-  ; Guard against fptoui UB for values >= 2^64 (1.8446744073709552e19)
+  ; Guard against fptoui UB for values >= 2^64 (1.8446744073709552e19);
+  ; all doubles in [0, 2^64) format consistently in fixed-point honoring %prec.
   %huge = fcmp oge double %av, 0x43F0000000000000
-  br i1 %huge, label %emit_sci, label %emit_big_u64
-emit_big_u64:
-  %ip_b = fptoui double %av to i64
-  call void @lml_fmt_u64(ptr %buf, i64 %ip_b)
-  ret void
+  br i1 %huge, label %emit_sci, label %do_round
 emit_sci:
   %p22 = getelementptr [23 x double], ptr @g_pow10, i64 0, i64 22
   %e22 = load double, ptr %p22, align 8
@@ -661,7 +655,7 @@ sci_done:
   %se_fin = select i1 %sov10, i64 %se_inc, i64 %se
   br label %emit_digits
 do_round:
-  ; 0.0 <= av < 1e12 here, so trunc/floor is exact via fptoui -> uitofp
+  ; 0.0 <= av < 2^64 here, so fptoui -> uitofp is exact for all doubles in range
   %ip_fl = fptoui double %av to i64
   %fl = uitofp i64 %ip_fl to double
   %frac = fsub double %av, %fl

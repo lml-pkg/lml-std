@@ -113,6 +113,7 @@ declare i32 @lml_fs_close(i64 %fd)
 
 ## Thread Pool Concurrency Contract (`lml/thread`)
 
+- **Zero-libc / no-`CLONE_SETTLS` constraint**: `@lml_thread_spawn` invokes Linux `clone(2)` directly with `CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID` and **without `CLONE_SETTLS`** (`tls = 0`, no per-thread `%fs` base or glibc TCB). Spawned threads and thread-pool worker callbacks must execute zero-libc / pure-IR code only and must not call glibc/CRT/OpenSSL routines that access `%fs`-relative TLS (`errno`, `pthread_*`, thread-local `malloc`, `%fs:0x28` stack canary, `_Thread_local`).
 - `@lml_parallel_for` / `@lml_parallel_for_2d` use unsigned offset arithmetic (`total = (u64)end - (u64)start`) and `i64` 2D tile coordinates to prevent signed overflow near `INT64_MAX` / `INT32_MAX`.
 - Nested `@lml_parallel_for` calls from worker threads preserve the calling worker's `thread_id` (`1..N-1`); nested calls from the active outer caller preserve `thread_id = 0`.
 - Concurrent calls from distinct external OS threads serialize cleanly via the pool futex mutex so `thread_id = 0` is never shared concurrently.

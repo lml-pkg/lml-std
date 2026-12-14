@@ -27,6 +27,7 @@ declare i32 @lml_parallel_num_threads()
 declare void @lml_parallel_for(i64, i64, i64, ptr, ptr)
 declare void @lml_parallel_for_2d(i32, i32, i32, i32, ptr, ptr)
 declare i64 @lml_sys1(i32, i64)
+declare i64 @lml_sys5(i32, i64, i64, i64, i64, i64)
 declare void @lml_buf_init(ptr)
 declare void @lml_buf_free(ptr)
 declare i32 @lml_str_copy(ptr, i32, ptr)
@@ -39,6 +40,11 @@ declare i32 @lml_fs_exists(ptr)
 declare i32 @lml_fs_remove(ptr)
 declare i32 @lml_fs_read_file(ptr, ptr, i32, ptr)
 declare i32 @lml_fs_write_file_atomic(ptr, ptr, i32, i32, ptr)
+declare i64 @lml_fs_open(ptr, i32, i32)
+declare i64 @lml_fs_read(i64, ptr, i64)
+declare i64 @lml_fs_write(i64, ptr, i64)
+declare i64 @lml_fs_seek(i64, i64, i32)
+declare i32 @lml_fs_close(i64)
 
 %struct.LmlByteBuf = type { ptr, i32, i32 }
 
@@ -49,8 +55,16 @@ declare i32 @lml_fs_write_file_atomic(ptr, ptr, i32, i32, ptr)
 @t_thr_h2 = private unnamed_addr constant [25 x i8] c"thread/h2_nested_and_ext\00", align 1
 @t_thr_l1 = private unnamed_addr constant [27 x i8] c"thread/l1_yield_reinit_sys\00", align 1
 @t_fs_h1 = private unnamed_addr constant [23 x i8] c"fs/h1_symlink_longpath\00", align 1
+@t_fs_h2 = private unnamed_addr constant [23 x i8] c"fs/std1_h2_fd64_reject\00", align 1
+@t_fs_h3 = private unnamed_addr constant [25 x i8] c"fs/std1_h3_umask_respect\00", align 1
+@t_thr_m5 = private unnamed_addr constant [27 x i8] c"thread/std1_m5_null_guards\00", align 1
 
 @s_h1_dir = private unnamed_addr constant [13 x i8] c"/lml_h1_test\00", align 1
+@s_h2_f = private unnamed_addr constant [17 x i8] c"/lml_std1_h2.bin\00", align 1
+@s_h3_u = private unnamed_addr constant [17 x i8] c"/lml_std1_h3u.dt\00", align 1
+@s_h3_m = private unnamed_addr constant [17 x i8] c"/lml_std1_h3m.dt\00", align 1
+@s_h2_hi = private unnamed_addr constant [6 x i8] c"HELLO\00", align 1
+@s_h2_bad = private unnamed_addr constant [4 x i8] c"BAD\00", align 1
 @s_h1_v = private unnamed_addr constant [7 x i8] c"/v.txt\00", align 1
 @s_h1_t = private unnamed_addr constant [7 x i8] c"/t.txt\00", align 1
 @s_h1_tl = private unnamed_addr constant [11 x i8] c"/t.txt.tmp\00", align 1
@@ -343,6 +357,146 @@ fin:
   ret void
 }
 
+define internal void @test_linux_std1_regress() nounwind {
+entry:
+  %run = alloca [256 x i8], align 1
+  %f_h2 = alloca [320 x i8], align 1
+  %f_h3u = alloca [320 x i8], align 1
+  %f_h3m = alloca [320 x i8], align 1
+  %rbuf = alloca [16 x i8], align 1
+  %stx1 = alloca [256 x i8], align 8
+  %stx2 = alloca [256 x i8], align 8
+  %err = alloca i32, align 4
+  %th_z = alloca %struct.LmlThread, align 8
+
+  %rr = call i32 @lml_fs_user_runtime_dir(ptr %run, i32 256)
+
+  ; STD1-H2: Reject 64-bit fd > INT32_MAX (e.g. 0x100000000 | live_fd) without touching live_fd
+  %c20 = call i32 @lml_str_copy(ptr %f_h2, i32 320, ptr %run)
+  %c21 = call i32 @lml_str_append(ptr %f_h2, i32 320, ptr @s_h2_f)
+  %rm2_pre = call i32 @lml_fs_remove(ptr %f_h2)
+  %fd = call i64 @lml_fs_open(ptr %f_h2, i32 2, i32 384)
+  %nw0 = call i64 @lml_fs_write(i64 %fd, ptr @s_h2_hi, i64 5)
+  %bad_fd = or i64 %fd, 4294967296
+  %r_rd = call i64 @lml_fs_read(i64 %bad_fd, ptr %rbuf, i64 4)
+  %r_wr = call i64 @lml_fs_write(i64 %bad_fd, ptr @s_h2_bad, i64 3)
+  %r_sk = call i64 @lml_fs_seek(i64 %bad_fd, i64 0, i32 0)
+  %r_cl = call i32 @lml_fs_close(i64 %bad_fd)
+  ; Live fd must still be open and contain untouched "HELLO"
+  %sk0 = call i64 @lml_fs_seek(i64 %fd, i64 0, i32 0)
+  %nr0 = call i64 @lml_fs_read(i64 %fd, ptr %rbuf, i64 5)
+  %p5 = getelementptr [16 x i8], ptr %rbuf, i64 0, i64 5
+  store i8 0, ptr %p5, align 1
+  %cl0 = call i32 @lml_fs_close(i64 %fd)
+  %rm2 = call i32 @lml_fs_remove(ptr %f_h2)
+  %eq_hi = call i32 @lml_str_eq(ptr %rbuf, ptr @s_h2_hi)
+  %h2_1 = icmp sge i64 %fd, 0
+  %h2_2 = icmp eq i64 %nw0, 5
+  %h2_3 = icmp eq i64 %r_rd, -22
+  %h2_4 = icmp eq i64 %r_wr, -22
+  %h2_5 = icmp eq i64 %r_sk, -9
+  %h2_6 = icmp eq i32 %r_cl, -9
+  %h2_7 = icmp eq i64 %sk0, 0
+  %h2_8 = icmp eq i64 %nr0, 5
+  %h2_9 = icmp eq i32 %cl0, 0
+  %h2_10 = icmp ne i32 %eq_hi, 0
+  %h2a = and i1 %h2_1, %h2_2
+  %h2b = and i1 %h2_3, %h2_4
+  %h2c = and i1 %h2_5, %h2_6
+  %h2d = and i1 %h2_7, %h2_8
+  %h2e = and i1 %h2_9, %h2_10
+  %h2f = and i1 %h2a, %h2b
+  %h2g = and i1 %h2c, %h2d
+  %h2h = and i1 %h2f, %h2g
+  %h2_ok = and i1 %h2h, %h2e
+  %h2_oki = zext i1 %h2_ok to i32
+  call void @lml_test_record(ptr @t_fs_h2, i32 %h2_oki)
+
+  ; STD1-H3: write_file_atomic respects umask 0077 when mode <= 0, honors explicit mode > 0
+  %c30 = call i32 @lml_str_copy(ptr %f_h3u, i32 320, ptr %run)
+  %c31 = call i32 @lml_str_append(ptr %f_h3u, i32 320, ptr @s_h3_u)
+  %c32 = call i32 @lml_str_copy(ptr %f_h3m, i32 320, ptr %run)
+  %c33 = call i32 @lml_str_append(ptr %f_h3m, i32 320, ptr @s_h3_m)
+  ; x86_64 umask(0077 = 63) syscall nr = 95
+  %old_um = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},~{rcx},~{r11},~{memory}"(i64 95, i64 63)
+  %wu = call i32 @lml_fs_write_file_atomic(ptr %f_h3u, ptr @s_h1_safe, i32 4, i32 0, ptr %err)
+  %wm = call i32 @lml_fs_write_file_atomic(ptr %f_h3m, ptr @s_h1_safe, i32 4, i32 420, ptr %err)
+  %rest_um = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},~{rcx},~{r11},~{memory}"(i64 95, i64 %old_um)
+  %ui = ptrtoint ptr %f_h3u to i64
+  %mi = ptrtoint ptr %f_h3m to i64
+  %s1i = ptrtoint ptr %stx1 to i64
+  %s2i = ptrtoint ptr %stx2 to i64
+  ; sys 19 = statx(AT_FDCWD=-100, path, 0, STATX_MODE=2, stx)
+  %sr1 = call i64 @lml_sys5(i32 19, i64 -100, i64 %ui, i64 0, i64 2, i64 %s1i)
+  %sr2 = call i64 @lml_sys5(i32 19, i64 -100, i64 %mi, i64 0, i64 2, i64 %s2i)
+  %mp1 = getelementptr i8, ptr %stx1, i64 28
+  %mp2 = getelementptr i8, ptr %stx2, i64 28
+  %m1_raw = load i16, ptr %mp1, align 2
+  %m2_raw = load i16, ptr %mp2, align 2
+  %m1_perm = and i16 %m1_raw, 511
+  %m2_perm = and i16 %m2_raw, 511
+  %rm3u = call i32 @lml_fs_remove(ptr %f_h3u)
+  %rm3m = call i32 @lml_fs_remove(ptr %f_h3m)
+  %h3_1 = icmp ne i32 %wu, 0
+  %h3_2 = icmp ne i32 %wm, 0
+  %h3_3 = icmp eq i64 %sr1, 0
+  %h3_4 = icmp eq i64 %sr2, 0
+  %h3_5 = icmp eq i16 %m1_perm, 384 ; 0600 (0644 & ~0077)
+  %h3_6 = icmp eq i16 %m2_perm, 420 ; 0644 (explicit mode > 0)
+  %h3a = and i1 %h3_1, %h3_2
+  %h3b = and i1 %h3_3, %h3_4
+  %h3c = and i1 %h3_5, %h3_6
+  %h3d = and i1 %h3a, %h3b
+  %h3_ok = and i1 %h3d, %h3c
+  %h3_oki = zext i1 %h3_ok to i32
+  call void @lml_test_record(ptr @t_fs_h3, i32 %h3_oki)
+
+  ; STD1-M5: lml_thread_spawn/join null guards + zeroing out_thread on early/mmap failure
+  %sp_no = call i32 @lml_thread_spawn(ptr null, ptr @worker_inc, ptr null, i64 0)
+  call void @lml_thread_join(ptr null)
+  %tf0 = getelementptr %struct.LmlThread, ptr %th_z, i64 0, i32 0
+  %tf1 = getelementptr %struct.LmlThread, ptr %th_z, i64 0, i32 1
+  %tf2 = getelementptr %struct.LmlThread, ptr %th_z, i64 0, i32 2
+  %tf3 = getelementptr %struct.LmlThread, ptr %th_z, i64 0, i32 3
+  store ptr inttoptr (i64 4660 to ptr), ptr %tf0, align 8
+  store i64 999, ptr %tf1, align 8
+  store i32 77, ptr %tf2, align 4
+  store i32 88, ptr %tf3, align 4
+  %sp_nf = call i32 @lml_thread_spawn(ptr %th_z, ptr null, ptr null, i64 0)
+  %z0 = load ptr, ptr %tf0, align 8
+  %z1 = load i64, ptr %tf1, align 8
+  %z2 = load i32, ptr %tf2, align 4
+  %z3 = load i32, ptr %tf3, align 4
+  call void @lml_thread_join(ptr %th_z)
+  ; Also verify huge stack_bytes failure leaves out_thread cleanly zeroed
+  store ptr inttoptr (i64 4660 to ptr), ptr %tf0, align 8
+  store i64 999, ptr %tf1, align 8
+  %sp_ovf = call i32 @lml_thread_spawn(ptr %th_z, ptr @worker_inc, ptr null, i64 9223372036854775807)
+  %z4 = load ptr, ptr %tf0, align 8
+  %z5 = load i64, ptr %tf1, align 8
+  call void @lml_thread_join(ptr %th_z)
+  %m5_1 = icmp eq i32 %sp_no, 0
+  %m5_2 = icmp eq i32 %sp_nf, 0
+  %m5_3 = icmp eq ptr %z0, null
+  %m5_4 = icmp eq i64 %z1, 0
+  %m5_5 = icmp eq i32 %z2, 0
+  %m5_6 = icmp eq i32 %z3, 0
+  %m5_7 = icmp eq i32 %sp_ovf, 0
+  %m5_8 = icmp eq ptr %z4, null
+  %m5_9 = icmp eq i64 %z5, 0
+  %m5a = and i1 %m5_1, %m5_2
+  %m5b = and i1 %m5_3, %m5_4
+  %m5c = and i1 %m5_5, %m5_6
+  %m5d = and i1 %m5_7, %m5_8
+  %m5e = and i1 %m5a, %m5b
+  %m5f = and i1 %m5c, %m5d
+  %m5g = and i1 %m5e, %m5f
+  %m5_ok = and i1 %m5g, %m5_9
+  %m5_oki = zext i1 %m5_ok to i32
+  call void @lml_test_record(ptr @t_thr_m5, i32 %m5_oki)
+  ret void
+}
+
 define dso_local void @test_linux_arch_extra() nounwind {
 entry:
   %th = alloca %struct.LmlThread, align 8
@@ -508,5 +662,6 @@ after_wait:
   %l1_i = zext i1 %l1_ok to i32
   call void @lml_test_record(ptr @t_thr_l1, i32 %l1_i)
   call void @test_linux_fs_h1()
+  call void @test_linux_std1_regress()
   ret void
 }
