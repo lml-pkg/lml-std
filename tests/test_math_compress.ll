@@ -60,6 +60,7 @@ declare float @llvm.fabs.f32(float)
 ; lml/compress
 declare i32 @lml_crc32(ptr, i64, i32)
 declare i32 @lml_adler32(ptr, i64)
+declare i32 @lml_inflate_raw(ptr, i64, ptr, i64, ptr)
 declare i32 @lml_zlib_compress(ptr, i64, ptr, i64, ptr)
 declare i32 @lml_zlib_decompress(ptr, i64, ptr, i64, ptr)
 declare i32 @lml_gzip_decompress(ptr, i64, ptr, ptr)
@@ -85,6 +86,7 @@ declare i32 @lml_json_skip_value(ptr, i32)
 @t_comp_chk = private unnamed_addr constant [21 x i8] c"compress/crc32_adler\00", align 1
 @t_comp_z = private unnamed_addr constant [25 x i8] c"compress/zlib_gzip_round\00", align 1
 @t_comp_std2 = private unnamed_addr constant [29 x i8] c"compress/std2_rfc1952_strict\00", align 1
+@t_comp_subtbl = private unnamed_addr constant [30 x i8] c"compress/inflate_11bit_subtbl\00", align 1
 @t_json_std2 = private unnamed_addr constant [28 x i8] c"json/std2_bounds_delim_cstr\00", align 1
 
 @s_num_i = private unnamed_addr constant [7 x i8] c"-42195\00", align 1
@@ -108,6 +110,12 @@ declare i32 @lml_json_skip_value(ptr, i32)
 @g_gz_rsv = private unnamed_addr constant [22 x i8] [i8 31, i8 -117, i8 8, i8 32, i8 0, i8 0, i8 0, i8 0, i8 0, i8 3, i8 -53, i8 -56, i8 4, i8 0, i8 -84, i8 42, i8 -109, i8 -40, i8 2, i8 0, i8 0, i8 0], align 1
 @g_gz_trail = private unnamed_addr constant [23 x i8] [i8 31, i8 -117, i8 8, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 3, i8 -53, i8 -56, i8 4, i8 0, i8 0, i8 -84, i8 42, i8 -109, i8 -40, i8 2, i8 0, i8 0, i8 0], align 1
 @g_gz_multi = private unnamed_addr constant [67 x i8] [i8 31, i8 -117, i8 8, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 3, i8 -53, i8 -56, i8 84, i8 0, i8 0, i8 -84, i8 -77, i8 -44, i8 54, i8 3, i8 0, i8 0, i8 0, i8 31, i8 -117, i8 8, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 3, i8 3, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 31, i8 -117, i8 8, i8 2, i8 0, i8 0, i8 0, i8 0, i8 0, i8 3, i8 -89, i8 119, i8 -53, i8 -49, i8 6, i8 0, i8 71, i8 -35, i8 -36, i8 121, i8 2, i8 0, i8 0, i8 0], align 1
+; 11-bit primary + 12..15-bit litlen/dist subtable + edge/invalid raw deflate vectors
+@g_raw_deep15 = private unnamed_addr constant [293 x i8] [i8 77, i8 -17, i8 -47, i8 -110, i8 36, i8 73, i8 -110, i8 36, i8 -53, i8 126, i8 27, i8 18, i8 -117, i8 -102, i8 71, i8 86, i8 -49, i8 -98, i8 -1, i8 -1, i8 -100, i8 -5, i8 122, i8 -111, i8 88, i8 -44, i8 60, i8 -78, i8 122, i8 -10, i8 -36, i8 11, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 80, i8 85, i8 85, i8 -75, i8 109, i8 -37, i8 -74, i8 109, i8 119, i8 119, i8 119, i8 119, i8 119, i8 119, i8 -17, i8 -67, i8 -9, i8 -34, i8 123, i8 -17, i8 -67, i8 -9, i8 125, i8 -33, i8 -9, i8 125, i8 -33, i8 -9, i8 125, i8 -33, i8 -9, i8 -5, i8 -3, i8 126, i8 -65, i8 -33, i8 -17, i8 -9, i8 -5, i8 -3, i8 126, i8 127, i8 127, i8 127, i8 127, i8 127, i8 127, i8 127, i8 127, i8 127, i8 127, i8 127, i8 127, i8 -1, i8 -2, i8 -3, i8 -5, i8 -9, i8 -17, i8 -33, i8 -65, i8 127, i8 -1, i8 -2, i8 -3, i8 -5, i8 -9, i8 -33, i8 127, i8 -1, i8 -3, i8 -9, i8 -33, i8 127, i8 -1, i8 -3, i8 -9, i8 -33, i8 127, i8 -1, i8 -3, i8 -9, i8 -65, i8 -1, i8 -3, i8 -17, i8 127, i8 -1, i8 -5, i8 -33, i8 -1, i8 -2, i8 -9, i8 -65, i8 -1, i8 -3, i8 -17, i8 127, i8 -1, i8 -9, i8 127, i8 -1, i8 -9, i8 127, i8 -1, i8 -9, i8 127, i8 -1, i8 -9, i8 127, i8 -1, i8 -9, i8 127, i8 -1, i8 -9, i8 127, i8 -1, i8 -17, i8 -1, i8 -3, i8 -65, i8 -1, i8 -9, i8 -1, i8 -2, i8 -33, i8 -1, i8 -5, i8 127, i8 -1, i8 -17, i8 -1, i8 -3, i8 -65, i8 -1, i8 -9, i8 -1, i8 -3, i8 127, i8 -1, i8 -33, i8 -1, i8 -9, i8 -1, i8 -3, i8 127, i8 -1, i8 -33, i8 -1, i8 -9, i8 -1, i8 -3, i8 127, i8 -1, i8 -33, i8 -1, i8 -9, i8 -1, i8 -9, i8 -1, i8 3, i8 -4, i8 127, i8 -1, i8 -1, i8 -1, i8 -1, i8 -62, i8 -1, i8 -9, i8 -1, i8 -9, i8 -1, i8 83, i8 -4, i8 127, i8 -1, i8 -1, i8 -1, i8 -1, i8 -57, i8 -1, i8 -9, i8 -1, i8 -9, i8 -1, i8 -93, i8 -4, i8 127, i8 -1, i8 -1, i8 -1, i8 -1, i8 -52, i8 -1, i8 -9, i8 -1, i8 -9, i8 -1, i8 -13, i8 -4, i8 127, i8 -1, i8 -1, i8 -1, i8 -1, i8 -47, i8 -1, i8 -9, i8 -1, i8 -9, i8 -1, i8 67, i8 -3, i8 127, i8 -1, i8 -1, i8 -1, i8 -1, i8 -42, i8 -1, i8 -9, i8 -1, i8 -9, i8 -1, i8 -109, i8 -3, i8 127, i8 -1, i8 -1, i8 -1, i8 -1, i8 -37, i8 -1, i8 -9, i8 -1, i8 3], align 1
+@g_raw_eob_only = private unnamed_addr constant [14 x i8] [i8 5, i8 -32, i8 -47, i8 -110, i8 36, i8 73, i8 -110, i8 36, i8 -53, i8 -2, i8 -1, i8 95, i8 35, i8 0], align 1
+@g_raw_bad_ll286 = private unnamed_addr constant [3 x i8] [i8 27, i8 3, i8 0], align 1
+@g_raw_bad_d30 = private unnamed_addr constant [4 x i8] [i8 115, i8 4, i8 62, i8 0], align 1
+@g_raw_incomp2 = private unnamed_addr constant [14 x i8] [i8 5, i8 -32, i8 -47, i8 -110, i8 36, i8 73, i8 -110, i8 36, i8 -53, i8 -2, i8 -1, i8 95, i8 19, i8 0], align 1
 ; STD2 json vectors
 @j_0p5 = private unnamed_addr constant [4 x i8] c"0.5\00", align 1
 @j_123abc = private unnamed_addr constant [7 x i8] c"123abc\00", align 1
@@ -602,11 +610,72 @@ after_mul:
   ret void
 }
 
+define internal void @test_inflate_11bit_subtbl() nounwind {
+entry:
+  %out_big = alloca [1024 x i8], align 8
+  %out_ex = alloca [518 x i8], align 8
+  %olen = alloca i64, align 8
+
+  ; 1. Deep 1..15-bit litlen + 1..15-bit dist dynamic stream via fast path (cap=1024 >= 518+336)
+  %ok_fast = call i32 @lml_inflate_raw(ptr @g_raw_deep15, i64 293, ptr %out_big, i64 1024, ptr %olen)
+  %len_fast = load i64, ptr %olen, align 8
+  %crc_fast = call i32 @lml_crc32(ptr %out_big, i64 518, i32 0)
+
+  ; 2. Same stream via exact-capacity slow-path tail (cap=518)
+  %ok_ex = call i32 @lml_inflate_raw(ptr @g_raw_deep15, i64 293, ptr %out_ex, i64 518, ptr %olen)
+  %len_ex = load i64, ptr %olen, align 8
+  %crc_ex = call i32 @lml_crc32(ptr %out_ex, i64 518, i32 0)
+
+  ; 3. Off-by-one capacity overflow and 1-byte input truncation must fail cleanly
+  %fail_cap = call i32 @lml_inflate_raw(ptr @g_raw_deep15, i64 293, ptr %out_ex, i64 517, ptr %olen)
+  %fail_tr = call i32 @lml_inflate_raw(ptr @g_raw_deep15, i64 292, ptr %out_big, i64 1024, ptr %olen)
+
+  ; 4. Single-symbol 1-bit EOB dynamic litlen + 0-symbol empty dist -> 0 bytes OK
+  %ok_eob = call i32 @lml_inflate_raw(ptr @g_raw_eob_only, i64 14, ptr %out_big, i64 1024, ptr %olen)
+  %len_eob = load i64, ptr %olen, align 8
+
+  ; 5. Invalid fixed symbols (litlen 286, dist 30) and incomplete tree (max_len=2) must fail
+  %fail_ll = call i32 @lml_inflate_raw(ptr @g_raw_bad_ll286, i64 3, ptr %out_big, i64 1024, ptr %olen)
+  %fail_d = call i32 @lml_inflate_raw(ptr @g_raw_bad_d30, i64 4, ptr %out_big, i64 1024, ptr %olen)
+  %fail_inc = call i32 @lml_inflate_raw(ptr @g_raw_incomp2, i64 14, ptr %out_big, i64 1024, ptr %olen)
+
+  %c0 = icmp eq i32 %ok_fast, 1
+  %c1 = icmp eq i64 %len_fast, 518
+  %c2 = icmp eq i32 %crc_fast, -1215555262
+  %c3 = icmp eq i32 %ok_ex, 1
+  %c4 = icmp eq i64 %len_ex, 518
+  %c5 = icmp eq i32 %crc_ex, -1215555262
+  %c6 = icmp eq i32 %fail_cap, 0
+  %c7 = icmp eq i32 %fail_tr, 0
+  %c8 = icmp eq i32 %ok_eob, 1
+  %c9 = icmp eq i64 %len_eob, 0
+  %c10 = icmp eq i32 %fail_ll, 0
+  %c11 = icmp eq i32 %fail_d, 0
+  %c12 = icmp eq i32 %fail_inc, 0
+
+  %a0 = and i1 %c0, %c1
+  %a1 = and i1 %c2, %c3
+  %a2 = and i1 %c4, %c5
+  %a3 = and i1 %c6, %c7
+  %a4 = and i1 %c8, %c9
+  %a5 = and i1 %c10, %c11
+  %b0 = and i1 %a0, %a1
+  %b1 = and i1 %a2, %a3
+  %b2 = and i1 %a4, %a5
+  %d0 = and i1 %b0, %b1
+  %d1 = and i1 %b2, %c12
+  %ok = and i1 %d0, %d1
+  %oki = zext i1 %ok to i32
+  call void @lml_test_record(ptr @t_comp_subtbl, i32 %oki)
+  ret void
+}
+
 define dso_local void @test_math_compress_all() nounwind {
 entry:
   call void @test_core_ext()
   call void @test_math()
   call void @test_compress()
   call void @test_std2_math_comp_json()
+  call void @test_inflate_11bit_subtbl()
   ret void
 }
