@@ -1,5 +1,5 @@
 ; lml/core (Windows arch-independent backend) -- MSVC _fltused sentinel,
-; ProcessHeap allocators, stdout/stderr, ExitProcess, and LCMapStringW case folding.
+; ProcessHeap allocators, stdout/stderr and ExitProcess.
 ; Arch-specific __chkstk & identity live in core_win_x64.ll / core_win_arm64.ll.
 
 ; MSVC floating-point sentinel required when linking with /NODEFAULTLIB
@@ -15,7 +15,6 @@ declare dllimport i32 @HeapFree(ptr, i32, ptr)
 declare dllimport ptr @GetStdHandle(i32)
 declare dllimport i32 @WriteFile(ptr, ptr, i32, ptr, ptr)
 declare dllimport void @ExitProcess(i32)
-declare dllimport i32 @LCMapStringW(i32, i32, ptr, i32, ptr, i32)
 
 ; ============================================================================
 ; Process Heap Allocators
@@ -123,28 +122,4 @@ define dso_local void @lml_exit(i32 %code) nounwind {
 entry:
   call void @ExitProcess(i32 %code)
   unreachable
-}
-
-; ============================================================================
-; Unicode Case Folding (LCMapStringW)
-; ============================================================================
-
-define dso_local i32 @lml_wstr_tolower_buf(ptr %src, i32 %len, ptr %dst, i32 %cap) nounwind {
-entry:
-  %bad1 = icmp sle i32 %len, 0
-  %bad2 = icmp sle i32 %cap, 0
-  %bad3 = icmp eq ptr %src, null
-  %bad4 = icmp eq ptr %dst, null
-  %ba = or i1 %bad1, %bad2
-  %bb = or i1 %bad3, %bad4
-  %bad = or i1 %ba, %bb
-  br i1 %bad, label %ret0, label %calc
-calc:
-  %gt = icmp sgt i32 %len, %cap
-  %cnt = select i1 %gt, i32 %cap, i32 %len
-  ; LOCALE_INVARIANT = 0x7F (127), LCMAP_LOWERCASE = 0x100 (256)
-  %n = call i32 @LCMapStringW(i32 127, i32 256, ptr %src, i32 %cnt, ptr %dst, i32 %cnt)
-  ret i32 %n
-ret0:
-  ret i32 0
 }

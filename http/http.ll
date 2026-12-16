@@ -26,7 +26,6 @@ declare dllimport i32 @WinHttpAddRequestHeaders(ptr, ptr, i32, i32)
 declare dllimport i32 @WinHttpSendRequest(ptr, ptr, i32, ptr, i32, i32, i64)
 declare dllimport i32 @WinHttpReceiveResponse(ptr, ptr)
 declare dllimport i32 @WinHttpQueryHeaders(ptr, i32, ptr, ptr, ptr, ptr)
-declare dllimport i32 @WinHttpQueryDataAvailable(ptr, ptr)
 declare dllimport i32 @WinHttpReadData(ptr, ptr, i32, ptr)
 declare dllimport i32 @WinHttpCloseHandle(ptr)
 
@@ -104,8 +103,8 @@ entry:
   ret void
 }
 
-; Opens an ephemeral WinHttpRef* (refcount = 1) for plain-HTTP requests with sess == null.
-define internal ptr @win_open_temp_session(ptr %user_agent_w, ptr captures(address_is_null) %out_h) nounwind {
+; Open a session with one reference. Save errors before any cleanup.
+define internal ptr @win_new_session(ptr %user_agent_w, ptr captures(address_is_null) %out_h, ptr captures(none) %err) nounwind {
 entry:
   %ua_null = icmp eq ptr %user_agent_w, null
   %ua = select i1 %ua_null, ptr @w_lml_default_ua, ptr %user_agent_w
@@ -119,10 +118,20 @@ open_def:
 setup:
   %s = phi ptr [ %s1, %entry ], [ %s2, %open_def ]
   %to = call i32 @WinHttpSetTimeouts(ptr %s, i32 8000, i32 8000, i32 30000, i32 30000)
+  %to_ok = icmp ne i32 %to, 0
+  br i1 %to_ok, label %allocate, label %fail_timeout
+fail_timeout:
+  %timeout_error = call i32 @GetLastError()
+  store i32 %timeout_error, ptr %err, align 4
+  br label %close
+allocate:
   %ref = call ptr @lml_alloc_zero(i64 16)
   %ref_ok = icmp ne ptr %ref, null
   br i1 %ref_ok, label %init_ref, label %fail_alloc
 fail_alloc:
+  store i32 8, ptr %err, align 4
+  br label %close
+close:
   %cl_a = call i32 @WinHttpCloseHandle(ptr %s)
   ret ptr null
 init_ref:
@@ -138,6 +147,8 @@ st_oh:
 ret_ref:
   ret ptr %ref
 ret_null:
+  %open_error = call i32 @GetLastError()
+  store i32 %open_error, ptr %err, align 4
   ret ptr null
 }
 
@@ -145,7 +156,7 @@ ret_null:
 ; Loads HINTERNET into *out_h (if non-null) BEFORE releasing @g_win_http_lock so
 ; @lml_http_session_get never dereferences WinHttpRef after unlock.
 ; When add_ref != 0, bumps the atomic refcount under the lock; caller releases via @win_ref_release().
-define internal ptr @win_session_acquire(ptr captures(address_is_null) %sess, ptr %user_agent_w, i32 %add_ref, ptr captures(address_is_null) %out_h) nounwind {
+define internal ptr @win_session_acquire(ptr captures(address_is_null) %sess, ptr %user_agent_w, i32 %add_ref, ptr captures(address_is_null) %out_h, ptr captures(none) %err) nounwind {
 entry:
   %s_null = icmp eq ptr %sess, null
   br i1 %s_null, label %ret_null, label %lock_read
@@ -176,31 +187,12 @@ unlock_ret_r0:
   ret ptr %r0
 unlock_create:
   call void @win_sess_unlock()
-  %ua_null = icmp eq ptr %user_agent_w, null
-  %ua = select i1 %ua_null, ptr @w_lml_default_ua, ptr %user_agent_w
-  ; WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY = 4
-  %s1 = call ptr @WinHttpOpen(ptr %ua, i32 4, ptr null, ptr null, i32 0)
-  %ok1 = icmp ne ptr %s1, null
-  br i1 %ok1, label %setup, label %open_def
-open_def:
-  ; WINHTTP_ACCESS_TYPE_DEFAULT_PROXY = 0
-  %s2 = call ptr @WinHttpOpen(ptr %ua, i32 0, ptr null, ptr null, i32 0)
-  %ok2 = icmp ne ptr %s2, null
-  br i1 %ok2, label %setup, label %ret_null
-setup:
-  %s = phi ptr [ %s1, %unlock_create ], [ %s2, %open_def ]
-  %to = call i32 @WinHttpSetTimeouts(ptr %s, i32 8000, i32 8000, i32 30000, i32 30000)
-  %ref = call ptr @lml_alloc_zero(i64 16)
+  %ref = call ptr @win_new_session(ptr %user_agent_w, ptr null, ptr %err)
   %ref_ok = icmp ne ptr %ref, null
-  br i1 %ref_ok, label %init_ref, label %fail_alloc
-fail_alloc:
-  %cl_a = call i32 @WinHttpCloseHandle(ptr %s)
-  ret ptr null
-init_ref:
-  %rhp = getelementptr %struct.WinHttpRef, ptr %ref, i64 0, i32 0
+  br i1 %ref_ok, label %install, label %ret_null
+install:
+  %s = load ptr, ptr %ref, align 8
   %rrcp = getelementptr %struct.WinHttpRef, ptr %ref, i64 0, i32 1
-  store ptr %s, ptr %rhp, align 8
-  store i32 1, ptr %rrcp, align 4
   call void @win_sess_lock()
   %r1 = load ptr, ptr %hp, align 8
   %still_null = icmp eq ptr %r1, null
@@ -251,9 +243,10 @@ ret_null:
 ; external use of the returned handle against @lml_http_session_close).
 define dso_local ptr @lml_http_session_get(ptr captures(address_is_null) %sess, ptr %user_agent_w) nounwind {
 entry:
+  %session_err = alloca i32, align 4
   %h_slot = alloca ptr, align 8
   store ptr null, ptr %h_slot, align 8
-  %ref = call ptr @win_session_acquire(ptr %sess, ptr %user_agent_w, i32 0, ptr %h_slot)
+  %ref = call ptr @win_session_acquire(ptr %sess, ptr %user_agent_w, i32 0, ptr %h_slot, ptr %session_err)
   %h = load ptr, ptr %h_slot, align 8
   ret ptr %h
 }
@@ -321,7 +314,46 @@ ret0:
   ret i32 0
 }
 
-; Validates origin-form UTF-16 path: non-null, starts with '/', all code units visible ASCII 0x21..0x7E.
+@method_connect = private constant [8 x i8] c"CONNECT\00"
+@method_trace = private constant [6 x i8] c"TRACE\00"
+@field_agent = private constant [11 x i8] c"user-agent\00"
+@field_upgrade = private constant [8 x i8] c"upgrade\00"
+@field_te = private constant [3 x i8] c"te\00"
+
+define internal i1 @method_is(ptr captures(none) %s, ptr captures(none) %method) nounwind memory(read) {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %next, %match ]
+  %p = getelementptr i16, ptr %s, i64 %i
+  %q = getelementptr i8, ptr %method, i64 %i
+  %c = load i16, ptr %p, align 2
+  %b = load i8, ptr %q, align 1
+  %ascii = zext i8 %b to i16
+  %same = icmp eq i16 %c, %ascii
+  br i1 %same, label %match, label %no
+match:
+  %done = icmp eq i8 %b, 0
+  %next = add i64 %i, 1
+  br i1 %done, label %yes, label %loop
+yes:
+  ret i1 true
+no:
+  ret i1 false
+}
+
+define internal i1 @is_hex(i16 %c) nounwind memory(none) {
+entry:
+  %d = sub i16 %c, 48
+  %digit = icmp ult i16 %d, 10
+  %lo = or i16 %c, 32
+  %a = sub i16 %lo, 97
+  %letter = icmp ult i16 %a, 6
+  %ok = or i1 %digit, %letter
+  ret i1 %ok
+}
+
+; Validates origin-form UTF-16 path: non-null, starts with '/', RFC 3986 pchar, slash and query.
 define internal i32 @win_valid_origin_path_w(ptr captures(address_is_null) %s) nounwind memory(read) {
 entry:
   %is_null = icmp eq ptr %s, null
@@ -337,12 +369,52 @@ loop:
   %end = icmp eq i16 %c, 0
   br i1 %end, label %ret1, label %chk
 chk:
-  %ge = icmp uge i16 %c, 33
-  %le = icmp ule i16 %c, 126
-  %ok = and i1 %ge, %le
-  br i1 %ok, label %next, label %ret0
+  ; The first '?' starts the query. Subsequent '?' and '/' are legal there.
+  %d = sub i16 %c, 48
+  %digit = icmp ult i16 %d, 10
+  %lo = or i16 %c, 32
+  %a = sub i16 %lo, 97
+  %letter = icmp ult i16 %a, 26
+  %alnum = or i1 %digit, %letter
+  br i1 %alnum, label %ordinary, label %punct
+punct:
+  switch i16 %c, label %ret0 [
+    i16 37, label %escape
+    i16 45, label %ordinary
+    i16 46, label %ordinary
+    i16 95, label %ordinary
+    i16 126, label %ordinary
+    i16 33, label %ordinary
+    i16 36, label %ordinary
+    i16 38, label %ordinary
+    i16 39, label %ordinary
+    i16 40, label %ordinary
+    i16 41, label %ordinary
+    i16 42, label %ordinary
+    i16 43, label %ordinary
+    i16 44, label %ordinary
+    i16 59, label %ordinary
+    i16 61, label %ordinary
+    i16 58, label %ordinary
+    i16 64, label %ordinary
+    i16 47, label %ordinary
+    i16 63, label %ordinary
+  ]
+escape:
+  %p1 = getelementptr i16, ptr %p, i64 1
+  %h1 = load i16, ptr %p1, align 2
+  %ok1 = call i1 @is_hex(i16 %h1)
+  br i1 %ok1, label %escape2, label %ret0
+escape2:
+  %p2 = getelementptr i16, ptr %p, i64 2
+  %h2 = load i16, ptr %p2, align 2
+  %ok2 = call i1 @is_hex(i16 %h2)
+  br i1 %ok2, label %next, label %ret0
+ordinary:
+  br label %next
 next:
-  %i1 = add i64 %i, 1
+  %step = phi i64 [ 1, %ordinary ], [ 3, %escape2 ]
+  %i1 = add i64 %i, %step
   br label %loop
 ret1:
   ret i32 1
@@ -350,115 +422,216 @@ ret0:
   ret i32 0
 }
 
-; Validates UTF-16 hostname / IPv4 / IPv6 literal (blocks @, /, whitespace, CTL, single-colon host:port smuggling).
-define internal i32 @win_valid_host_w(ptr captures(address_is_null) %s) nounwind memory(read) {
+; Classify before resolution. Numeric labels (including legacy 0x forms)
+; must pass strict IP parsing, never fall back to a DNS identity.
+; 0 invalid, 1 DNS, 4 IPv4, 16 IPv6. Brackets are IPv6-only.
+define internal i32 @host_kind(ptr captures(address_is_null) %s) nounwind memory(read) {
 entry:
-  %is_null = icmp eq ptr %s, null
-  br i1 %is_null, label %ret0, label %chk_first
-chk_first:
+  %null = icmp eq ptr %s, null
+  br i1 %null, label %bad, label %first
+first:
   %c0 = load i16, ptr %s, align 2
-  %empty = icmp eq i16 %c0, 0
-  br i1 %empty, label %ret0, label %chk_brack
-chk_brack:
-  %is_lb = icmp eq i16 %c0, 91 ; '['
-  br i1 %is_lb, label %v6_loop_init, label %scan_loop
-v6_loop_init:
-  br label %v6_loop
-v6_loop:
-  %vi = phi i64 [ 1, %v6_loop_init ], [ %vi1, %v6_step ]
-  %vcol = phi i32 [ 0, %v6_loop_init ], [ %vcol1, %v6_step ]
-  %vp = getelementptr i16, ptr %s, i64 %vi
-  %vc = load i16, ptr %vp, align 2
-  %is_rb = icmp eq i16 %vc, 93 ; ']'
-  br i1 %is_rb, label %v6_end, label %v6_chk
-v6_chk:
-  %is_d0 = icmp uge i16 %vc, 48
-  %is_d9 = icmp ule i16 %vc, 57
-  %is_dig = and i1 %is_d0, %is_d9
-  %is_a = icmp uge i16 %vc, 97
-  %is_f = icmp ule i16 %vc, 102
-  %is_lo = and i1 %is_a, %is_f
-  %is_A = icmp uge i16 %vc, 65
-  %is_F = icmp ule i16 %vc, 70
-  %is_up = and i1 %is_A, %is_F
-  %is_cl = icmp eq i16 %vc, 58 ; ':'
-  %is_dt = icmp eq i16 %vc, 46 ; '.'
-  %h0 = or i1 %is_dig, %is_lo
-  %h1 = or i1 %is_up, %is_cl
-  %h2 = or i1 %h0, %h1
-  %v_ok = or i1 %h2, %is_dt
-  br i1 %v_ok, label %v6_step, label %ret0
-v6_step:
-  %add_c = zext i1 %is_cl to i32
-  %vcol1 = add i32 %vcol, %add_c
-  %vi1 = add i64 %vi, 1
-  br label %v6_loop
-v6_end:
-  %after_rb = add i64 %vi, 1
-  %ap = getelementptr i16, ptr %s, i64 %after_rb
-  %ac = load i16, ptr %ap, align 2
-  %end_nul = icmp eq i16 %ac, 0
-  %has_2col = icmp sge i32 %vcol, 2
-  %v6_good = and i1 %end_nul, %has_2col
-  br i1 %v6_good, label %ret1, label %ret0
-
-scan_loop:
-  %i = phi i64 [ 0, %chk_brack ], [ %i1, %scan_step ]
-  %col_cnt = phi i32 [ 0, %chk_brack ], [ %col_cnt1, %scan_step ]
-  %non_v6 = phi i1 [ false, %chk_brack ], [ %non_v6_1, %scan_step ]
-  %p = getelementptr i16, ptr %s, i64 %i
+  %bracket = icmp eq i16 %c0, 91
+  br i1 %bracket, label %v6, label %label_start
+label_start:
+  %start = phi ptr [ %s, %first ], [ %following, %more ]
+  %numeric = phi i1 [ true, %first ], [ %still_numeric, %more ]
+  %lead = load i16, ptr %start, align 2
+  %zero = icmp eq i16 %lead, 48
+  br i1 %zero, label %prefix, label %scan
+prefix:
+  %p1 = getelementptr i16, ptr %start, i64 1
+  %second = load i16, ptr %p1, align 2
+  %lower = or i16 %second, 32
+  %hex = icmp eq i16 %lower, 120
+  br label %scan
+scan:
+  %base16 = phi i1 [ false, %label_start ], [ %hex, %prefix ]
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %scan ], [ %inc, %advance ]
+  %still_numeric = phi i1 [ %numeric, %scan ], [ %num_next, %advance ]
+  %p = getelementptr i16, ptr %start, i64 %i
   %c = load i16, ptr %p, align 2
   %end = icmp eq i16 %c, 0
-  br i1 %end, label %scan_done, label %scan_chk
-scan_chk:
-  %sd0 = icmp uge i16 %c, 48
-  %sd9 = icmp ule i16 %c, 57
-  %s_dig = and i1 %sd0, %sd9
-  %sla = icmp uge i16 %c, 97
-  %slz = icmp ule i16 %c, 122
-  %s_lo = and i1 %sla, %slz
-  %sua = icmp uge i16 %c, 65
-  %suz = icmp ule i16 %c, 90
-  %s_up = and i1 %sua, %suz
-  %s_dt = icmp eq i16 %c, 46 ; '.'
-  %s_hy = icmp eq i16 %c, 45 ; '-'
-  %s_us = icmp eq i16 %c, 95 ; '_'
-  %s_cl = icmp eq i16 %c, 58 ; ':'
-  %a0 = or i1 %s_dig, %s_lo
-  %a1 = or i1 %s_up, %s_dt
-  %a2 = or i1 %s_hy, %s_us
-  %a01 = or i1 %a0, %a1
-  %a23 = or i1 %a2, %s_cl
-  %c_ok = or i1 %a01, %a23
-  br i1 %c_ok, label %scan_step, label %ret0
-scan_step:
-  %slf = icmp ule i16 %c, 102
-  %s_hex_lo = and i1 %sla, %slf
-  %suf = icmp ule i16 %c, 70
-  %s_hex_up = and i1 %sua, %suf
-  %is_v6_0 = or i1 %s_dig, %s_hex_lo
-  %is_v6_1 = or i1 %s_hex_up, %s_cl
-  %is_v6_2 = or i1 %is_v6_0, %is_v6_1
-  %is_v6_ch = or i1 %is_v6_2, %s_dt
-  %not_v6 = xor i1 %is_v6_ch, true
-  %non_v6_1 = or i1 %non_v6, %not_v6
-  %c_inc = zext i1 %s_cl to i32
-  %col_cnt1 = add i32 %col_cnt, %c_inc
-  %i1 = add i64 %i, 1
-  br label %scan_loop
-scan_done:
-  %has_col = icmp sgt i32 %col_cnt, 0
-  br i1 %has_col, label %chk_bare_v6, label %ret1
-chk_bare_v6:
-  ; If host contains ':', require valid bare IPv6 literal (>= 2 colons and only hex/:/.)
-  %ge2 = icmp sge i32 %col_cnt, 2
-  %all_v6 = xor i1 %non_v6, true
-  %bv6_ok = and i1 %ge2, %all_v6
-  br i1 %bv6_ok, label %ret1, label %ret0
-ret1:
+  %dot = icmp eq i16 %c, 46
+  %stop = or i1 %end, %dot
+  br i1 %stop, label %label_end, label %character
+character:
+  %colon = icmp eq i16 %c, 58
+  br i1 %colon, label %v6, label %check
+check:
+  %d = sub i16 %c, 48
+  %digit = icmp ult i16 %d, 10
+  %lo = or i16 %c, 32
+  %a = sub i16 %lo, 97
+  %letter = icmp ult i16 %a, 26
+  %dash = icmp eq i16 %c, 45
+  %under = icmp eq i16 %c, 95
+  %a1 = or i1 %digit, %letter
+  %a2 = or i1 %dash, %under
+  %ok = or i1 %a1, %a2
+  br i1 %ok, label %advance, label %bad
+advance:
+  %prefix_pos = icmp ult i64 %i, 2
+  %hex_digit = call i1 @is_hex(i16 %c)
+  %hex_ok = or i1 %prefix_pos, %hex_digit
+  %num = select i1 %base16, i1 %hex_ok, i1 %digit
+  %num_next = and i1 %still_numeric, %num
+  %inc = add i64 %i, 1
+  br label %loop
+label_end:
+  %empty = icmp eq i64 %i, 0
+  br i1 %empty, label %bad, label %separator
+separator:
+  br i1 %end, label %classify, label %more
+more:
+  %following = getelementptr i16, ptr %p, i64 1
+  %after = load i16, ptr %following, align 2
+  %root = icmp eq i16 %after, 0
+  br i1 %root, label %classify, label %label_start
+classify:
+  br i1 %still_numeric, label %v4, label %dns
+dns:
   ret i32 1
-ret0:
+bad:
   ret i32 0
+v4:
+  %ip4 = call i1 @win_ipv4(ptr %s, i16 0)
+  %kind4 = select i1 %ip4, i32 4, i32 0
+  ret i32 %kind4
+v6:
+  %ip6 = call i1 @win_ipv6(ptr %s, i1 %bracket)
+  %kind6 = select i1 %ip6, i32 16, i32 0
+  ret i32 %kind6
+}
+
+; Four decimal octets, no leading zeroes. The terminator may be ']'.
+define internal i1 @win_ipv4(ptr captures(none) %s, i16 %term) nounwind memory(read) {
+entry:
+  br label %group
+group:
+  %p = phi ptr [ %s, %entry ], [ %next, %dot ]
+  %n = phi i32 [ 1, %entry ], [ %n1, %dot ]
+  br label %digit
+digit:
+  %i = phi i64 [ 0, %group ], [ %i1, %step ]
+  %acc = phi i32 [ 0, %group ], [ %val, %step ]
+  %q = getelementptr i16, ptr %p, i64 %i
+  %c = load i16, ptr %q, align 2
+  %d = sub i16 %c, 48
+  %num = icmp ult i16 %d, 10
+  %first = icmp eq i64 %i, 0
+  br i1 %num, label %decimal, label %end
+decimal:
+  %nz = icmp ne i32 %acc, 0
+  %canonical = or i1 %first, %nz
+  %ten = mul i32 %acc, 10
+  %ext = zext i16 %d to i32
+  %val = add i32 %ten, %ext
+  %fits = icmp ule i32 %val, 255
+  %ok = and i1 %canonical, %fits
+  br i1 %ok, label %step, label %bad
+step:
+  %i1 = add i64 %i, 1
+  br label %digit
+end:
+  br i1 %first, label %bad, label %separator
+separator:
+  %last = icmp eq i32 %n, 4
+  br i1 %last, label %finish, label %dot
+dot:
+  %sep = icmp eq i16 %c, 46
+  %n1 = add i32 %n, 1
+  %next = getelementptr i16, ptr %q, i64 1
+  br i1 %sep, label %group, label %bad
+finish:
+  %done = icmp eq i16 %c, %term
+  ret i1 %done
+bad:
+  ret i1 false
+}
+
+; Count 16-bit groups. A single '::' must elide at least one group.
+define internal i1 @win_ipv6(ptr captures(none) %s, i1 %bracket) nounwind memory(read) {
+entry:
+  %skip = zext i1 %bracket to i64
+  %start = getelementptr i16, ptr %s, i64 %skip
+  %term = select i1 %bracket, i16 93, i16 0
+  %first = load i16, ptr %start, align 2
+  %leading = icmp eq i16 %first, 58
+  br i1 %leading, label %colon, label %group
+colon:
+  %mark = phi ptr [ %start, %entry ], [ %q, %separator ]
+  %count = phi i32 [ 0, %entry ], [ %n1, %separator ]
+  %seen = phi i1 [ false, %entry ], [ %compressed, %separator ]
+  %next = getelementptr i16, ptr %mark, i64 1
+  %ch = load i16, ptr %next, align 2
+  %double = icmp eq i16 %ch, 58
+  br i1 %double, label %compress, label %single
+single:
+  %empty = icmp eq i32 %count, 0
+  br i1 %empty, label %bad, label %group
+compress:
+  br i1 %seen, label %bad, label %after_double
+after_double:
+  %after = getelementptr i16, ptr %next, i64 1
+  %a = load i16, ptr %after, align 2
+  %trailing = icmp eq i16 %a, %term
+  br i1 %trailing, label %finish, label %group
+group:
+  %p = phi ptr [ %start, %entry ], [ %next, %single ], [ %after, %after_double ]
+  %n = phi i32 [ 0, %entry ], [ %count, %single ], [ %count, %after_double ]
+  %compressed = phi i1 [ false, %entry ], [ %seen, %single ], [ true, %after_double ]
+  %room = icmp ult i32 %n, 8
+  br i1 %room, label %digit, label %bad
+digit:
+  %i = phi i64 [ 0, %group ], [ %inc, %advance ]
+  %q = getelementptr i16, ptr %p, i64 %i
+  %c = load i16, ptr %q, align 2
+  %hex = call i1 @is_hex(i16 %c)
+  br i1 %hex, label %advance, label %end
+advance:
+  %inc = add i64 %i, 1
+  %fits = icmp ule i64 %inc, 4
+  br i1 %fits, label %digit, label %bad
+end:
+  %nonempty = icmp ne i64 %i, 0
+  br i1 %nonempty, label %check_tail, label %bad
+check_tail:
+  %dot = icmp eq i16 %c, 46
+  br i1 %dot, label %tail, label %check_end
+tail:
+  %valid = call i1 @win_ipv4(ptr %p, i16 %term)
+  %n2 = add i32 %n, 2
+  br i1 %valid, label %tail_end, label %bad
+tail_end:
+  %cursor = phi ptr [ %q, %tail ], [ %cursor1, %tail_end ]
+  %tc = load i16, ptr %cursor, align 2
+  %cursor1 = getelementptr i16, ptr %cursor, i64 1
+  %stop = icmp eq i16 %tc, %term
+  br i1 %stop, label %finish, label %tail_end
+check_end:
+  %n1 = add i32 %n, 1
+  %done = icmp eq i16 %c, %term
+  br i1 %done, label %finish, label %separator
+separator:
+  %sep = icmp eq i16 %c, 58
+  br i1 %sep, label %colon, label %bad
+finish:
+  %last = phi ptr [ %after, %after_double ], [ %cursor, %tail_end ], [ %q, %check_end ]
+  %total = phi i32 [ %count, %after_double ], [ %n2, %tail_end ], [ %n1, %check_end ]
+  %gap = phi i1 [ true, %after_double ], [ %compressed, %tail_end ], [ %compressed, %check_end ]
+  %full = icmp eq i32 %total, 8
+  %short = icmp ult i32 %total, 8
+  %groups_ok = select i1 %gap, i1 %short, i1 %full
+  %eop = getelementptr i16, ptr %last, i64 %skip
+  %e = load i16, ptr %eop, align 2
+  %nul = icmp eq i16 %e, 0
+  %ok = and i1 %groups_ok, %nul
+  ret i1 %ok
+bad:
+  ret i1 false
 }
 
 ; Validates optional single-line UTF-16 header value (blocks CR/LF and CTLs except HTAB).
@@ -481,7 +654,8 @@ chk:
   br i1 %ok, label %next, label %ret0
 next:
   %i1 = add i64 %i, 1
-  br label %loop
+  %bounded = icmp ule i64 %i1, 65536
+  br i1 %bounded, label %loop, label %ret0
 ret1:
   ret i32 1
 ret0:
@@ -521,7 +695,7 @@ ret0:
 
 ; Validates optional CRLF-delimited UTF-16 request headers ("Name: Value\r\n...").
 ; Rejects empty lines, bare \r/\n, CTLs, non-tchar/empty names, and caller-supplied
-; Host / Content-Length / Transfer-Encoding / Connection headers.
+; framing, connection, upgrade and User-Agent fields.
 define internal i32 @win_validate_headers_w(ptr captures(address_is_null) %hdrs) nounwind memory(read) {
 entry:
   %is_null = icmp eq ptr %hdrs, null
@@ -531,9 +705,12 @@ line_start:
   %p0 = getelementptr i16, ptr %hdrs, i64 %pos
   %c0 = load i16, ptr %p0, align 2
   %at_nul = icmp eq i16 %c0, 0
-  br i1 %at_nul, label %ret1, label %scan_name
+  br i1 %at_nul, label %ret1, label %name_limit
+name_limit:
+  %room = icmp ult i64 %pos, 65536
+  br i1 %room, label %scan_name, label %ret0
 scan_name:
-  %ni = phi i64 [ %pos, %line_start ], [ %ni1, %name_step ]
+  %ni = phi i64 [ %pos, %name_limit ], [ %ni1, %name_step ]
   %np = getelementptr i16, ptr %hdrs, i64 %ni
   %nc = load i16, ptr %np, align 2
   %is_col = icmp eq i16 %nc, 58 ; ':'
@@ -543,7 +720,8 @@ chk_name_ch:
   br i1 %nok, label %name_step, label %ret0
 name_step:
   %ni1 = add i64 %ni, 1
-  br label %scan_name
+  %name_ok = icmp ult i64 %ni1, 65536
+  br i1 %name_ok, label %scan_name, label %ret0
 got_colon:
   %nlen = sub i64 %ni, %pos
   %has_name = icmp sgt i64 %nlen, 0
@@ -555,7 +733,13 @@ chk_forbidden:
   %m_cn = call i32 @win_wslice_eq_icase(ptr %p0, i64 %nlen, ptr @s_win_hdr_conn, i64 10)
   %f01 = or i32 %m_host, %m_cl
   %f23 = or i32 %m_te, %m_cn
-  %forb = or i32 %f01, %f23
+  %m_agent = call i32 @win_wslice_eq_icase(ptr %p0, i64 %nlen, ptr @field_agent, i64 10)
+  %m_upgrade = call i32 @win_wslice_eq_icase(ptr %p0, i64 %nlen, ptr @field_upgrade, i64 7)
+  %m_short_te = call i32 @win_wslice_eq_icase(ptr %p0, i64 %nlen, ptr @field_te, i64 2)
+  %reserved = or i32 %f01, %f23
+  %hop = or i32 %m_upgrade, %m_short_te
+  %extra = or i32 %hop, %m_agent
+  %forb = or i32 %reserved, %extra
   %is_forb = icmp ne i32 %forb, 0
   br i1 %is_forb, label %ret0, label %scan_val_init
 scan_val_init:
@@ -578,7 +762,8 @@ chk_v_lf:
   br i1 %is_lf, label %after_crlf, label %ret0
 after_crlf:
   %next_line = add i64 %vi, 2
-  br label %line_start
+  %line_ok = icmp ule i64 %next_line, 65536
+  br i1 %line_ok, label %line_start, label %ret0
 chk_v_ch:
   %v_tab = icmp eq i16 %vc, 9
   %v_ge32 = icmp uge i16 %vc, 32
@@ -588,22 +773,70 @@ chk_v_ch:
   br i1 %v_ok, label %val_step, label %ret0
 val_step:
   %vi1 = add i64 %vi, 1
-  br label %scan_val
+  %value_ok = icmp ule i64 %vi1, 65536
+  br i1 %value_ok, label %scan_val, label %ret0
 ret1:
   ret i32 1
 ret0:
   ret i32 0
 }
 
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg)
+@w_agent_prefix = private constant [12 x i16] [i16 85, i16 115, i16 101, i16 114, i16 45, i16 65, i16 103, i16 101, i16 110, i16 116, i16 58, i16 32]
+
+; Override even a cached session's agent. Only this singleton uses ADD | REPLACE.
+define internal i32 @win_add_agent(ptr %req, ptr captures(address_is_null) %user_agent) nounwind {
+entry:
+  %null = icmp eq ptr %user_agent, null
+  %ua = select i1 %null, ptr @w_lml_default_ua, ptr %user_agent
+  %first = load i16, ptr %ua, align 2
+  %empty = icmp eq i16 %first, 0
+  %value = select i1 %empty, ptr @w_lml_default_ua, ptr %ua
+  br label %length
+length:
+  %n = phi i64 [ 0, %entry ], [ %next, %length ]
+  %p = getelementptr i16, ptr %value, i64 %n
+  %c = load i16, ptr %p, align 2
+  %next = add i64 %n, 1
+  %end = icmp eq i16 %c, 0
+  br i1 %end, label %allocate, label %length
+allocate:
+  %chars = add i64 %n, 12
+  %bytes = shl i64 %n, 1
+  %size = add i64 %bytes, 26
+  %buf = call ptr @lml_alloc_zero(i64 %size)
+  %oom = icmp eq ptr %buf, null
+  br i1 %oom, label %fail, label %add
+fail:
+  ret i32 8
+add:
+  call void @llvm.memcpy.p0.p0.i64(ptr %buf, ptr @w_agent_prefix, i64 24, i1 false)
+  %dst = getelementptr i16, ptr %buf, i64 12
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %value, i64 %bytes, i1 false)
+  %len = trunc i64 %chars to i32
+  %rc = call i32 @WinHttpAddRequestHeaders(ptr %req, ptr %buf, i32 %len, i32 -1610612736)
+  %ok = icmp ne i32 %rc, 0
+  br i1 %ok, label %free, label %error
+error:
+  %last = call i32 @GetLastError()
+  %missing = icmp eq i32 %last, 0
+  %le = select i1 %missing, i32 12004, i32 %last
+  br label %free
+free:
+  %code = phi i32 [ 0, %add ], [ %le, %error ]
+  call void @lml_free(ptr %buf)
+  ret i32 %code
+}
+
 ; Performs an HTTP or HTTPS request.
 ; - sess: LmlHttpSession* (required for HTTPS; optional null allowed for plain HTTP)
-; - user_agent_w: UTF-16 User-Agent (or null for default)
+; - user_agent_w: UTF-16 User-Agent (null or empty selects the default)
 ; - verb_w: UTF-16 HTTP verb ("GET", "POST", etc., RFC 9110 tchar token)
 ; - host_w: UTF-16 host name / IP literal
 ; - port: non-zero TCP port (e.g., 443 or 80)
 ; - secure: non-zero for HTTPS (WINHTTP_FLAG_SECURE)
 ; - path_w: UTF-16 origin-form request path + query (starting with "/")
-; - headers_w: optional UTF-16 CRLF-separated request headers (or null; Host/CL/TE/Connection rejected)
+; - headers_w: optional UTF-16 CRLF-separated custom fields (see README for reserved names)
 ; - req_body / req_len: optional request body bytes (null/0 if none; negative req_len or null with >0 rejected)
 ; - recv_timeout_ms: receive timeout in ms (if <= 0, defaults to 30000)
 ; - out_body: LmlByteBuf* to append response bytes into (64 MiB cap; rolled back on error)
@@ -615,7 +848,7 @@ define dso_local i32 @lml_http_request(ptr captures(address_is_null) %sess, ptr 
 entry:
   %st = alloca i32, align 4
   %st_sz = alloca i32, align 4
-  %avail = alloca i32, align 4
+  %session_err = alloca i32, align 4
   %read_n = alloca i32, align 4
   %redir_pol = alloca i32, align 4
   %h_slot = alloca ptr, align 8
@@ -643,7 +876,9 @@ validate_args:
   %bad_body = and i1 %pos_len, %null_body
   %null_ob = icmp eq ptr %out_body, null
   %v_verb = call i32 @win_valid_token_w(ptr %verb_w)
-  %v_host = call i32 @win_valid_host_w(ptr %host_w)
+  %kind = call i32 @host_kind(ptr %host_w)
+  %kind_ok = icmp ne i32 %kind, 0
+  %v_host = zext i1 %kind_ok to i32
   %v_path = call i32 @win_valid_origin_path_w(ptr %path_w)
   %v_ua = call i32 @win_valid_hdr_val_w(ptr %user_agent_w)
   %v_hdrs = call i32 @win_validate_headers_w(ptr %headers_w)
@@ -657,7 +892,13 @@ validate_args:
   %e2 = or i1 %null_ob, %bad_str
   %e01 = or i1 %e0, %e1
   %bad_arg = or i1 %e01, %e2
-  br i1 %bad_arg, label %fail_param, label %get_sess
+  br i1 %bad_arg, label %fail_param, label %check_method
+check_method:
+  %connect_method = call i1 @method_is(ptr %verb_w, ptr @method_connect)
+  %trace_method = call i1 @method_is(ptr %verb_w, ptr @method_trace)
+  %trace_body = and i1 %trace_method, %pos_len
+  %unsupported = or i1 %connect_method, %trace_body
+  br i1 %unsupported, label %fail_param, label %get_sess
 fail_param:
   br i1 %has_oe, label %st_param, label %ret0
 st_param:
@@ -669,10 +910,10 @@ get_sess:
   store ptr null, ptr %h_slot, align 8
   br i1 %null_s, label %get_temp_sess, label %get_shared_sess
 get_temp_sess:
-  %ref_tmp = call ptr @win_open_temp_session(ptr %user_agent_w, ptr %h_slot)
+  %ref_tmp = call ptr @win_new_session(ptr %user_agent_w, ptr %h_slot, ptr %session_err)
   br label %chk_sess
 get_shared_sess:
-  %ref_sh = call ptr @win_session_acquire(ptr %sess, ptr %user_agent_w, i32 1, ptr %h_slot)
+  %ref_sh = call ptr @win_session_acquire(ptr %sess, ptr %user_agent_w, i32 1, ptr %h_slot, ptr %session_err)
   br label %chk_sess
 chk_sess:
   %ref = phi ptr [ %ref_tmp, %get_temp_sess ], [ %ref_sh, %get_shared_sess ]
@@ -690,8 +931,8 @@ open_req:
   %r_ok = icmp ne ptr %req, null
   br i1 %r_ok, label %set_opts, label %fail_conn
 set_opts:
-  ; Disable automatic redirects: WINHTTP_OPTION_REDIRECT_POLICY(88) = WINHTTP_OPTION_REDIRECT_POLICY_NEVER(2)
-  store i32 2, ptr %redir_pol, align 4
+  ; Disable automatic redirects: WINHTTP_OPTION_REDIRECT_POLICY(88) = WINHTTP_OPTION_REDIRECT_POLICY_NEVER(0)
+  store i32 0, ptr %redir_pol, align 4
   %so_r = call i32 @WinHttpSetOption(ptr %req, i32 88, ptr %redir_pol, i32 4)
   %so_ok = icmp ne i32 %so_r, 0
   br i1 %so_ok, label %set_to, label %fail_req
@@ -699,17 +940,38 @@ set_to:
   %to_pos = icmp sgt i32 %recv_timeout_ms, 0
   %use_to = select i1 %to_pos, i32 %recv_timeout_ms, i32 30000
   %to_r = call i32 @WinHttpSetTimeouts(ptr %req, i32 8000, i32 8000, i32 15000, i32 %use_to)
+  %to_ok = icmp ne i32 %to_r, 0
+  br i1 %to_ok, label %agent, label %fail_req
+agent:
+  %ua_err = call i32 @win_add_agent(ptr %req, ptr %user_agent_w)
+  %ua_ok = icmp eq i32 %ua_err, 0
+  br i1 %ua_ok, label %check_headers, label %request_error
+check_headers:
   %has_hdr = icmp ne ptr %headers_w, null
-  br i1 %has_hdr, label %chk_hdr_ch, label %send_req
-chk_hdr_ch:
-  %hc0 = load i16, ptr %headers_w, align 2
-  %hdr_ne = icmp ne i16 %hc0, 0
-  br i1 %hdr_ne, label %add_hdr, label %send_req
+  br i1 %has_hdr, label %line, label %send_req
+line:
+  %start = phi ptr [ %headers_w, %check_headers ], [ %following, %advance ]
+  br label %scan
+scan:
+  %n = phi i32 [ 0, %line ], [ %n1, %scan ]
+  %p = getelementptr i16, ptr %start, i32 %n
+  %c = load i16, ptr %p, align 2
+  %end = icmp eq i16 %c, 0
+  %cr = icmp eq i16 %c, 13
+  %stop = or i1 %end, %cr
+  %n1 = add i32 %n, 1
+  br i1 %stop, label %line_end, label %scan
+line_end:
+  %empty = icmp eq i32 %n, 0
+  br i1 %empty, label %send_req, label %add_hdr
 add_hdr:
-  ; WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE = 0xA0000000 (-1610612736)
-  %ah = call i32 @WinHttpAddRequestHeaders(ptr %req, ptr %headers_w, i32 -1, i32 -1610612736)
+  ; ADD only. Keep repeated caller fields, excluding CRLF from the length.
+  %ah = call i32 @WinHttpAddRequestHeaders(ptr %req, ptr %start, i32 %n, i32 536870912)
   %ah_ok = icmp ne i32 %ah, 0
-  br i1 %ah_ok, label %send_req, label %fail_req
+  br i1 %ah_ok, label %advance, label %fail_req
+advance:
+  %following = getelementptr i16, ptr %p, i64 2
+  br i1 %end, label %send_req, label %line
 send_req:
   %send_ptr = select i1 %pos_len, ptr %req_body, ptr null
   %sr = call i32 @WinHttpSendRequest(ptr %req, ptr null, i32 0, ptr %send_ptr, i32 %req_len, i32 %req_len, i64 0)
@@ -728,19 +990,8 @@ query_st:
   %qh_ok = icmp ne i32 %qh, 0
   br i1 %qh_ok, label %read_loop, label %fail_req
 read_loop:
-  store i32 0, ptr %avail, align 4
-  %qa = call i32 @WinHttpQueryDataAvailable(ptr %req, ptr %avail)
-  %qa_ok = icmp ne i32 %qa, 0
-  br i1 %qa_ok, label %chk_avail, label %fail_req
-chk_avail:
-  %av = load i32, ptr %avail, align 4
-  %has_av = icmp ugt i32 %av, 0
-  br i1 %has_av, label %do_read, label %done_ok
-do_read:
-  %av_gt = icmp ugt i32 %av, 4096
-  %to_read = select i1 %av_gt, i32 4096, i32 %av
   store i32 0, ptr %read_n, align 4
-  %rd = call i32 @WinHttpReadData(ptr %req, ptr %chunk, i32 %to_read, ptr %read_n)
+  %rd = call i32 @WinHttpReadData(ptr %req, ptr %chunk, i32 4096, ptr %read_n)
   %rd_ok = icmp ne i32 %rd, 0
   br i1 %rd_ok, label %push_chunk, label %fail_req
 push_chunk:
@@ -778,7 +1029,10 @@ st_oom:
   store i32 8, ptr %out_win_err, align 4 ; ERROR_NOT_ENOUGH_MEMORY
   br label %cl_fr
 fail_req:
-  %le_r = call i32 @GetLastError()
+  %req_err = call i32 @GetLastError()
+  br label %request_error
+request_error:
+  %le_r = phi i32 [ %req_err, %fail_req ], [ %ua_err, %agent ]
   br i1 %has_oe, label %st_er, label %cl_fr
 st_er:
   store i32 %le_r, ptr %out_win_err, align 4
@@ -818,9 +1072,7 @@ st_ep:
   store i32 %le_p, ptr %out_win_err, align 4
   br label %ret0
 fail_le:
-  %le_s0 = call i32 @GetLastError()
-  %le_z = icmp eq i32 %le_s0, 0
-  %le_s = select i1 %le_z, i32 8, i32 %le_s0
+  %le_s = load i32, ptr %session_err, align 4
   br i1 %has_oe, label %st_es, label %ret0
 st_es:
   store i32 %le_s, ptr %out_win_err, align 4

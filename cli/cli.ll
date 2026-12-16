@@ -4,7 +4,8 @@
 
 declare i32 @lml_str_eq_icase(ptr, ptr)
 declare i32 @lml_parse_i64(ptr, ptr, ptr)
-declare i32 @lml_parse_f64(ptr, ptr, ptr)
+declare i32 @lml_parse_f32(ptr, ptr, ptr)
+declare i1 @llvm.is.fpclass.f32(float, i32 immarg)
 
 @s_cli_true = private unnamed_addr constant [5 x i8] c"true\00", align 1
 @s_cli_false = private unnamed_addr constant [6 x i8] c"false\00", align 1
@@ -129,7 +130,6 @@ from_next:
   %ok = icmp slt i32 %nxt, %argc
   br i1 %ok, label %take_next, label %err
 take_next:
-  store i32 %nxt, ptr %idx_p, align 4
   %n64 = sext i32 %nxt to i64
   %np = getelementptr ptr, ptr %argv, i64 %n64
   %v1 = load ptr, ptr %np, align 8
@@ -140,6 +140,7 @@ chk_v1:
   %v1_emp = icmp eq i8 %v1_c0, 0
   br i1 %v1_emp, label %err, label %store_v1
 store_v1:
+  store i32 %nxt, ptr %idx_p, align 4
   %has_o1 = icmp ne ptr %out_str, null
   br i1 %has_o1, label %st_o1, label %ret1
 st_o1:
@@ -160,7 +161,15 @@ entry:
   %s = alloca ptr, align 8
   %endp = alloca ptr, align 8
   %v64 = alloca i64, align 8
-  %r = call i32 @lml_cli_arg_str(i32 %argc, ptr %argv, ptr %idx_p, ptr %name, ptr %s)
+  %candidate = alloca i32, align 4
+  %no_index = icmp eq ptr %idx_p, null
+  br i1 %no_index, label %no, label %match
+no:
+  ret i32 0
+match:
+  %start = load i32, ptr %idx_p, align 4
+  store i32 %start, ptr %candidate, align 4
+  %r = call i32 @lml_cli_arg_str(i32 %argc, ptr %argv, ptr %candidate, ptr %name, ptr %s)
   %is1 = icmp eq i32 %r, 1
   br i1 %is1, label %parse, label %ret_r
 parse:
@@ -180,6 +189,8 @@ chk_rng:
   %in_i32 = and i1 %lo_ok, %hi_ok
   br i1 %in_i32, label %chk_out, label %err
 chk_out:
+  %index = load i32, ptr %candidate, align 4
+  store i32 %index, ptr %idx_p, align 4
   %has_o = icmp ne ptr %out_v, null
   br i1 %has_o, label %st, label %ret1
 st:
@@ -200,26 +211,37 @@ define dso_local i32 @lml_cli_arg_f32(i32 %argc, ptr captures(address_is_null) %
 entry:
   %s = alloca ptr, align 8
   %endp = alloca ptr, align 8
-  %vd = alloca double, align 8
-  %r = call i32 @lml_cli_arg_str(i32 %argc, ptr %argv, ptr %idx_p, ptr %name, ptr %s)
+  %value = alloca float, align 4
+  %candidate = alloca i32, align 4
+  %no_index = icmp eq ptr %idx_p, null
+  br i1 %no_index, label %no, label %match
+no:
+  ret i32 0
+match:
+  %start = load i32, ptr %idx_p, align 4
+  store i32 %start, ptr %candidate, align 4
+  %r = call i32 @lml_cli_arg_str(i32 %argc, ptr %argv, ptr %candidate, ptr %name, ptr %s)
   %is1 = icmp eq i32 %r, 1
   br i1 %is1, label %parse, label %ret_r
 parse:
   %sp = load ptr, ptr %s, align 8
-  %pok = call i32 @lml_parse_f64(ptr %sp, ptr %endp, ptr %vd)
+  %pok = call i32 @lml_parse_f32(ptr %sp, ptr %endp, ptr %value)
   %pgood = icmp ne i32 %pok, 0
   br i1 %pgood, label %chk_end, label %err
 chk_end:
   %ep = load ptr, ptr %endp, align 8
   %ec = load i8, ptr %ep, align 1
   %at_nul = icmp eq i8 %ec, 0
-  br i1 %at_nul, label %chk_out, label %err
+  %vf = load float, ptr %value, align 4
+  %finite = call i1 @llvm.is.fpclass.f32(float %vf, i32 504) ; normal, subnormal or zero
+  %valid = and i1 %at_nul, %finite
+  br i1 %valid, label %chk_out, label %err
 chk_out:
+  %index = load i32, ptr %candidate, align 4
+  store i32 %index, ptr %idx_p, align 4
   %has_o = icmp ne ptr %out_v, null
   br i1 %has_o, label %st, label %ret1
 st:
-  %vv = load double, ptr %vd, align 8
-  %vf = fptrunc double %vv to float
   store float %vf, ptr %out_v, align 4
   br label %ret1
 ret1:
@@ -342,7 +364,7 @@ fail:
 define dso_local i32 @lml_cli_parse_csv_f32s(ptr %s, ptr captures(address_is_null) %out_arr, i32 %n) nounwind {
 entry:
   %endp = alloca ptr, align 8
-  %vd = alloca double, align 8
+  %value = alloca float, align 4
   %b0 = icmp eq ptr %s, null
   %b1 = icmp eq ptr %out_arr, null
   %b2 = icmp sle i32 %n, 0
@@ -352,12 +374,14 @@ entry:
 loop:
   %i = phi i32 [ 0, %entry ], [ %i1, %next ]
   %cur = phi ptr [ %s, %entry ], [ %cur_n, %next ]
-  %ok = call i32 @lml_parse_f64(ptr %cur, ptr %endp, ptr %vd)
+  %ok = call i32 @lml_parse_f32(ptr %cur, ptr %endp, ptr %value)
   %good = icmp ne i32 %ok, 0
   br i1 %good, label %st, label %fail
 st:
-  %vv = load double, ptr %vd, align 8
-  %vf = fptrunc double %vv to float
+  %vf = load float, ptr %value, align 4
+  %finite = call i1 @llvm.is.fpclass.f32(float %vf, i32 504) ; normal, subnormal or zero
+  br i1 %finite, label %st_val, label %fail
+st_val:
   %i64 = sext i32 %i to i64
   %op = getelementptr float, ptr %out_arr, i64 %i64
   store float %vf, ptr %op, align 4

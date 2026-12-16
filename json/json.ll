@@ -6,6 +6,9 @@
 ; Streaming JSON cursor: 0: data (ptr), 1: len (i32), 2: pos (i32)
 %struct.LmlJsonCursor = type { ptr, i32, i32 }
 
+declare ptr @lml_alloc(i64)
+declare void @lml_free(ptr)
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg)
 declare void @lml_buf_init(ptr)
 declare void @lml_buf_free(ptr)
 declare i32 @lml_buf_push_u8(ptr, i8)
@@ -21,15 +24,70 @@ declare i32 @lml_str_copy(ptr, i32, ptr)
 ; Serializer
 ; ============================================================================
 
-define dso_local i32 @lml_json_append_escaped_string(ptr captures(none) %buf, ptr captures(address_is_null) %utf8, i32 %len) nounwind {
+; Compare the entire allocation, including spare capacity and the trailing NUL.
+define internal i1 @json_overlaps(ptr captures(none) %buf, ptr %src, i32 %len) nounwind memory(read) {
 entry:
-  %u = alloca [6 x i8], align 1
+  %data = load ptr, ptr %buf, align 8
+  %cp = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 2
+  %cap = load i32, ptr %cp, align 4
+  %src_addr = ptrtoaddr ptr %src to i64
+  %base = ptrtoaddr ptr %data to i64
+  %n = zext i32 %len to i64
+  %size = zext i32 %cap to i64
+  %end = add i64 %src_addr, %n
+  %limit = add i64 %base, %size
+  %before = icmp ult i64 %src_addr, %limit
+  %after = icmp ugt i64 %end, %base
+  %intersects = and i1 %before, %after
+  %nonempty = icmp sgt i32 %cap, 0
+  %overlap = and i1 %intersects, %nonempty
+  ret i1 %overlap
+}
+
+define internal ptr @json_snapshot(ptr captures(none) %src, i32 %len) nounwind {
+entry:
+  %n = zext i32 %len to i64
+  %tmp = call ptr @lml_alloc(i64 %n)
+  %oom = icmp eq ptr %tmp, null
+  br i1 %oom, label %done, label %copy
+copy:
+  call void @llvm.memcpy.p0.p0.i64(ptr %tmp, ptr %src, i64 %n, i1 false)
+  br label %done
+done:
+  ret ptr %tmp
+}
+
+define dso_local i32 @lml_json_append_escaped_string(ptr captures(none) %buf, ptr %utf8, i32 %len) nounwind {
+entry:
   %neg_len = icmp slt i32 %len, 0
   %pos_len = icmp sgt i32 %len, 0
   %null_u8 = icmp eq ptr %utf8, null
   %bad_ptr = and i1 %pos_len, %null_u8
   %bad_arg = or i1 %neg_len, %bad_ptr
-  br i1 %bad_arg, label %fail, label %open_q
+  br i1 %bad_arg, label %fail, label %check
+check:
+  %alias = call i1 @json_overlaps(ptr %buf, ptr %utf8, i32 %len)
+  %copy = and i1 %pos_len, %alias
+  br i1 %copy, label %snapshot, label %direct
+snapshot:
+  %tmp = call ptr @json_snapshot(ptr %utf8, i32 %len)
+  %oom = icmp eq ptr %tmp, null
+  br i1 %oom, label %fail, label %append
+append:
+  %result = call i32 @json_escape(ptr %buf, ptr %tmp, i32 %len)
+  call void @lml_free(ptr %tmp)
+  ret i32 %result
+direct:
+  %r = call i32 @json_escape(ptr %buf, ptr %utf8, i32 %len)
+  ret i32 %r
+fail:
+  ret i32 0
+}
+
+define internal i32 @json_escape(ptr captures(none) %buf, ptr captures(none) %utf8, i32 %len) nounwind {
+entry:
+  %u = alloca [6 x i8], align 1
+  br label %open_q
 open_q:
   %ok0 = call i32 @lml_buf_push_u8(ptr %buf, i8 34)
   %c0 = icmp eq i32 %ok0, 0
@@ -364,6 +422,47 @@ four:
 
 define dso_local i32 @lml_json_parse_string(ptr captures(none) %jc, ptr captures(address_is_null) %out_buf) nounwind {
 entry:
+  %has_out = icmp ne ptr %out_buf, null
+  br i1 %has_out, label %input, label %direct
+input:
+  %src = load ptr, ptr %jc, align 8
+  %lp = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 1
+  %len = load i32, ptr %lp, align 4
+  %valid = icmp sgt i32 %len, 0
+  %present = icmp ne ptr %src, null
+  %check = and i1 %valid, %present
+  br i1 %check, label %overlap, label %direct
+overlap:
+  %alias = call i1 @json_overlaps(ptr %out_buf, ptr %src, i32 %len)
+  br i1 %alias, label %snapshot, label %direct
+direct:
+  %r = call i32 @json_decode(ptr %jc, ptr %out_buf)
+  ret i32 %r
+snapshot:
+  %tmp = call ptr @json_snapshot(ptr %src, i32 %len)
+  %oom = icmp eq ptr %tmp, null
+  br i1 %oom, label %fail, label %decode
+decode:
+  %old = load ptr, ptr %out_buf, align 8
+  %base = ptrtoaddr ptr %old to i64
+  %addr = ptrtoaddr ptr %src to i64
+  %offset = sub i64 %addr, %base
+  store ptr %tmp, ptr %jc, align 8
+  %result = call i32 @json_decode(ptr %jc, ptr %out_buf)
+  ; Rebase the cursor after growth, including on a rolled-back parse.
+  %new = load ptr, ptr %out_buf, align 8
+  %rebased = getelementptr i8, ptr %new, i64 %offset
+  %inside = icmp uge i64 %addr, %base
+  %restore = select i1 %inside, ptr %rebased, ptr %src
+  store ptr %restore, ptr %jc, align 8
+  call void @lml_free(ptr %tmp)
+  ret i32 %result
+fail:
+  ret i32 0
+}
+
+define internal i32 @json_decode(ptr captures(none) %jc, ptr captures(address_is_null) %out_buf) nounwind {
+entry:
   %u1 = alloca i32, align 4
   %u2 = alloca i32, align 4
   %p_pos0 = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 2
@@ -572,7 +671,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_json_parse_bool(ptr captures(none) %jc, ptr captures(none) %out) nounwind {
+define dso_local i32 @lml_json_parse_bool(ptr captures(none) %jc, ptr captures(address_is_null) %out) nounwind {
 entry:
   %p_pos = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 2
   %saved_pos = load i32, ptr %p_pos, align 4
@@ -587,10 +686,7 @@ try_t:
 chk_t_delim:
   %nt = call i32 @lml_json_peek(ptr %jc)
   %dt = call i1 @json_is_val_delim(i32 %nt)
-  br i1 %dt, label %ret_t, label %fail
-ret_t:
-  store i32 1, ptr %out, align 4
-  ret i32 1
+  br i1 %dt, label %matched, label %fail
 chk_f:
   %is_f = icmp eq i32 %c, 102
   br i1 %is_f, label %try_f, label %fail
@@ -601,9 +697,15 @@ try_f:
 chk_f_delim:
   %nf = call i32 @lml_json_peek(ptr %jc)
   %df = call i1 @json_is_val_delim(i32 %nf)
-  br i1 %df, label %ret_f, label %fail
-ret_f:
-  store i32 0, ptr %out, align 4
+  br i1 %df, label %matched, label %fail
+matched:
+  %value = phi i32 [ 1, %chk_t_delim ], [ 0, %chk_f_delim ]
+  %has_out = icmp ne ptr %out, null
+  br i1 %has_out, label %write, label %success
+write:
+  store i32 %value, ptr %out, align 4
+  br label %success
+success:
   ret i32 1
 fail:
   store i32 %saved_pos, ptr %p_pos, align 4

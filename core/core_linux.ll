@@ -1,6 +1,6 @@
 ; lml/core (Linux backend, arch-independent) -- Thread-safe slab + bounded
 ; medium-class cache + mmap heap allocator, stdout/stderr, exit_group, startup
-; argv/envp storage, and UTF-16 case folding. Uses @lml_sys1..6 and @lml_cpu_relax
+; argv/envp storage. Uses @lml_sys1..6 and @lml_cpu_relax
 ; from core_linux_x64/arm64.ll.
 
 declare ptr @memset(ptr, i32, i64)
@@ -455,15 +455,12 @@ mremap_ok:
   ret ptr %npay
 
 alloc_copy:
-  ; Allocate uninitialized buffer, copy old payload, and zero only newly grown tail [h0, bytes).
+  ; Preserve the old payload. The newly grown tail is uninitialized.
   %np = call ptr @lml_alloc(i64 %bytes)
   %np_null = icmp eq ptr %np, null
   br i1 %np_null, label %ret_null, label %do_copy
 do_copy:
   %cm = call ptr @memcpy(ptr %np, ptr %old, i64 %h0)
-  %tail_p = getelementptr i8, ptr %np, i64 %h0
-  %tail_n = sub nuw i64 %bytes, %h0
-  %tz = call ptr @memset(ptr %tail_p, i32 0, i64 %tail_n)
   call void @lml_free(ptr %old)
   ret ptr %np
 
@@ -525,53 +522,4 @@ entry:
   %c64 = sext i32 %code to i64
   %r = call i64 @lml_sys1(i32 12, i64 %c64) ; exit_group
   unreachable
-}
-
-; ============================================================================
-; UTF-16 Case Folding (ASCII + Latin-1)
-; ============================================================================
-
-define dso_local i32 @lml_wstr_tolower_buf(ptr %src, i32 %len, ptr %dst, i32 %cap) nounwind {
-entry:
-  %bad1 = icmp sle i32 %len, 0
-  %bad2 = icmp sle i32 %cap, 0
-  %bad3 = icmp eq ptr %src, null
-  %bad4 = icmp eq ptr %dst, null
-  %ba = or i1 %bad1, %bad2
-  %bb = or i1 %bad3, %bad4
-  %bad = or i1 %ba, %bb
-  br i1 %bad, label %ret0, label %calc
-calc:
-  %gt = icmp sgt i32 %len, %cap
-  %cnt = select i1 %gt, i32 %cap, i32 %len
-  br label %loop
-loop:
-  %i = phi i32 [ 0, %calc ], [ %i1, %loop ]
-  %i64 = zext i32 %i to i64
-  %sp = getelementptr i16, ptr %src, i64 %i64
-  %c = load i16, ptr %sp, align 2
-  ; ASCII 'A'..'Z' (65..90)
-  %a1 = icmp uge i16 %c, 65
-  %a2 = icmp ule i16 %c, 90
-  %is_au = and i1 %a1, %a2
-  ; Latin-1 0xC0..0xD6 (192..214) & 0xD8..0xDE (216..222)
-  %l1 = icmp uge i16 %c, 192
-  %l2 = icmp ule i16 %c, 214
-  %is_l1 = and i1 %l1, %l2
-  %l3 = icmp uge i16 %c, 216
-  %l4 = icmp ule i16 %c, 222
-  %is_l2 = and i1 %l3, %l4
-  %lu1 = or i1 %is_au, %is_l1
-  %is_up = or i1 %lu1, %is_l2
-  %lo = add i16 %c, 32
-  %out = select i1 %is_up, i16 %lo, i16 %c
-  %dp = getelementptr i16, ptr %dst, i64 %i64
-  store i16 %out, ptr %dp, align 2
-  %i1 = add i32 %i, 1
-  %more = icmp slt i32 %i1, %cnt
-  br i1 %more, label %loop, label %done
-done:
-  ret i32 %cnt
-ret0:
-  ret i32 0
 }

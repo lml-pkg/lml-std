@@ -2,6 +2,7 @@
 ; NextFloatUp/Down, exact products, safe trig, quadratic solver, FindInterval,
 ; and sRGB <-> linear transfer functions.
 
+declare i1 @llvm.is.fpclass.f32(float, i32 immarg)
 declare float @llvm.sqrt.f32(float)
 declare double @llvm.sqrt.f64(double)
 declare float @llvm.fmuladd.f32(float, float, float)
@@ -138,17 +139,37 @@ step:
 
 define dso_local float @lml_lerpf(float %t, float %a, float %b) nounwind memory(none) {
 entry:
-  ; Exact 2-FMA lerp: fma(t, b, fma(-t, a, a)) -- exact at t=0, t=1, and monotonic
-  %nt = fneg float %t
-  %base = call float @llvm.fmuladd.f32(float %nt, float %a, float %a)
-  %r = call float @llvm.fmuladd.f32(float %t, float %b, float %base)
+  %zero = fcmp oeq float %t, 0.0
+  %one = fcmp oeq float %t, 1.0
+  %equal = fcmp oeq float %a, %b
+  %use_a = or i1 %zero, %equal
+  %td = fpext float %t to double
+  %ad = fpext float %a to double
+  %bd = fpext float %b to double
+  ; A fixed slope gives monotone results for like signs. Across zero
+  ; the weighted terms move in the same direction and avoid cancellation
+  ; in the slope. Both products fit comfortably in binary64.
+  %d = fsub double %bd, %ad
+  %step = fmul double %td, %d
+  %linear = fadd double %ad, %step
+  %u = fsub double 1.0, %td
+  %left = fmul double %u, %ad
+  %right = fmul double %td, %bd
+  %weighted = fadd double %left, %right
+  %an = fcmp olt float %a, 0.0
+  %bn = fcmp olt float %b, 0.0
+  %cross = xor i1 %an, %bn
+  %v = select i1 %cross, double %weighted, double %linear
+  %f = fptrunc double %v to float
+  %a_or_f = select i1 %use_a, float %a, float %f
+  %r = select i1 %one, float %b, float %a_or_f
   ret float %r
 }
 
 define dso_local float @lml_safe_sqrtf(float %x) nounwind memory(none) {
 entry:
-  %pos = fcmp ogt float %x, 0.0
-  %cx = select i1 %pos, float %x, float 0.0
+  %neg = fcmp olt float %x, 0.0
+  %cx = select i1 %neg, float 0.0, float %x
   %r = call float @llvm.sqrt.f32(float %cx)
   ret float %r
 }
@@ -173,6 +194,32 @@ entry:
   ret float %r
 }
 
+; TwoSum of two exact widened products. If the sum is inexact and
+; even, move one binary64 bit toward the exact result (round to odd).
+; This preserves which side of a binary32 midpoint the sum lies on.
+define internal float @round_products(double %a, double %b) nounwind memory(none) alwaysinline {
+entry:
+  %s = fadd double %a, %b
+  %v = fsub double %s, %a
+  %u = fsub double %s, %v
+  %da = fsub double %a, %u
+  %db = fsub double %b, %v
+  %err = fadd double %da, %db
+  %bits = bitcast double %s to i64
+  %odd = trunc i64 %bits to i1
+  %exact = fcmp ueq double %err, 0.0
+  %keep = or i1 %odd, %exact
+  %negative = icmp slt i64 %bits, 0
+  %below = fcmp olt double %err, 0.0
+  %down = xor i1 %negative, %below
+  %step = select i1 %down, i64 -1, i64 1
+  %next = add i64 %bits, %step
+  %rounded = select i1 %keep, i64 %bits, i64 %next
+  %d = bitcast i64 %rounded to double
+  %r = fptrunc double %d to float
+  ret float %r
+}
+
 define dso_local float @lml_diff_of_products(float %a, float %b, float %c, float %d) nounwind memory(none) {
 entry:
   ; f64 promotion makes 24x24->48-bit products bit-exact (zero catastrophic cancellation)
@@ -182,8 +229,8 @@ entry:
   %dd = fpext float %d to double
   %ab = fmul double %ad, %bd
   %cdp = fmul double %cd, %dd
-  %diff = fsub double %ab, %cdp
-  %res = fptrunc double %diff to float
+  %neg = fneg double %cdp
+  %res = call float @round_products(double %ab, double %neg)
   ret float %res
 }
 
@@ -195,22 +242,24 @@ entry:
   %dd = fpext float %d to double
   %ab = fmul double %ad, %bd
   %cdp = fmul double %cd, %dd
-  %sum = fadd double %ab, %cdp
-  %res = fptrunc double %sum to float
+  %res = call float @round_products(double %ab, double %cdp)
   ret float %res
 }
 
-; Solves a*t^2 + b*t + c = 0 with exact f64 discriminant; writes sorted roots to t0 <= t1.
-; Returns 1 if real roots exist, 0 otherwise.
+; Solves a*t^2 + b*t + c = 0 with an f64 discriminant; writes sorted roots to t0 <= t1.
+; Returns 1 for finite coefficients and finite f32 roots, else 0 without stores.
 define dso_local i32 @lml_quadratic(float %af, float %bf, float %cf, ptr captures(none) %t0, ptr captures(none) %t1) nounwind memory(argmem: write) {
 entry:
   %a = fpext float %af to double
   %b = fpext float %bf to double
   %c = fpext float %cf to double
-  %nab = fcmp uno double %a, %b
-  %nc0 = fcmp uno double %c, 0.0
-  %any_nan = or i1 %nab, %nc0
-  br i1 %any_nan, label %ret0, label %chk_a
+  ; FPClass mask 0x207 covers both infinities and both NaN classes.
+  %bad_a = call i1 @llvm.is.fpclass.f32(float %af, i32 519)
+  %bad_b = call i1 @llvm.is.fpclass.f32(float %bf, i32 519)
+  %bad_c = call i1 @llvm.is.fpclass.f32(float %cf, i32 519)
+  %bad_ab = or i1 %bad_a, %bad_b
+  %bad = or i1 %bad_ab, %bad_c
+  br i1 %bad, label %ret0, label %chk_a
 chk_a:
   %a_z = fcmp oeq double %a, 0.0
   br i1 %a_z, label %linear, label %quad
@@ -220,10 +269,10 @@ linear:
 lin_ok:
   %nc = fneg double %c
   %t_lin = fdiv double %nc, %b
-  %t_bad = fcmp uno double %t_lin, %t_lin
+  %tf = fptrunc double %t_lin to float
+  %t_bad = call i1 @llvm.is.fpclass.f32(float %tf, i32 519)
   br i1 %t_bad, label %ret0, label %lin_st
 lin_st:
-  %tf = fptrunc double %t_lin to float
   store float %tf, ptr %t0, align 4
   store float %tf, ptr %t1, align 4
   ret i32 1
@@ -245,14 +294,16 @@ solve:
   %t1d = fdiv double %c, %q
   %q_z = fcmp oeq double %q, 0.0
   %t1_use = select i1 %q_z, double %t0d, double %t1d
-  %r_nan = fcmp uno double %t0d, %t1_use
-  br i1 %r_nan, label %ret0, label %store_roots
-store_roots:
   %swap = fcmp ogt double %t0d, %t1_use
   %r0d = select i1 %swap, double %t1_use, double %t0d
   %r1d = select i1 %swap, double %t0d, double %t1_use
   %r0 = fptrunc double %r0d to float
   %r1 = fptrunc double %r1d to float
+  %bad0 = call i1 @llvm.is.fpclass.f32(float %r0, i32 519)
+  %bad1 = call i1 @llvm.is.fpclass.f32(float %r1, i32 519)
+  %invalid = or i1 %bad0, %bad1
+  br i1 %invalid, label %ret0, label %store_roots
+store_roots:
   store float %r0, ptr %t0, align 4
   store float %r1, ptr %t1, align 4
   ret i32 1
@@ -261,7 +312,7 @@ ret0:
 }
 
 ; Branch-clean binary search over sorted float array: returns largest i in [0, n-2] with arr[i] <= val.
-define dso_local i32 @lml_find_interval_f32(i32 %n, ptr captures(none) %arr, float %val) nounwind memory(argmem: read) {
+define dso_local i32 @lml_find_interval_f32(i32 %n, ptr captures(address_is_null) %arr, float %val) nounwind memory(argmem: read) {
 entry:
   %too_small = icmp slt i32 %n, 2
   %is_null = icmp eq ptr %arr, null

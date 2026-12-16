@@ -100,6 +100,15 @@ enosys:
 
 define dso_local i64 @lml_sys5(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5) nounwind {
 entry:
+  ; clone with a new child stack cannot return through this frame.
+  ; Use an architecture-specific trampoline. Fork-like clone keeps a2 zero.
+  %clone = icmp eq i32 %id, 6
+  %new_stack = icmp ne i64 %a2, 0
+  %unsupported = and i1 %clone, %new_stack
+  br i1 %unsupported, label %einval, label %check_id
+einval:
+  ret i64 -22
+check_id:
   %ok = icmp ult i32 %id, 30
   br i1 %ok, label %do_sys, label %enosys
 do_sys:
@@ -114,6 +123,15 @@ enosys:
 
 define dso_local i64 @lml_sys6(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5, i64 %a6) nounwind {
 entry:
+  ; clone with a new child stack cannot return through this frame.
+  ; Use an architecture-specific trampoline. Fork-like clone keeps a2 zero.
+  %clone = icmp eq i32 %id, 6
+  %new_stack = icmp ne i64 %a2, 0
+  %unsupported = and i1 %clone, %new_stack
+  br i1 %unsupported, label %einval, label %check_id
+einval:
+  ret i64 -22
+check_id:
   %ok = icmp ult i32 %id, 30
   br i1 %ok, label %do_sys, label %enosys
 do_sys:

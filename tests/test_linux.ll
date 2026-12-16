@@ -19,26 +19,57 @@ declare i32 @lml_fs_remove(ptr)
 
 @t_lin_mem = private unnamed_addr constant [23 x i8] c"linux/alloc_slab_large\00", align 1
 @t_lin_fs = private unnamed_addr constant [22 x i8] c"linux/fs_streaming_io\00", align 1
-@s_lin_tmp = private unnamed_addr constant [28 x i8] c"/tmp/lml_std_stream_test.dt\00", align 1
+@std_temp = external global [1024 x i8]
+@s_lin_tmp = private constant [7 x i8] c"stream\00"
+declare ptr @lml_path_join(ptr, ptr)
+declare i64 @lml_sys2(i32, i64, i64)
+declare i64 @lml_sys3(i32, i64, i64, i64)
+
+define i64 @std_temp_seed() nounwind {
+entry:
+  %ts = alloca [2 x i64], align 8
+  store [2 x i64] zeroinitializer, ptr %ts, align 8
+  %addr = ptrtoint ptr %ts to i64
+  %rc = call i64 @lml_sys2(i32 28, i64 1, i64 %addr)
+  %ns = getelementptr i64, ptr %ts, i64 1
+  %sec = load i64, ptr %ts, align 8
+  %subsec = load i64, ptr %ns, align 8
+  %base = mul i64 %sec, 1000000000
+  %seed = add i64 %base, %subsec
+  ret i64 %seed
+}
+
+define i1 @std_mkdir_exclusive(ptr %path) nounwind {
+entry:
+  %addr = ptrtoint ptr %path to i64
+  %rc = call i64 @lml_sys3(i32 14, i64 -100, i64 %addr, i64 448)
+  %ok = icmp eq i64 %rc, 0
+  ret i1 %ok
+}
+
 @s_lin_dat = private unnamed_addr constant [11 x i8] c"0123456789\00", align 1
 
 define internal void @test_linux_fs_stream() nounwind {
 entry:
   %buf = alloca [16 x i8], align 8
-  %fdw = call i64 @lml_fs_open(ptr @s_lin_tmp, i32 1, i32 0)
+  %path = call ptr @lml_path_join(ptr @std_temp, ptr @s_lin_tmp)
+  %valid = icmp ne ptr %path, null
+  br i1 %valid, label %open, label %fail
+open:
+  %fdw = call i64 @lml_fs_open(ptr %path, i32 1, i32 0)
   %ok_w0 = icmp sge i64 %fdw, 0
   br i1 %ok_w0, label %do_wr, label %fail
 do_wr:
   %nw = call i64 @lml_fs_write(i64 %fdw, ptr @s_lin_dat, i64 10)
   %cw = call i32 @lml_fs_close(i64 %fdw)
-  %fdr = call i64 @lml_fs_open(ptr @s_lin_tmp, i32 0, i32 0)
+  %fdr = call i64 @lml_fs_open(ptr %path, i32 0, i32 0)
   %ok_r0 = icmp sge i64 %fdr, 0
   br i1 %ok_r0, label %do_rd, label %fail_rm
 do_rd:
   %sk = call i64 @lml_fs_seek(i64 %fdr, i64 4, i32 0) ; SEEK_SET 4 -> "456789"
   %nr = call i64 @lml_fs_read(i64 %fdr, ptr %buf, i64 6)
   %cr = call i32 @lml_fs_close(i64 %fdr)
-  %rm = call i32 @lml_fs_remove(ptr @s_lin_tmp)
+  %rm = call i32 @lml_fs_remove(ptr %path)
   %b0 = load i8, ptr %buf, align 1
   %p5 = getelementptr [16 x i8], ptr %buf, i64 0, i64 5
   %b5 = load i8, ptr %p5, align 1
@@ -54,14 +85,18 @@ do_rd:
   %a2 = and i1 %k4, %k5
   %a3 = and i1 %a0, %a1
   %a4 = and i1 %a2, %k6
-  %ok = and i1 %a3, %a4
+  %io = and i1 %a3, %a4
+  %removed = icmp ne i32 %rm, 0
+  %ok = and i1 %io, %removed
   %oki = zext i1 %ok to i32
+  call void @lml_free(ptr %path)
   call void @lml_test_record(ptr @t_lin_fs, i32 %oki)
   ret void
 fail_rm:
-  %rm2 = call i32 @lml_fs_remove(ptr @s_lin_tmp)
+  %rm2 = call i32 @lml_fs_remove(ptr %path)
   br label %fail
 fail:
+  call void @lml_free(ptr %path)
   call void @lml_test_record(ptr @t_lin_fs, i32 0)
   ret void
 }

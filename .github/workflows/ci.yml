@@ -11,7 +11,10 @@ permissions:
 
 jobs:
   windows:
-    runs-on: windows-latest
+    strategy:
+      matrix:
+        runner: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -51,15 +54,17 @@ jobs:
           $ErrorActionPreference = "Stop"
           "C:\llvm-23\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           & "C:\llvm-23\bin\clang.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "clang version check failed" }
           & "C:\llvm-23\bin\lld-link.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "lld-link version check failed" }
 
-      - name: Build, zero-CRT check & run stdlib tests (Windows x64 & ARM64, -O1 and -O2)
+      - name: Build, zero-CRT check & run stdlib tests (Windows x64 & ARM64, -O0, -O1 and -O2)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $base = "C:\Program Files (x86)\Windows Kits\10\Lib"
 
-          function Build-WinTarget([string]$Arch, [string]$Triple, [string]$Machine, [string]$CoreArch, [string]$Opt, [bool]$RunExe) {
+          function Build-WinTarget([string]$Arch, [string]$Triple, [string]$Machine, [string]$CoreArch, [string]$Opt) {
             $sdkLib = (Get-ChildItem -Directory $base | Sort-Object Name -Descending | ForEach-Object {
               $um = Join-Path $_.FullName "um\$Arch"
               if (Test-Path (Join-Path $um "kernel32.lib")) { $um }
@@ -99,21 +104,30 @@ jobs:
             lld-link @args
             if ($LASTEXITCODE -ne 0) { throw "lld-link failed ($tag)" }
 
-            $imports = (llvm-readobj --coff-imports $outExe | Out-String)
-            if ($imports -match '(?i)(ucrt|vcruntime|msvcrt|api-ms-win-crt)') {
-              throw "ERROR: $outExe imports forbidden CRT DLL!"
+            $imports = @(llvm-readobj --coff-imports $outExe)
+            if ($LASTEXITCODE -ne 0) { throw "llvm-readobj failed ($tag)" }
+            $blocks = @($imports -match '^\s*(?:Delay)?Import\s*\{\s*$')
+            $dlls = @($imports -match '^\s*Name:' -replace '^\s*Name:\s*|\s+$', '')
+            if ($blocks.Count -ne $dlls.Count -or $dlls -notcontains 'kernel32.dll') {
+              throw "Missing or malformed DLL imports ($tag)"
+            }
+            foreach ($dll in $dlls) {
+              if ($dll -notin @('kernel32.dll', 'winhttp.dll')) {
+                throw "Unexpected DLL import in ${outExe}: $dll"
+              }
             }
             Write-Host "Built $outExe ($((Get-Item $outExe).Length) bytes, zero-CRT OK)"
-            if ($RunExe) {
-              & ".\$outExe"
-              if ($LASTEXITCODE -ne 0) { throw "Windows $tag stdlib tests failed" }
-            }
+            & ".\$outExe"
+            if ($LASTEXITCODE -ne 0) { throw "Windows $tag stdlib tests failed" }
           }
 
-          Build-WinTarget "x64"   "x86_64-pc-windows-msvc"  "X64"   "core\core_win_x64.ll"   "-O1" $true
-          Build-WinTarget "x64"   "x86_64-pc-windows-msvc"  "X64"   "core\core_win_x64.ll"   "-O2" $true
-          Build-WinTarget "arm64" "aarch64-pc-windows-msvc" "ARM64" "core\core_win_arm64.ll" "-O1" $false
-          Build-WinTarget "arm64" "aarch64-pc-windows-msvc" "ARM64" "core\core_win_arm64.ll" "-O2" $false
+          foreach ($opt in @('-O0', '-O1', '-O2')) {
+            switch ($env:RUNNER_ARCH) {
+              'X64'   { Build-WinTarget "x64"   "x86_64-pc-windows-msvc"  "X64"   "core\core_win_x64.ll"   $opt }
+              'ARM64' { Build-WinTarget "arm64" "aarch64-pc-windows-msvc" "ARM64" "core\core_win_arm64.ll" $opt }
+              default { throw "Unexpected runner architecture: $env:RUNNER_ARCH" }
+            }
+          }
 
   linux:
     runs-on: ubuntu-latest
@@ -163,7 +177,7 @@ jobs:
 
       - name: Configure LLVM 23 PATH & install OpenSSL dev + qemu-user (aarch64)
         run: |
-          set -eu
+          set -euo pipefail
           echo "$HOME/.local/llvm-23/bin" >> "$GITHUB_PATH"
           "$HOME/.local/llvm-23/bin/clang" --version
           "$HOME/.local/llvm-23/bin/ld.lld" --version
@@ -172,23 +186,23 @@ jobs:
 
       - name: Verify all LLVM IR modules with opt -passes=verify
         run: |
-          set -eu
+          set -euo pipefail
           for f in core/*.ll math/*.ll compress/*.ll json/*.ll fs/*.ll cli/*.ll http/*.ll thread/*.ll test/*.ll tests/*.ll; do
             opt -passes=verify -disable-output "$f"
           done
 
       - name: Bootstrap lml, run lml lint & lml test
         run: |
-          set -eu
+          set -euo pipefail
           LML_STD_DIR="$PWD" sh _lml/bootstrap.sh
           for dir in core math compress json fs cli http thread test tests; do
             ./_lml/build/lml lint "$dir"
           done
           ./_lml/build/lml test
 
-      - name: Build, zero-libc check & run stdlib tests (Linux x86_64 & aarch64, -O1 and -O2)
+      - name: Build, zero-libc check & run stdlib tests (Linux x86_64 & aarch64, -O0, -O1 and -O2)
         run: |
-          set -eu
+          set -euo pipefail
           run_target() {
             local arch="$1"
             local triple="$2"
@@ -212,9 +226,9 @@ jobs:
             ld.lld -static -e _start -o "build/test_std_$tag" $bcs
 
             local needed
-            needed=$(llvm-readobj --needed-libs "build/test_std_$tag" | awk '/NeededLibraries/,0' | tr '[:upper:]' '[:lower:]')
-            if printf '%s\n' "$needed" | grep -Eq '(libc\.|libstdc\+\+|libgcc|ld-linux)'; then
-              echo "ERROR: build/test_std_$tag links forbidden C/C++ runtime!" >&2
+            needed=$(llvm-readobj --needed-libs "build/test_std_$tag" | sed -n '/^NeededLibraries/,$p')
+            if [[ "$needed" != $'NeededLibraries [\n]' && "$needed" != 'NeededLibraries []' ]]; then
+              echo "ERROR: expected empty NeededLibraries for $tag, got '$needed'" >&2
               exit 1
             fi
 
@@ -226,14 +240,14 @@ jobs:
             fi
           }
 
-          for opt in -O1 -O2; do
+          for opt in -O0 -O1 -O2; do
             run_target x86_64  x86_64-unknown-linux-gnu  core/core_linux_x64.ll   tests/test_linux_x64.ll   ""             "$opt" "thread/thread_linux_x64.ll thread/thread_linux.ll thread/thread_pool.ll tests/test_thread_x64.ll"
             run_target aarch64 aarch64-unknown-linux-gnu core/core_linux_arm64.ll tests/test_linux_arm64.ll "qemu-aarch64" "$opt" ""
           done
 
       - name: Cross-compile & link Linux dynamic HTTP backend (x86_64 & aarch64)
         run: |
-          set -eu
+          set -euo pipefail
           for triple in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
             for opt in -O0 -O2; do
               clang -target "$triple" "$opt" -fno-stack-protector -Wno-override-module -c http/http_linux.ll -o "build/http_linux_${triple}_${opt#-}.o"
@@ -253,30 +267,37 @@ jobs:
           done
 
   macos:
-    runs-on: macos-latest
+    strategy:
+      matrix:
+        runner: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
       - name: Install Homebrew LLVM 23
         run: |
-          set -eu
+          set -euo pipefail
           brew install llvm
           LLVM_BIN="$(brew --prefix llvm)/bin"
           echo "$LLVM_BIN" >> "$GITHUB_PATH"
           "$LLVM_BIN/clang" --version
-          "$LLVM_BIN/opt" --version
+          version=$("$LLVM_BIN/opt" --version)
+          echo "$version"
+          if [[ ! "$version" =~ LLVM[[:space:]]version[[:space:]]([0-9]+) ]] || (( BASH_REMATCH[1] < 23 )); then
+            echo "Homebrew LLVM 23 or later is required" >&2
+            exit 1
+          fi
 
-      - name: Build, libSystem-only check & run stdlib tests (macOS arm64 & x86_64, -O1 and -O2)
+      - name: Build, libSystem-only check & run stdlib tests (macOS arm64 & x86_64, -O0, -O1 and -O2)
         run: |
-          set -eu
+          set -euo pipefail
           export SDKROOT="$(xcrun --show-sdk-path)"
           run_macos() {
             local arch="$1"
             local triple="$2"
             local core_arch="$3"
             local opt="$4"
-            local run_it="$5"
 
             local tag="macos-${arch}-${opt#-}"
             mkdir -p "build/obj-$tag"
@@ -296,20 +317,20 @@ jobs:
             clang -target "$triple" -isysroot "$SDKROOT" -nostdlib -Wl,-dead_strip -Wl,-e,_main -o "build/test_std_$tag" "build/obj-$tag/all.o" -lSystem
 
             file "build/test_std_$tag"
-            otool -L "build/test_std_$tag"
             local libs
-            libs=$(otool -L "build/test_std_$tag" | tail -n +2 | tr '[:upper:]' '[:lower:]')
-            if printf '%s\n' "$libs" | grep -Eq '(libc\+\+|libstdc\+\+|libgcc|/opt/homebrew|/usr/local)'; then
-              echo "ERROR: build/test_std_$tag links forbidden library!" >&2
+            libs=$(otool -L "build/test_std_$tag" | awk 'NR > 1 {sub(/^[[:space:]]+/, ""); sub(/ \(compatibility version .*/, ""); print}')
+            if [[ "$libs" != /usr/lib/libSystem.B.dylib ]]; then
+              echo "ERROR: unexpected dependency list for $tag: '$libs'" >&2
               exit 1
             fi
-            if [ "$run_it" = "1" ]; then
-              echo "=== Running stdlib tests ($tag) ==="
-              "./build/test_std_$tag"
-            fi
+            echo "=== Running stdlib tests ($tag) ==="
+            "./build/test_std_$tag"
           }
 
-          for opt in -O1 -O2; do
-            run_macos arm64  arm64-apple-macos11  core/core_macos_arm64.ll "$opt" 1
-            run_macos x86_64 x86_64-apple-macos11 core/core_macos_x64.ll   "$opt" 0
+          for opt in -O0 -O1 -O2; do
+            case "$RUNNER_ARCH" in
+              ARM64) run_macos arm64  arm64-apple-macos11  core/core_macos_arm64.ll "$opt" ;;
+              X64)   run_macos x86_64 x86_64-apple-macos11 core/core_macos_x64.ll   "$opt" ;;
+              *) echo "Unexpected runner architecture: $RUNNER_ARCH" >&2; exit 1 ;;
+            esac
           done

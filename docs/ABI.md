@@ -87,11 +87,14 @@ declare i32 @lml_fs_close(i64 %fd)
 
 - `%flags`: strictly `0` (read-only), `1` (write/create/trunc), `2` (read-write/create), `3` (write/create/append); any other value returns `-22` (`-EINVAL`). Handles are opened non-inheritable (`O_CLOEXEC` on Linux/macOS, `bInheritHandle = FALSE` on Windows).
 - `%whence`: strictly `0` (`SEEK_SET`), `1` (`SEEK_CUR`), `2` (`SEEK_END`); any other value returns `-22` (`-EINVAL`).
-- Returns non-negative handle/fd or byte count on success, or negative `-errno` on failure. On a zero-byte write, `@lml_fs_write` returns partial progress `%off` if `%off > 0`, or `-5` (`-EIO`) if `%off == 0`.
+- Returns non-negative handle/fd or byte count on success, or negative `-errno` on failure. For a nonempty request, `@lml_fs_write` returns the bytes already written (`%off > 0`) if a subsequent write fails or makes no progress. Before any progress it returns negative errno on failure or `-5` (`-EIO`) on a zero-byte write.
+- On all three platforms, `@lml_fs_list_dir` classifies entries without following symbolic links. It reports links and Windows reparse points with `is_dir = 0` even when the target is a directory.
 
 ## Linux Syscall Table (`lml/core`, Indices `0..29`)
 
 `@lml_sys1..6(i32 %id, i64 ...)` bounds-checks `%id < 30` (unsigned) and returns `-38` (`-ENOSYS`) for out-of-range IDs. `@lml_sys_o_directory() -> i32` returns `65536` (`0200000`) on `x86_64` and `16384` (`040000`) on `aarch64` (`O_NOFOLLOW` is `O_DIRECTORY << 1` on both).
+
+`@lml_sys5` and `@lml_sys6` reject `clone` (ID 6) with a nonzero child stack (second syscall argument), returning `-22` (`-EINVAL`). Use an architecture-specific trampoline to enter the child on a new stack.
 
 | ID | Syscall | `x86_64` | `aarch64` | ID | Syscall | `x86_64` | `aarch64` |
 |---:|---|---:|---:|---:|---|---:|---:|
@@ -115,5 +118,5 @@ declare i32 @lml_fs_close(i64 %fd)
 
 - **Zero-libc / no-`CLONE_SETTLS` constraint**: `@lml_thread_spawn` invokes Linux `clone(2)` directly with `CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID` and **without `CLONE_SETTLS`** (`tls = 0`, no per-thread `%fs` base or glibc TCB). Spawned threads and thread-pool worker callbacks must execute zero-libc / pure-IR code only and must not call glibc/CRT/OpenSSL routines that access `%fs`-relative TLS (`errno`, `pthread_*`, thread-local `malloc`, `%fs:0x28` stack canary, `_Thread_local`).
 - `@lml_parallel_for` / `@lml_parallel_for_2d` use unsigned offset arithmetic (`total = (u64)end - (u64)start`) and `i64` 2D tile coordinates to prevent signed overflow near `INT64_MAX` / `INT32_MAX`.
-- Nested `@lml_parallel_for` calls from worker threads preserve the calling worker's `thread_id` (`1..N-1`); nested calls from the active outer caller preserve `thread_id = 0`.
-- Concurrent calls from distinct external OS threads serialize cleanly via the pool futex mutex so `thread_id = 0` is never shared concurrently.
+- External calls to `@lml_parallel_init`, `@lml_parallel_cleanup`, `@lml_parallel_for` and `@lml_parallel_for_2d` serialize on the pool mutex. Cleanup waits for active work to finish before reclaiming workers. Only one external caller participates as ID 0 at a time.
+- Within a callback, nested parallel calls execute inline and preserve the caller's ID (0 or worker ID 1 through N−1). Initialization and cleanup from callbacks are ignored, including on ID 0. Avoid waiting inside a callback for another external call that needs the pool mutex.

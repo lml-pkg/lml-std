@@ -1,4 +1,4 @@
-; lml/thread (thread_pool.ll) -- Zero-CRT lock-free atomic-chunk worker pool.
+; lml/thread (thread_pool.ll) -- Zero-CRT worker pool with lock-free chunk allocation.
 ; Provides ParallelFor(start, end, chunk, fn, ctx) and ParallelFor2D with
 ; range callbacks: void fn(i64 start, i64 end, i32 thread_id, ptr ctx).
 
@@ -21,10 +21,14 @@ declare i32 @lml_x64_gettid()
 @g_pool_threads = internal global ptr null, align 8
 @g_pool_shutdown = internal global i32 0, align 4
 ; 3-state futex mutex: 0=unlocked, 1=locked uncontended, 2=locked contended
-@g_pool_in_job = internal global [16 x i32] zeroinitializer, align 64
-@g_pool_owner_ktid = internal global [16 x i32] zeroinitializer, align 64
+@g_pool_lock = internal global [16 x i32] zeroinitializer, align 64
+; A nonzero owner pins the pool while callbacks run with the mutex released.
+@g_pool_owner_ktid = internal global i32 0, align 4
+; Wait on the waiter flag itself. A late waiter can only sleep through a
+; change of owner if the new job also owes a wake.
+@g_pool_waiters = internal global i32 0, align 4
 
-; Synchronization futexes & wait-free work counter (each padded to a full 64-byte cache line)
+; Synchronization futexes & lock-free work counter (each padded to a full 64-byte cache line)
 @g_job_epoch = internal global [16 x i32] zeroinitializer, align 64
 @g_job_active = internal global [16 x i32] zeroinitializer, align 64
 @g_job_next = internal global [8 x i64] zeroinitializer, align 64
@@ -32,44 +36,90 @@ declare i32 @lml_x64_gettid()
 ; Current job parameters (written before release-store of g_job_epoch; isolated from @g_job_next)
 @g_job_params = internal global %struct.LmlJobParams zeroinitializer, align 64
 
-; Identify if the caller is a pool worker (1..nt-1) by checking stack address bounds.
-define internal i32 @find_worker_tid(ptr %sp_probe) nounwind memory(read) {
+define internal void @pool_lock() nounwind {
+entry:
+  %lk = cmpxchg ptr @g_pool_lock, i32 0, i32 1 acquire monotonic
+  %got = extractvalue { i32, i1 } %lk, 1
+  br i1 %got, label %done, label %contended
+contended:
+  %old = atomicrmw xchg ptr @g_pool_lock, i32 2 acquire, align 4
+  %free = icmp eq i32 %old, 0
+  br i1 %free, label %done, label %sleep
+sleep:
+  call void @lml_futex_wait(ptr @g_pool_lock, i32 2)
+  br label %contended
+done:
+  ret void
+}
+
+define internal void @pool_unlock() nounwind {
+entry:
+  %old = atomicrmw xchg ptr @g_pool_lock, i32 0 release, align 4
+  %contended = icmp eq i32 %old, 2
+  br i1 %contended, label %wake, label %done
+wake:
+  call void @lml_futex_wake(ptr @g_pool_lock, i32 1)
+  br label %done
+done:
+  ret void
+}
+
+; Only called under the lifecycle mutex during a job. CLONE_PARENT_SETTID
+; identifies a worker even when the callback has switched stacks.
+define internal i32 @find_worker_tid(i32 %ktid) nounwind memory(read) {
 entry:
   %tarr = load ptr, ptr @g_pool_threads, align 8
-  %has = icmp ne ptr %tarr, null
-  br i1 %has, label %chk_nt, label %not_worker
-chk_nt:
   %nt = load i32, ptr @g_pool_nthreads, align 4
   %nbg = sub i32 %nt, 1
-  %any = icmp sgt i32 %nbg, 0
-  br i1 %any, label %scan_init, label %not_worker
-scan_init:
-  %sp = ptrtoaddr ptr %sp_probe to i64
   br label %loop
 loop:
-  %i = phi i32 [ 0, %scan_init ], [ %i1, %next ]
-  %i64 = zext i32 %i to i64
-  %tp = getelementptr %struct.LmlThread, ptr %tarr, i64 %i64
-  %bp = getelementptr %struct.LmlThread, ptr %tp, i64 0, i32 0
-  %sp_sz = getelementptr %struct.LmlThread, ptr %tp, i64 0, i32 1
-  %base_p = load ptr, ptr %bp, align 8
-  %sz = load i64, ptr %sp_sz, align 8
-  %base = ptrtoaddr ptr %base_p to i64
-  %off = sub i64 %sp, %base
-  %in_stk = icmp ult i64 %off, %sz
-  br i1 %in_stk, label %found, label %next
-found:
+  %i = phi i32 [ 0, %entry ], [ %tid, %scan ]
+  %more = icmp ult i32 %i, %nbg
+  br i1 %more, label %scan, label %not_worker
+scan:
+  %idx = zext i32 %i to i64
+  %ptid = getelementptr %struct.LmlThread, ptr %tarr, i64 %idx, i32 3
+  %worker = load i32, ptr %ptid, align 4
+  %match = icmp eq i32 %worker, %ktid
   %tid = add i32 %i, 1
+  br i1 %match, label %found, label %loop
+found:
   ret i32 %tid
-next:
-  %i1 = add i32 %i, 1
-  %more = icmp slt i32 %i1, %nbg
-  br i1 %more, label %loop, label %not_worker
 not_worker:
   ret i32 0
 }
 
-; Wait-free unsigned-offset atomic chunk claiming over total = (u64)end - (u64)start.
+; Return -1 holding the mutex with the pool idle, or a nested callback's
+; thread_id with the mutex released. External callers wait outside the mutex.
+define internal i32 @pool_enter(i32 %me) nounwind {
+entry:
+  br label %retry
+retry:
+  call void @pool_lock()
+  %owner = load i32, ptr @g_pool_owner_ktid, align 4
+  %idle = icmp eq i32 %owner, 0
+  br i1 %idle, label %acquired, label %busy
+acquired:
+  ret i32 -1
+busy:
+  %caller = icmp eq i32 %owner, %me
+  br i1 %caller, label %nested, label %check_worker
+check_worker:
+  %worker = call i32 @find_worker_tid(i32 %me)
+  %found = icmp ne i32 %worker, 0
+  br i1 %found, label %nested, label %wait_job
+nested:
+  %tid = phi i32 [ 0, %busy ], [ %worker, %check_worker ]
+  call void @pool_unlock()
+  ret i32 %tid
+wait_job:
+  store atomic i32 1, ptr @g_pool_waiters monotonic, align 4
+  call void @pool_unlock()
+  call void @lml_futex_wait(ptr @g_pool_waiters, i32 1)
+  br label %retry
+}
+
+; Clamp the reservation itself so even a total of UINT64_MAX cannot wrap.
 define internal void @run_job_chunks(i32 %tid) nounwind {
 entry:
   %p_start = getelementptr %struct.LmlJobParams, ptr @g_job_params, i64 0, i32 0
@@ -84,13 +134,18 @@ entry:
   %ctx = load ptr, ptr %p_ctx, align 8
   br label %claim
 claim:
-  %off = atomicrmw add ptr @g_job_next, i64 %chunk monotonic, align 8
+  %off = load atomic i64, ptr @g_job_next monotonic, align 8
   %done = icmp uge i64 %off, %total
-  br i1 %done, label %ret_done, label %exec
-exec:
+  br i1 %done, label %ret_done, label %reserve
+reserve:
   %rem = sub i64 %total, %off
   %gt = icmp ugt i64 %chunk, %rem
   %take = select i1 %gt, i64 %rem, i64 %chunk
+  %next = add nuw i64 %off, %take
+  %res = cmpxchg ptr @g_job_next, i64 %off, i64 %next monotonic monotonic, align 8
+  %won = extractvalue { i64, i1 } %res, 1
+  br i1 %won, label %exec, label %claim
+exec:
   %s = add i64 %start, %off
   %e = add i64 %s, %take
   call void %fn(i64 %s, i64 %e, i32 %tid, ptr %ctx)
@@ -147,15 +202,19 @@ exit_worker:
 
 define dso_local void @lml_parallel_init(i32 %nthreads_req) nounwind {
 entry:
-  ; Tear down existing pool if re-initialized
-  call void @lml_parallel_cleanup()
+  %me = call i32 @lml_x64_gettid()
+  %tid = call i32 @pool_enter(i32 %me)
+  %idle = icmp eq i32 %tid, -1
+  br i1 %idle, label %reinit, label %ret
+reinit:
+  call void @pool_cleanup_locked()
   %auto = icmp sle i32 %nthreads_req, 0
   br i1 %auto, label %detect_cpu, label %have_n
 detect_cpu:
   %ncpu = call i32 @lml_thread_num_cpus()
   br label %have_n
 have_n:
-  %nt0 = phi i32 [ %nthreads_req, %entry ], [ %ncpu, %detect_cpu ]
+  %nt0 = phi i32 [ %nthreads_req, %reinit ], [ %ncpu, %detect_cpu ]
   %lt1 = icmp slt i32 %nt0, 1
   %nt = select i1 %lt1, i32 1, i32 %nt0
   store i32 %nt, ptr @g_pool_nthreads, align 4
@@ -196,10 +255,28 @@ fallback_1:
   store i32 1, ptr @g_pool_nthreads, align 4
   br label %done
 done:
+  call void @pool_unlock()
+  br label %ret
+ret:
   ret void
 }
 
 define dso_local void @lml_parallel_cleanup() nounwind {
+entry:
+  %me = call i32 @lml_x64_gettid()
+  %tid = call i32 @pool_enter(i32 %me)
+  %idle = icmp eq i32 %tid, -1
+  br i1 %idle, label %cleanup, label %done
+cleanup:
+  call void @pool_cleanup_locked()
+  call void @pool_unlock()
+  br label %done
+done:
+  ret void
+}
+
+; No active job, so workers may exit without owing a completion decrement.
+define internal void @pool_cleanup_locked() nounwind {
 entry:
   %tarr = load ptr, ptr @g_pool_threads, align 8
   %has = icmp ne ptr %tarr, null
@@ -230,9 +307,11 @@ done:
   ret void
 }
 
-define dso_local i32 @lml_parallel_num_threads() nounwind memory(read) {
+define dso_local i32 @lml_parallel_num_threads() nounwind {
 entry:
+  call void @pool_lock()
   %n = load i32, ptr @g_pool_nthreads, align 4
+  call void @pool_unlock()
   ret i32 %n
 }
 
@@ -242,52 +321,28 @@ entry:
 ; Concurrent external OS threads serialize cleanly via the pool futex mutex.
 define dso_local void @lml_parallel_for(i64 %start, i64 %end, i64 %chunk_req, ptr %fn, ptr %ctx) nounwind {
 entry:
-  %sp_probe = alloca i8, align 1
   %empty = icmp sge i64 %start, %end
-  br i1 %empty, label %done, label %try_fast
-try_fast:
-  ; Fast path: attempt uncontended lock first (pool workers can only call while lock != 0)
-  %lk = cmpxchg ptr @g_pool_in_job, i32 0, i32 1 acquire monotonic
-  %got = extractvalue { i32, i1 } %lk, 1
-  br i1 %got, label %acquired_fast, label %slow_path
-acquired_fast:
-  %me_fast = call i32 @lml_x64_gettid()
-  br label %acquired
-slow_path:
-  ; Contended or nested/re-entrant call: identify pool workers without gettid syscall
-  %wtid = call i32 @find_worker_tid(ptr %sp_probe)
-  %is_worker = icmp ne i32 %wtid, 0
-  br i1 %is_worker, label %run_worker_inline, label %chk_owner
-run_worker_inline:
-  call void %fn(i64 %start, i64 %end, i32 %wtid, ptr %ctx)
+  br i1 %empty, label %done, label %enter
+enter:
+  %me = call i32 @lml_x64_gettid()
+  %tid = call i32 @pool_enter(i32 %me)
+  %idle = icmp eq i32 %tid, -1
+  br i1 %idle, label %acquired, label %nested
+nested:
+  call void %fn(i64 %start, i64 %end, i32 %tid, ptr %ctx)
   br label %done
-chk_owner:
-  %me_slow = call i32 @lml_x64_gettid()
-  %cur_owner = load atomic i32, ptr @g_pool_owner_ktid acquire, align 4
-  %is_nested0 = icmp eq i32 %cur_owner, %me_slow
-  br i1 %is_nested0, label %run_nested0, label %wait_lock
-run_nested0:
-  call void %fn(i64 %start, i64 %end, i32 0, ptr %ctx)
-  br label %done
-wait_lock:
-  %old_st = atomicrmw xchg ptr @g_pool_in_job, i32 2 acquire, align 4
-  %was_free = icmp eq i32 %old_st, 0
-  br i1 %was_free, label %acquired, label %do_sleep
-do_sleep:
-  call void @lml_futex_wait(ptr @g_pool_in_job, i32 2)
-  br label %wait_lock
 acquired:
-  %me = phi i32 [ %me_fast, %acquired_fast ], [ %me_slow, %wait_lock ]
-  store atomic i32 %me, ptr @g_pool_owner_ktid release, align 4
+  store i32 %me, ptr @g_pool_owner_ktid, align 4
   %nt = load i32, ptr @g_pool_nthreads, align 4
+  call void @pool_unlock()
   %total = sub i64 %end, %start
   %c_le0 = icmp sle i64 %chunk_req, 0
   %chunk = select i1 %c_le0, i64 1, i64 %chunk_req
   %is_one_t = icmp sle i32 %nt, 1
   %is_small = icmp ule i64 %total, %chunk
   %serial = or i1 %is_one_t, %is_small
-  br i1 %serial, label %run_serial_locked, label %run_parallel
-run_serial_locked:
+  br i1 %serial, label %run_serial, label %run_parallel
+run_serial:
   call void %fn(i64 %start, i64 %end, i32 0, ptr %ctx)
   br label %unlock
 run_parallel:
@@ -327,12 +382,15 @@ sleep_bg:
   call void @lml_futex_wait(ptr @g_job_active, i32 %rem)
   br label %wait_bg
 unlock:
-  store atomic i32 0, ptr @g_pool_owner_ktid release, align 4
-  %prev_lk = atomicrmw xchg ptr @g_pool_in_job, i32 0 release, align 4
-  %had_waiter = icmp eq i32 %prev_lk, 2
-  br i1 %had_waiter, label %wake_waiter, label %done
-wake_waiter:
-  call void @lml_futex_wake(ptr @g_pool_in_job, i32 1)
+  call void @pool_lock()
+  store i32 0, ptr @g_pool_owner_ktid, align 4
+  %waiters = load atomic i32, ptr @g_pool_waiters monotonic, align 4
+  %waiting = icmp ne i32 %waiters, 0
+  store atomic i32 0, ptr @g_pool_waiters monotonic, align 4
+  call void @pool_unlock()
+  br i1 %waiting, label %wake_waiters, label %done
+wake_waiters:
+  call void @lml_futex_wake(ptr @g_pool_waiters, i32 2147483647)
   br label %done
 done:
   ret void

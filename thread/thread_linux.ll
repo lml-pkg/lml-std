@@ -43,24 +43,29 @@ entry:
 define dso_local void @lml_time_sleep_ns(i64 %ns) nounwind {
 entry:
   %req = alloca [2 x i64], align 8
-  %rem = alloca [2 x i64], align 8
   %nonpos = icmp sle i64 %ns, 0
   br i1 %nonpos, label %done, label %prep
 prep:
-  %sec = sdiv i64 %ns, 1000000000
-  %nsec = srem i64 %ns, 1000000000
-  %p0 = getelementptr [2 x i64], ptr %req, i64 0, i64 0
+  %start = call i64 @lml_time_now_ns()
   %p1 = getelementptr [2 x i64], ptr %req, i64 0, i64 1
-  store i64 %sec, ptr %p0, align 8
-  store i64 %nsec, ptr %p1, align 8
   %reqi = ptrtoint ptr %req to i64
-  %remi = ptrtoint ptr %rem to i64
   br label %loop
 loop:
-  %cur_req = phi i64 [ %reqi, %prep ], [ %remi, %loop ]
-  %r = call i64 @lml_sys2(i32 29, i64 %cur_req, i64 %remi)
+  %left = phi i64 [ %ns, %prep ], [ %remaining, %interrupted ]
+  %sec = udiv i64 %left, 1000000000
+  %nsec = urem i64 %left, 1000000000
+  store i64 %sec, ptr %req, align 8
+  store i64 %nsec, ptr %p1, align 8
+  %r = call i64 @lml_sys2(i32 29, i64 %reqi, i64 0)
   %eintr = icmp eq i64 %r, -4
-  br i1 %eintr, label %loop, label %done
+  br i1 %eintr, label %interrupted, label %done
+interrupted:
+  ; Compare elapsed time to the original duration to avoid deadline overflow.
+  %now = call i64 @lml_time_now_ns()
+  %elapsed = sub i64 %now, %start
+  %remaining = sub i64 %ns, %elapsed
+  %before_deadline = icmp ult i64 %elapsed, %ns
+  br i1 %before_deadline, label %loop, label %done
 done:
   ret void
 }
@@ -179,6 +184,9 @@ got_stack:
   %stk = inttoptr i64 %raw to ptr
   ; 24 = mprotect(stk, 4096, PROT_NONE=0) guard page
   %mp = call i64 @lml_sys3(i32 24, i64 %raw, i64 4096, i64 0)
+  %guard_ok = icmp eq i64 %mp, 0
+  br i1 %guard_ok, label %spawn, label %fail_unmap
+spawn:
   store ptr %stk, ptr %f0, align 8
   store i64 %total, ptr %f1, align 8
   store atomic i32 1, ptr %f2 release, align 4
@@ -210,7 +218,8 @@ check_stk:
   %f0 = getelementptr %struct.LmlThread, ptr %handle, i64 0, i32 0
   %f1 = getelementptr %struct.LmlThread, ptr %handle, i64 0, i32 1
   %f2 = getelementptr %struct.LmlThread, ptr %handle, i64 0, i32 2
-  %stk0 = load ptr, ptr %f0, align 8
+  ; Claim the sole kernel wake and the mapping before waiting for exit.
+  %stk0 = atomicrmw xchg ptr %f0, ptr null acq_rel, align 8
   %is_null = icmp eq ptr %stk0, null
   br i1 %is_null, label %done, label %wait_loop
 wait_loop:
@@ -228,7 +237,6 @@ cleanup:
   %sz = load i64, ptr %f1, align 8
   %si = ptrtoint ptr %stk0 to i64
   %u = call i64 @lml_sys2(i32 4, i64 %si, i64 %sz)
-  store ptr null, ptr %f0, align 8
   store i64 0, ptr %f1, align 8
   br label %done
 done:

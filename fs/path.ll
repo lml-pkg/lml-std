@@ -24,43 +24,140 @@ done:
   ret i64 %i
 }
 
-; Return heap-allocated directory component of %path (caller frees via @lml_free).
-; Recognizes both '/' and '\' separators; returns "." when no separator is present.
+define internal i1 @path_separator(i8 %c) nounwind memory(none) {
+entry:
+  %slash = icmp eq i8 %c, 47
+  %back = icmp eq i8 %c, 92
+  %sep = or i1 %slash, %back
+  ret i1 %sep
+}
+
+; Lowercase drive letter, or zero. Other colons are ordinary filename bytes.
+define internal i8 @path_drive(ptr captures(none) %p) #0 {
+entry:
+  %c = load i8, ptr %p, align 1
+  %lower = or i8 %c, 32
+  %index = sub i8 %lower, 97
+  %letter = icmp ult i8 %index, 26
+  br i1 %letter, label %colon, label %none
+colon:
+  %second = getelementptr i8, ptr %p, i64 1
+  %ch = load i8, ptr %second, align 1
+  %drive = icmp eq i8 %ch, 58
+  %result = select i1 %drive, i8 %lower, i8 0
+  ret i8 %result
+none:
+  ret i8 0
+}
+
+define internal i1 @path_extended(ptr captures(none) %p, i64 %len) #0 {
+entry:
+  %long = icmp uge i64 %len, 4
+  br i1 %long, label %prefix, label %no
+prefix:
+  ; All supported targets are little-endian. Match "\\?\".
+  %word = load i32, ptr %p, align 1
+  %ext = icmp eq i32 %word, 1547656284
+  ret i1 %ext
+no:
+  ret i1 false
+}
+
+; Skip a server or share name, stopping on the separator or NUL.
+define internal i64 @path_component_end(ptr captures(none) %p, i64 %start) #0 {
+entry:
+  br label %scan
+scan:
+  %i = phi i64 [ %start, %entry ], [ %next, %scan ]
+  %at = getelementptr i8, ptr %p, i64 %i
+  %c = load i8, ptr %at, align 1
+  %nul = icmp eq i8 %c, 0
+  %sep = call i1 @path_separator(i8 %c)
+  %done = or i1 %nul, %sep
+  %next = add i64 %i, 1
+  br i1 %done, label %end, label %scan
+end:
+  ret i64 %i
+}
+
+; Minimum prefix preserved by dirname, including a drive's root separator
+; or the full server/share pair for UNC and extended UNC paths.
+define internal i64 @path_root(ptr captures(none) %p, i64 %len) #0 {
+entry:
+  %ext = call i1 @path_extended(ptr %p, i64 %len)
+  %base = select i1 %ext, i64 4, i64 0
+  %body = getelementptr i8, ptr %p, i64 %base
+  %letter = call i8 @path_drive(ptr %body)
+  %drive = icmp ne i8 %letter, 0
+  br i1 %drive, label %drive_root, label %other
+drive_root:
+  %after = add i64 %base, 2
+  %third = getelementptr i8, ptr %p, i64 %after
+  %c = load i8, ptr %third, align 1
+  %rooted = call i1 @path_separator(i8 %c)
+  %extra = zext i1 %rooted to i64
+  %size = add i64 %after, %extra
+  ret i64 %size
+other:
+  br i1 %ext, label %extended, label %simple
+extended:
+  %long = icmp uge i64 %len, 8
+  br i1 %long, label %check_unc, label %plain
+check_unc:
+  %word = load i32, ptr %body, align 1
+  %lower = or i32 %word, 2105376
+  %unc = icmp eq i32 %lower, 1550020213 ; "unc\"
+  br i1 %unc, label %server, label %plain
+simple:
+  %first = load i8, ptr %p, align 1
+  %abs = call i1 @path_separator(i8 %first)
+  br i1 %abs, label %second, label %plain
+second:
+  %sp = getelementptr i8, ptr %p, i64 1
+  %ch = load i8, ptr %sp, align 1
+  %double = icmp eq i8 %ch, %first
+  br i1 %double, label %server, label %single
+server:
+  %start = phi i64 [ 8, %check_unc ], [ 2, %second ]
+  %end = call i64 @path_component_end(ptr %p, i64 %start)
+  %nonempty = icmp ugt i64 %end, %start
+  %more = icmp ult i64 %end, %len
+  %valid = and i1 %nonempty, %more
+  br i1 %valid, label %share, label %single
+share:
+  %next = add i64 %end, 1
+  %limit = call i64 @path_component_end(ptr %p, i64 %next)
+  ret i64 %limit
+single:
+  ret i64 1
+plain:
+  ret i64 %base
+}
+
+; Return a heap-allocated parent, preserving roots and bare drive prefixes.
 define dso_local ptr @lml_path_dirname(ptr captures(address_is_null) %path) #1 {
 entry:
-  %p_null = icmp eq ptr %path, null
-  br i1 %p_null, label %ret_dot, label %do_len
-do_len:
   %l = call i64 @path_strlen64(ptr %path)
   %empty = icmp eq i64 %l, 0
-  br i1 %empty, label %ret_dot, label %scan
+  br i1 %empty, label %ret_dot, label %root
+root:
+  %prefix = call i64 @path_root(ptr %path, i64 %l)
+  br label %scan
 scan:
-  %i = phi i64 [ %l, %do_len ], [ %im1, %scan_step ]
-  %at0 = icmp eq i64 %i, 0
-  br i1 %at0, label %ret_dot, label %scan_step
+  %i = phi i64 [ %l, %root ], [ %im1, %scan_step ]
+  %at_root = icmp eq i64 %i, %prefix
+  br i1 %at_root, label %no_parent, label %scan_step
+no_parent:
+  %relative = icmp eq i64 %prefix, 0
+  br i1 %relative, label %ret_dot, label %use_len
 scan_step:
   %im1 = sub nuw i64 %i, 1
   %cp = getelementptr i8, ptr %path, i64 %im1
   %ch = load i8, ptr %cp, align 1
-  %is_fsl = icmp eq i8 %ch, 47 ; '/'
-  %is_bsl = icmp eq i8 %ch, 92 ; '\'
-  %is_sep = or i1 %is_fsl, %is_bsl
-  br i1 %is_sep, label %found, label %scan
-found:
-  %is_root = icmp eq i64 %im1, 0
-  br i1 %is_root, label %use_len, label %chk_drv
-chk_drv:
-  ; Preserve Windows drive root "X:/" or "X:\" when separator is at index 2.
-  %at2 = icmp eq i64 %im1, 2
-  br i1 %at2, label %chk_colon, label %use_len
-chk_colon:
-  %p1 = getelementptr i8, ptr %path, i64 1
-  %c1 = load i8, ptr %p1, align 1
-  %is_col = icmp eq i8 %c1, 58 ; ':'
-  %dlen_drv = select i1 %is_col, i64 3, i64 2
-  br label %use_len
+  %sep = call i1 @path_separator(i8 %ch)
+  br i1 %sep, label %use_len, label %scan
 use_len:
-  %dlen = phi i64 [ 1, %found ], [ %im1, %chk_drv ], [ %dlen_drv, %chk_colon ]
+  %dlen = phi i64 [ %prefix, %no_parent ], [ %im1, %scan_step ]
   %ap = add nuw i64 %dlen, 1
   %dst = call ptr @lml_alloc(i64 %ap)
   %oom = icmp eq ptr %dst, null
@@ -77,48 +174,55 @@ ret_dot:
   ret ptr %dot
 }
 
-; Return heap-allocated joined path "%dir/%rel" (caller frees via @lml_free).
-; If %rel is absolute ('/', '\', or "X:..."), or %dir is null/empty, returns a duplicate of %rel.
-; Avoids inserting a duplicate '/' when %dir already ends with '/' or '\'.
+; Rooted paths replace the base. A drive-relative component can be joined
+; to its own drive, but cannot be resolved relative to a different drive.
 define dso_local ptr @lml_path_join(ptr captures(address_is_null) %dir, ptr captures(address_is_null) %rel) #1 {
 entry:
   %no_rel = icmp eq ptr %rel, null
   br i1 %no_rel, label %ret_null, label %chk_abs
 ret_null:
   ret ptr null
-chk_abs:
-  %c0 = load i8, ptr %rel, align 1
-  %is_fsl = icmp eq i8 %c0, 47 ; '/'
-  %is_bsl = icmp eq i8 %c0, 92 ; '\'
-  %is_sl = or i1 %is_fsl, %is_bsl
-  br i1 %is_sl, label %ret_rel, label %chk_drv
-chk_drv:
-  %nz_r = icmp ne i8 %c0, 0
-  br i1 %nz_r, label %chk_r1, label %chk_dir
-chk_r1:
-  %r1p = getelementptr i8, ptr %rel, i64 1
-  %r1 = load i8, ptr %r1p, align 1
-  %is_col = icmp eq i8 %r1, 58 ; ':'
-  br i1 %is_col, label %ret_rel, label %chk_dir
-chk_dir:
-  %no_dir = icmp eq ptr %dir, null
-  br i1 %no_dir, label %ret_rel, label %chk_dir_empty
-chk_dir_empty:
-  %d0 = load i8, ptr %dir, align 1
-  %d_empty = icmp eq i8 %d0, 0
-  br i1 %d_empty, label %ret_rel, label %join
 ret_rel:
   %r = call ptr @lml_strdup(ptr %rel)
   ret ptr %r
-join:
+chk_abs:
   %dl = call i64 @path_strlen64(ptr %dir)
-  %rl = call i64 @path_strlen64(ptr %rel)
+  %empty = icmp eq i64 %dl, 0
+  %c0 = load i8, ptr %rel, align 1
+  %abs = call i1 @path_separator(i8 %c0)
+  %replace = or i1 %empty, %abs
+  br i1 %replace, label %ret_rel, label %check_drive
+check_drive:
+  %ext = call i1 @path_extended(ptr %dir, i64 %dl)
+  %base = select i1 %ext, i64 4, i64 0
+  %body = getelementptr i8, ptr %dir, i64 %base
+  %drive = call i8 @path_drive(ptr %body)
+  %has_drive = icmp ne i8 %drive, 0
+  %other = call i8 @path_drive(ptr %rel)
+  %has_other = icmp ne i8 %other, 0
+  br i1 %has_other, label %drive_rel, label %join
+drive_rel:
+  %tail = getelementptr i8, ptr %rel, i64 2
+  %third = load i8, ptr %tail, align 1
+  %rooted = call i1 @path_separator(i8 %third)
+  %different = icmp ne i8 %drive, %other
+  %foreign = and i1 %has_drive, %different
+  %reset = or i1 %rooted, %foreign
+  br i1 %reset, label %ret_rel, label %relative
+relative:
+  %part = select i1 %has_drive, ptr %tail, ptr %rel
+  br label %join
+join:
+  %component = phi ptr [ %rel, %check_drive ], [ %part, %relative ]
+  %rl = call i64 @path_strlen64(ptr %component)
+  %drive_len = add i64 %base, 2
+  %bare = icmp eq i64 %dl, %drive_len
+  %bare_drive = and i1 %bare, %has_drive
   %last_i = sub nuw i64 %dl, 1
   %last_p = getelementptr i8, ptr %dir, i64 %last_i
   %last_c = load i8, ptr %last_p, align 1
-  %end_f = icmp eq i8 %last_c, 47
-  %end_b = icmp eq i8 %last_c, 92
-  %has_sep = or i1 %end_f, %end_b
+  %ends_sep = call i1 @path_separator(i8 %last_c)
+  %has_sep = or i1 %ends_sep, %bare_drive
   %sep_n = select i1 %has_sep, i64 0, i64 1
   %tot0 = add nuw i64 %dl, %sep_n
   %tot1 = add nuw i64 %tot0, %rl
@@ -131,11 +235,26 @@ cp_join:
   br i1 %has_sep, label %cp_rel, label %put_sep
 put_sep:
   %slp = getelementptr i8, ptr %buf, i64 %dl
-  store i8 47, ptr %slp, align 1
+  %separator = select i1 %ext, i8 92, i8 47
+  store i8 %separator, ptr %slp, align 1
   br label %cp_rel
 cp_rel:
   %rp = getelementptr i8, ptr %buf, i64 %tot0
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %rp, ptr align 1 %rel, i64 %rl, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %rp, ptr align 1 %component, i64 %rl, i1 false)
+  br i1 %ext, label %normalize, label %finish
+normalize:
+  %i = phi i64 [ 0, %cp_rel ], [ %next, %step ]
+  %done = icmp eq i64 %i, %tot1
+  br i1 %done, label %finish, label %step
+step:
+  %cp = getelementptr i8, ptr %buf, i64 %i
+  %ch = load i8, ptr %cp, align 1
+  %slash = icmp eq i8 %ch, 47
+  %fixed = select i1 %slash, i8 92, i8 %ch
+  store i8 %fixed, ptr %cp, align 1
+  %next = add i64 %i, 1
+  br label %normalize
+finish:
   %np = getelementptr i8, ptr %buf, i64 %tot1
   store i8 0, ptr %np, align 1
   ret ptr %buf

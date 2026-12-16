@@ -1,8 +1,11 @@
 ; lml/math (libm_f32.ll) -- Zero-CRT IEEE-754 single-precision & <4 x float> SIMD math library.
-; Native f32 Estrin minimax kernels (sinf/cosf/sincosf/tanf/asinf/acosf/atanf/atan2f/expf/exp2f/
-; logf/log2f/powf/cbrtf/erff/erfinvf/fast_expf) + <4 x float> SIMD (exp4f/log4f/fast_log4f/
-; pow4f/sincos4f/fast_exp4f). Zero CRT/libm/compiler-rt libcalls on all 6 targets.
+; Scalar and SIMD kernels with widened intermediates where needed.
+; Zero CRT/libm/compiler-rt libcalls on all 6 targets.
 
+declare double @lml_atan2(double, double) nounwind memory(none)
+declare double @lml_exp(double) nounwind memory(none)
+declare double @lml_log2(double) nounwind memory(none)
+declare double @lml_erf(double) nounwind memory(none)
 declare double @lml_sin(double)
 declare double @lml_cos(double)
 declare void @lml_sincos(double, ptr captures(none), ptr captures(none)) nounwind memory(argmem: write)
@@ -331,7 +334,7 @@ fast:
   %rd = call double @llvm.fmuladd.f64(double %nkd, double 0x3DD0B4611A626331, double %rd0)
   %r2 = fmul double %rd, %rd
   %r4 = fmul double %r2, %r2
-  ; Scalar double Pade [7/6] rational approximation for tan(rd) (rel err < 2e-13, 0 ULP!)
+  ; Scalar double Pade [7/6] rational approximation for tan(rd) (<= 1 ULP after rounding to float)
   %pp0 = call double @llvm.fmuladd.f64(double 0xBFC0690690690690, double %r2, double 1.0)
   %pp1 = call double @llvm.fmuladd.f64(double 0xBEDF09B28BA4D955, double %r2, double 0x3F66EA28D118B474)
   %pp = call double @llvm.fmuladd.f64(double %pp1, double %r4, double %pp0)
@@ -355,12 +358,20 @@ fast:
   %num = bitcast i64 %num_b to double
   %den = bitcast i64 %den_b to double
   %res_d = fdiv double %num, %den
+  ; The low 29 bits are discarded by fptrunc. Recompute with the
+  ; compensated kernel within 2^-15 float ULP of a rounding midpoint.
+  %bits = bitcast double %res_d to i64
+  %low = and i64 %bits, 536870911
+  %offset = sub i64 %low, 268419072
+  %near = icmp ule i64 %offset, 32768
+  br i1 %near, label %fallback, label %round
+round:
   %res = fptrunc double %res_d to float
   ret float %res
 }
 
 ; ============================================================================
-; Inverse trig: asinf, acosf, atanf, atan2f (pure ashr bitmask -- 100% branchless on SSE2!)
+; Inverse trig: asinf, acosf, atanf, atan2f
 ; ============================================================================
 
 define dso_local float @lml_asinf(float %x) nounwind memory(none) {
@@ -473,26 +484,6 @@ fast:
   ret float %res
 }
 
-; Weighted degree-8 Estrin minimax for atan(z) on [0, 1] (used by atan2f)
-define internal float @atan_unit_f32(float %z) nounwind memory(none) alwaysinline {
-entry:
-  %t = fmul float %z, %z
-  %t2 = fmul float %t, %t
-  %t4 = fmul float %t2, %t2
-  %t8 = fmul float %t4, %t4
-  %p01 = call float @llvm.fmuladd.f32(float 0x3FC9991FE0000000, float %t, float 0xBFD55553E0000000)
-  %p23 = call float @llvm.fmuladd.f32(float 0x3FBC099FE0000000, float %t, float 0xBFC2421B60000000)
-  %p45 = call float @llvm.fmuladd.f32(float 0x3FADAC9E80000000, float %t, float 0xBFB5834920000000)
-  %p67 = call float @llvm.fmuladd.f32(float 0x3F865A6660000000, float %t, float 0xBF9FED1680000000)
-  %p03 = call float @llvm.fmuladd.f32(float %p23, float %t2, float %p01)
-  %p47 = call float @llvm.fmuladd.f32(float %p67, float %t2, float %p45)
-  %p07 = call float @llvm.fmuladd.f32(float %p47, float %t4, float %p03)
-  %p = call float @llvm.fmuladd.f32(float 0xBF5D630000000000, float %t8, float %p07)
-  %z3 = fmul float %z, %t
-  %res = call float @llvm.fmuladd.f32(float %z3, float %p, float %z)
-  ret float %res
-}
-
 ; 100% branchless 3-region atanf: thresholds 0.5625 (9/16) & 2.25 avoid 0.5 binade loss (<= 1.0 ULP!)
 define dso_local float @lml_atanf(float %x) nounwind memory(none) {
 entry:
@@ -565,174 +556,23 @@ entry:
 
 define dso_local float @lml_atan2f(float %y, float %x) nounwind memory(none) {
 entry:
-  ; Fast guard catches 0, Inf, NaN in either argument (all finite non-zero floats take fast path)
-  %xb = bitcast float %x to i32
-  %yb = bitcast float %y to i32
-  %axb = and i32 %xb, 2147483647
-  %ayb = and i32 %yb, 2147483647
-  %xu = sub i32 %axb, 1
-  %yu = sub i32 %ayb, 1
-  %x_bad = icmp uge i32 %xu, 2139095039 ; 0x7F7FFFFF
-  %y_bad = icmp uge i32 %yu, 2139095039
-  %special = or i1 %x_bad, %y_bad
-  br i1 %special, label %slow, label %fast
-fast:
-  ; Pure ashr bitmask blend (zero hidden branch mispredictions on SSE2!)
-  %sw_d = sub i32 %axb, %ayb
-  %sw_m = ashr i32 %sw_d, 31 ; -1 if ayb > axb else 0
-  %ab_x = xor i32 %axb, %ayb
-  %ab_a = and i32 %ab_x, %sw_m
-  %mnb = xor i32 %ayb, %ab_a ; min(axb, ayb)
-  %mxb = xor i32 %axb, %ab_a ; max(axb, ayb)
-  %mn = bitcast i32 %mnb to float
-  %mx = bitcast i32 %mxb to float
-  %z = fdiv float %mn, %mx
-  %r = call float @atan_unit_f32(float %z)
-  %rb = bitcast float %r to i32
-  %xneg_m = ashr i32 %xb, 31 ; -1 if x < 0 else 0
-  %neg_r_m = xor i32 %sw_m, %xneg_m
-  %neg_sgn = and i32 %neg_r_m, -2147483648
-  %srb = xor i32 %rb, %neg_sgn
-  %sr = bitcast i32 %srb to float
-  %hi_ns = and i32 %xneg_m, 1078530011 ; PI_HI or 0
-  %lo_ns = and i32 %xneg_m, -1279541970 ; PI_LO or 0
-  %hix = xor i32 %hi_ns, 1070141403 ; PI_2_HI
-  %hia = and i32 %hix, %sw_m
-  %hi_b = xor i32 %hi_ns, %hia
-  %lox = xor i32 %lo_ns, -1287930578 ; PI_2_LO
-  %loa = and i32 %lox, %sw_m
-  %lo_b = xor i32 %lo_ns, %loa
-  %hi = bitcast i32 %hi_b to float
-  %lo = bitcast i32 %lo_b to float
-  %hs = fadd float %hi, %sr
-  %df = fsub float %hi, %hs
-  %hs_lo = fadd float %df, %sr
-  %rem = fadd float %hs_lo, %lo
-  %mag = fadd float %hs, %rem
-  %mag_b = bitcast float %mag to i32
-  %ysgn = and i32 %yb, -2147483648
-  %out_b = or i32 %mag_b, %ysgn
-  %res = bitcast i32 %out_b to float
-  ret float %res
-slow:
-  %any_nan = fcmp uno float %y, %x
-  br i1 %any_nan, label %ret_nan, label %chk_x0
-ret_nan:
-  ret float 0x7FF8000000000000
-chk_x0:
-  %x_z = icmp eq i32 %axb, 0
-  br i1 %x_z, label %on_x0, label %chk_y0
-on_x0:
-  %y_z0 = icmp eq i32 %ayb, 0
-  br i1 %y_z0, label %both_z, label %ret_p2
-both_z:
-  %xneg_z = icmp slt i32 %xb, 0
-  %zm = select i1 %xneg_z, float 0x400921FB60000000, float 0.0
-  %zr = call float @llvm.copysign.f32(float %zm, float %y)
-  ret float %zr
-ret_p2:
-  %p2 = call float @llvm.copysign.f32(float 0x3FF921FB60000000, float %y)
-  ret float %p2
-chk_y0:
-  %y_z = icmp eq i32 %ayb, 0
-  br i1 %y_z, label %on_y0, label %chk_inf
-on_y0:
-  %xneg_y = icmp slt i32 %xb, 0
-  %ym = select i1 %xneg_y, float 0x400921FB60000000, float 0.0
-  %yr = call float @llvm.copysign.f32(float %ym, float %y)
-  ret float %yr
-chk_inf:
-  %x_inf = icmp eq i32 %axb, 2139095040
-  %y_inf = icmp eq i32 %ayb, 2139095040
-  %both_inf = and i1 %x_inf, %y_inf
-  br i1 %both_inf, label %on_both_inf, label %one_inf
-on_both_inf:
-  %xneg_i = icmp slt i32 %xb, 0
-  %ang_i = select i1 %xneg_i, float 0x4002D97C80000000, float 0x3FE921FB60000000
-  %ir = call float @llvm.copysign.f32(float %ang_i, float %y)
-  ret float %ir
-one_inf:
-  br i1 %y_inf, label %ret_p2, label %x_inf_only
-x_inf_only:
-  %xneg_xi = icmp slt i32 %xb, 0
-  %ang_xi = select i1 %xneg_xi, float 0x400921FB60000000, float 0.0
-  %xir = call float @llvm.copysign.f32(float %ang_xi, float %y)
-  ret float %xir
+  %yd = fpext float %y to double
+  %xd = fpext float %x to double
+  %rd = call double @lml_atan2(double %yd, double %xd)
+  %r = fptrunc double %rd to float
+  ret float %r
 }
 
 ; ============================================================================
-; Exponentials: expf, exp2f, expm1f (single guard + Estrin, zero fptosi)
+; Exponentials: expf, exp2f, expm1f
 ; ============================================================================
 
 define dso_local float @lml_expf(float %x) nounwind memory(none) {
 entry:
-  ; Single fast guard: |x| < 87.3365f guarantees k in [-126, 126], finite normal output
-  %ax = call float @llvm.fabs.f32(float %x)
-  %special = fcmp uge float %ax, 0x4055D58960000000 ; 87.33651
-  br i1 %special, label %on_special, label %fast
-fast:
-  %t_sh = call float @llvm.fmuladd.f32(float %x, float 0x3FF7154760000000, float 12582912.0) ; x/ln2 + 1.5*2^23
-  %kf = fsub float %t_sh, 12582912.0
-  %nkf = fneg float %kf
-  %r0 = call float @llvm.fmuladd.f32(float %nkf, float 0x3FE62E4000000000, float %x) ; LN2_HI
-  %r = call float @llvm.fmuladd.f32(float %nkf, float 0x3EB7F7D1C0000000, float %r0) ; LN2_LO
-  ; Degree-6 minimax Estrin tail: exp(r) = 1 + (r + r^2 * ((c2 + c3*r) + r^2*((c4 + c5*r) + c6*r^2)))
-  ; Single rounding at 1.0 avoids binade-crossing ULP loss (<= 1 ULP everywhere)
-  %r2 = fmul float %r, %r
-  %q01 = call float @llvm.fmuladd.f32(float 0x3FC55547C0000000, float %r, float 0.5)
-  %q23 = call float @llvm.fmuladd.f32(float 0x3F8123D860000000, float %r, float 0x3FA5554700000000)
-  %q24 = call float @llvm.fmuladd.f32(float 0x3F56DA75C0000000, float %r2, float %q23)
-  %q = call float @llvm.fmuladd.f32(float %q24, float %r2, float %q01)
-  %tail = call float @llvm.fmuladd.f32(float %q, float %r2, float %r)
-  %p = fadd float 1.0, %tail
-  ; 2^k directly from t_sh bits ((t_sh_bits + 127) << 23) -- zero fptosi!
-  %tb = bitcast float %t_sh to i32
-  %eb = add i32 %tb, 127
-  %sh = shl i32 %eb, 23
-  %sc = bitcast i32 %sh to float
-  %res = fmul float %p, %sc
-  ret float %res
-on_special:
-  %is_nan = fcmp uno float %x, %x
-  br i1 %is_nan, label %ret_x, label %chk_ovf
-ret_x:
-  ret float %x
-chk_ovf:
-  %ovf = fcmp oge float %x, 0x40562E4300000000 ; 88.722839
-  br i1 %ovf, label %ret_inf, label %chk_udf
-ret_inf:
-  ret float 0x7FF0000000000000
-chk_udf:
-  %udf = fcmp ole float %x, 0xC059FE36A0000000 ; -103.972084
-  br i1 %udf, label %ret_zero, label %split_scale
-ret_zero:
-  ret float 0.0
-split_scale:
-  %ts = call float @llvm.fmuladd.f32(float %x, float 0x3FF7154760000000, float 12582912.0)
-  %kfs = fsub float %ts, 12582912.0
-  %nkfs = fneg float %kfs
-  %rs0 = call float @llvm.fmuladd.f32(float %nkfs, float 0x3FE62E4000000000, float %x)
-  %rs = call float @llvm.fmuladd.f32(float %nkfs, float 0x3EB7F7D1C0000000, float %rs0)
-  %rs2 = fmul float %rs, %rs
-  %sq01 = call float @llvm.fmuladd.f32(float 0x3FC55547C0000000, float %rs, float 0.5)
-  %sq23 = call float @llvm.fmuladd.f32(float 0x3F8123D860000000, float %rs, float 0x3FA5554700000000)
-  %sq24 = call float @llvm.fmuladd.f32(float 0x3F56DA75C0000000, float %rs2, float %sq23)
-  %sq = call float @llvm.fmuladd.f32(float %sq24, float %rs2, float %sq01)
-  %stail = call float @llvm.fmuladd.f32(float %sq, float %rs2, float %rs)
-  %ps = fadd float 1.0, %stail
-  %tbs = bitcast float %ts to i32
-  %ks = sub i32 %tbs, 1262485504 ; - 0x4B400000
-  %k1 = ashr i32 %ks, 1
-  %k2 = sub i32 %ks, %k1
-  %e1 = add i32 %k1, 127
-  %e2 = add i32 %k2, 127
-  %sh1 = shl i32 %e1, 23
-  %sh2 = shl i32 %e2, 23
-  %s1 = bitcast i32 %sh1 to float
-  %s2 = bitcast i32 %sh2 to float
-  %ps1 = fmul float %ps, %s1
-  %res2 = fmul float %ps1, %s2
-  ret float %res2
+  %xd = fpext float %x to double
+  %rd = call double @lml_exp(double %xd)
+  %r = fptrunc double %rd to float
+  ret float %r
 }
 
 define dso_local float @lml_exp2f(float %x) nounwind memory(none) {
@@ -809,7 +649,7 @@ entry:
 }
 
 ; ============================================================================
-; Logarithms: logf, log2f, log1pf (single fast guard + 3-stage Estrin)
+; Logarithms: logf, log2f, log1pf
 ; ============================================================================
 
 define dso_local float @lml_logf(float %x) nounwind memory(none) {
@@ -872,65 +712,10 @@ core:
 
 define dso_local float @lml_log2f(float %x) nounwind memory(none) {
 entry:
-  ; Single fast guard: positive normals [0x00800000, 0x7F7FFFFF]
-  %bits0 = bitcast float %x to i32
-  %u = sub i32 %bits0, 8388608
-  %special = icmp uge i32 %u, 2130706432
-  br i1 %special, label %on_special, label %core
-on_special:
-  %is_z = fcmp oeq float %x, 0.0
-  br i1 %is_z, label %ret_ninf, label %chk_bad
-ret_ninf:
-  ret float 0xFFF0000000000000
-chk_bad:
-  %bad = fcmp ult float %x, 0.0
-  br i1 %bad, label %ret_nan, label %chk_inf
-ret_nan:
-  ret float 0x7FF8000000000000
-chk_inf:
-  %is_inf = fcmp oeq float %x, 0x7FF0000000000000
-  br i1 %is_inf, label %ret_inf, label %do_sub
-ret_inf:
-  ret float 0x7FF0000000000000
-do_sub:
-  %xs = fmul float %x, 16777216.0
-  %bs = bitcast float %xs to i32
-  br label %core
-core:
-  %bits = phi i32 [ %bits0, %entry ], [ %bs, %do_sub ]
-  %ebias = phi i32 [ -127, %entry ], [ -151, %do_sub ]
-  %exp_u = lshr i32 %bits, 23
-  %e0 = add i32 %exp_u, %ebias
-  %mant = and i32 %bits, 8388607
-  %mb0 = or i32 %mant, 1065353216
-  %ge_sq2 = icmp uge i32 %mb0, 1068827891 ; sqrt(2)
-  %e1 = add i32 %e0, 1
-  %e = select i1 %ge_sq2, i32 %e1, i32 %e0
-  %mb1 = sub i32 %mb0, 8388608
-  %mb = select i1 %ge_sq2, i32 %mb1, i32 %mb0
-  %m = bitcast i32 %mb to float
-  %f = fsub float %m, 1.0
-  %f2 = fmul float %f, %f
-  %f4 = fmul float %f2, %f2
-  ; Degree-10 Estrin ln(1+f) = f + p_tail -> Fast2Sum (hi_m, lo_m) * (1/ln2) avoids binade loss (<= 1 ULP)
-  %q0 = call float @llvm.fmuladd.f32(float 0xBFD0002280000000, float %f, float 0x3FD5555540000000)
-  %q1 = call float @llvm.fmuladd.f32(float 0xBFC54720E0000000, float %f, float 0x3FC999FF80000000)
-  %q2 = call float @llvm.fmuladd.f32(float 0xBFC0D877C0000000, float %f, float 0x3FC22DA9C0000000)
-  %q3 = call float @llvm.fmuladd.f32(float 0xBFB38AE420000000, float %f, float 0x3FC055BB20000000)
-  %r0 = call float @llvm.fmuladd.f32(float %q1, float %f2, float %q0)
-  %r1 = call float @llvm.fmuladd.f32(float %q3, float %f2, float %q2)
-  %q = call float @llvm.fmuladd.f32(float %r1, float %f4, float %r0)
-  %fq = call float @llvm.fmuladd.f32(float %f, float %q, float -0.5)
-  %p_tail = fmul float %f2, %fq
-  %hi_m = fadd float %f, %p_tail
-  %df_m = fsub float %f, %hi_m
-  %lo_m = fadd float %df_m, %p_tail
-  %l2_lo0 = fmul float %lo_m, 0x3FF7154760000000 ; lo_m * INV_LN2_HI
-  %l2_lo = call float @llvm.fmuladd.f32(float %hi_m, float 0x3E54AE0C00000000, float %l2_lo0) ; + hi_m * INV_LN2_LO
-  %ef = sitofp i32 %e to float
-  %hi = call float @llvm.fmuladd.f32(float %hi_m, float 0x3FF7154760000000, float %ef) ; e + hi_m * INV_LN2_HI
-  %res = fadd float %hi, %l2_lo
-  ret float %res
+  %xd = fpext float %x to double
+  %rd = call double @lml_log2(double %xd)
+  %r = fptrunc double %rd to float
+  ret float %r
 }
 
 define dso_local float @lml_log1pf(float %x) nounwind memory(none) {
@@ -1321,15 +1106,17 @@ tail:
   ret float %res2
 }
 
-; Exact pbrt-v4 ErfInv(float x) with 3-stage Estrin polynomial evaluation
+; Clamped pbrt-v4 estimate followed by one binary64 Newton step.
 define dso_local float @lml_erfinvf(float %x_in) nounwind memory(none) {
 entry:
   %lo = fcmp olt float %x_in, 0xBFEFFFEB00000000
   %hi = fcmp ogt float %x_in, 0x3FEFFFEB00000000
   %x0 = select i1 %lo, float 0xBFEFFFEB00000000, float %x_in
   %x = select i1 %hi, float 0x3FEFFFEB00000000, float %x0
-  %nx = fneg float %x
-  %omx2 = call float @llvm.fmuladd.f32(float %nx, float %x, float 1.0)
+  %xd = fpext float %x to double
+  %xx = fmul double %xd, %xd
+  %diff = fsub double 1.0, %xx
+  %omx2 = fptrunc double %diff to float
   %lw = call float @lml_logf(float %omx2)
   %w = fneg float %lw
   %lt5 = fcmp olt float %w, 5.0
@@ -1347,8 +1134,7 @@ branch1:
   %a47 = call float @llvm.fmuladd.f32(float %a67, float %u2, float %a45)
   %a07 = call float @llvm.fmuladd.f32(float %a47, float %u4, float %a03)
   %p1 = call float @llvm.fmuladd.f32(float 0x3E5E2CB100000000, float %u8, float %a07)
-  %r1 = fmul float %p1, %x
-  ret float %r1
+  br label %refine
 branch2:
   %sw = call float @llvm.sqrt.f32(float %w)
   %w2 = fsub float %sw, 3.0
@@ -1363,39 +1149,61 @@ branch2:
   %b47 = call float @llvm.fmuladd.f32(float %b67, float %v2, float %b45)
   %b07 = call float @llvm.fmuladd.f32(float %b47, float %v4, float %b03)
   %p2 = call float @llvm.fmuladd.f32(float 0xBF2A3E1360000000, float %v8, float %b07)
-  %r2 = fmul float %p2, %x
-  ret float %r2
+  br label %refine
+refine:
+  %p = phi float [ %p1, %branch1 ], [ %p2, %branch2 ]
+  %pd = fpext float %p to double
+  %y = fmul double %pd, %xd
+  %erf = call double @lml_erf(double %y)
+  %err = fsub double %xd, %erf
+  %yy = fmul double %y, %y
+  %exp = call double @lml_exp(double %yy)
+  %slope_inv = fmul double %exp, 0x3FEC5BF891B4EF6B ; sqrt(pi)/2
+  %delta = fmul double %err, %slope_inv
+  %root = fadd double %y, %delta
+  %rounded = fptrunc double %root to float
+  %res = call float @llvm.copysign.f32(float %rounded, float %x)
+  ret float %res
 }
 
 ; ============================================================================
-; Fast Exponentials: fast_expf & fast_exp4f (round-to-nearest + deg-4 Estrin)
+; Fast Exponentials: fast_expf & fast_exp4f (split reduction + degree-6 Estrin)
 ; ============================================================================
 
 define dso_local float @lml_fast_expf(float %x) nounwind memory(none) alwaysinline {
 entry:
   %is_nan = fcmp uno float %x, %x
-  %is_udf = fcmp olt float %x, 0xC055D589E0000000 ; -87.33654
+  %is_udf = fcmp ole float %x, 0xC059FE36A0000000
   %is_ovf = fcmp oge float %x, 0x40562E4300000000 ; 88.722839
   %t0 = call float @llvm.fmuladd.f32(float %x, float 0x3FF7154760000000, float 12582912.0)
-  ; Ordered clamp t0 into [12582912 - 126, 12582912 + 127] (k in [-126, 127], NaN/Inf-safe)
-  %ge_lo = fcmp oge float %t0, 12582786.0
-  %t1 = select i1 %ge_lo, float %t0, float 12582786.0
-  %le_hi = fcmp ole float %t1, 12583039.0
-  %t_sh = select i1 %le_hi, float %t1, float 12583039.0
+  ; Ordered clamp t0 into [12582912 - 150, 12582912 + 128] (k in [-150, 128], NaN/Inf-safe)
+  %ge_lo = fcmp oge float %t0, 12582762.0
+  %t1 = select i1 %ge_lo, float %t0, float 12582762.0
+  %le_hi = fcmp ole float %t1, 12583040.0
+  %t_sh = select i1 %le_hi, float %t1, float 12583040.0
   %kf = fsub float %t_sh, 12582912.0
   %nkf = fneg float %kf
-  %r = call float @llvm.fmuladd.f32(float %nkf, float 0x3FE62E4300000000, float %x)
-  ; Degree-4 minimax Estrin on [-ln2/2, ln2/2] (poly rel err <= 3.7e-6, exact 1.0 at x=0)
+  %r0 = call float @llvm.fmuladd.f32(float %nkf, float 0x3FE62E4000000000, float %x)
+  %r = call float @llvm.fmuladd.f32(float %nkf, float 0x3EB7F7D1C0000000, float %r0)
   %r2 = fmul float %r, %r
-  %p01 = call float @llvm.fmuladd.f32(float 0x3FEFFFB340000000, float %r, float 1.0)
-  %p23 = call float @llvm.fmuladd.f32(float 0x3FC57E0B60000000, float %r, float 0x3FE0005B60000000)
-  %p24 = call float @llvm.fmuladd.f32(float 0x3FA53A1000000000, float %r2, float %p23)
-  %ep = call float @llvm.fmuladd.f32(float %p24, float %r2, float %p01)
-  %tb = bitcast float %t_sh to i32
-  %eb = add i32 %tb, 127
-  %sh = shl i32 %eb, 23
-  %sf = bitcast i32 %sh to float
-  %res0 = fmul float %ep, %sf
+  %q01 = call float @llvm.fmuladd.f32(float 0x3FC55547C0000000, float %r, float 0.5)
+  %q23 = call float @llvm.fmuladd.f32(float 0x3F8123D860000000, float %r, float 0x3FA5554700000000)
+  %q24 = call float @llvm.fmuladd.f32(float 0x3F56DA75C0000000, float %r2, float %q23)
+  %q = call float @llvm.fmuladd.f32(float %q24, float %r2, float %q01)
+  %tail = call float @llvm.fmuladd.f32(float %q, float %r2, float %r)
+  %ep = fadd float 1.0, %tail
+  ; Split k so both factors are normal, even at -150 and +128.
+  %k = fptosi float %kf to i32
+  %k1 = ashr i32 %k, 1
+  %k2 = sub i32 %k, %k1
+  %e1 = add i32 %k1, 127
+  %e2 = add i32 %k2, 127
+  %b1 = shl i32 %e1, 23
+  %b2 = shl i32 %e2, 23
+  %s1 = bitcast i32 %b1 to float
+  %s2 = bitcast i32 %b2 to float
+  %scaled = fmul float %ep, %s1
+  %res0 = fmul float %scaled, %s2
   %res1 = select i1 %is_udf, float 0.0, float %res0
   %res2 = select i1 %is_ovf, float 0x7FF0000000000000, float %res1
   %res = select i1 %is_nan, float %x, float %res2
@@ -1405,26 +1213,36 @@ entry:
 define dso_local <4 x float> @lml_fast_exp4f(<4 x float> %x) nounwind memory(none) alwaysinline {
 entry:
   %is_nan = fcmp uno <4 x float> %x, %x
-  %is_udf = fcmp olt <4 x float> %x, <float 0xC055D589E0000000, float 0xC055D589E0000000, float 0xC055D589E0000000, float 0xC055D589E0000000>
+  %is_udf = fcmp ole <4 x float> %x, <float 0xC059FE36A0000000, float 0xC059FE36A0000000, float 0xC059FE36A0000000, float 0xC059FE36A0000000>
   %is_ovf = fcmp oge <4 x float> %x, <float 0x40562E4300000000, float 0x40562E4300000000, float 0x40562E4300000000, float 0x40562E4300000000>
   %t0 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %x, <4 x float> <float 0x3FF7154760000000, float 0x3FF7154760000000, float 0x3FF7154760000000, float 0x3FF7154760000000>, <4 x float> <float 12582912.0, float 12582912.0, float 12582912.0, float 12582912.0>)
-  %ge_lo = fcmp oge <4 x float> %t0, <float 12582786.0, float 12582786.0, float 12582786.0, float 12582786.0>
-  %t1 = select <4 x i1> %ge_lo, <4 x float> %t0, <4 x float> <float 12582786.0, float 12582786.0, float 12582786.0, float 12582786.0>
-  %le_hi = fcmp ole <4 x float> %t1, <float 12583039.0, float 12583039.0, float 12583039.0, float 12583039.0>
-  %t_sh = select <4 x i1> %le_hi, <4 x float> %t1, <4 x float> <float 12583039.0, float 12583039.0, float 12583039.0, float 12583039.0>
+  %ge_lo = fcmp oge <4 x float> %t0, <float 12582762.0, float 12582762.0, float 12582762.0, float 12582762.0>
+  %t1 = select <4 x i1> %ge_lo, <4 x float> %t0, <4 x float> <float 12582762.0, float 12582762.0, float 12582762.0, float 12582762.0>
+  %le_hi = fcmp ole <4 x float> %t1, <float 12583040.0, float 12583040.0, float 12583040.0, float 12583040.0>
+  %t_sh = select <4 x i1> %le_hi, <4 x float> %t1, <4 x float> <float 12583040.0, float 12583040.0, float 12583040.0, float 12583040.0>
   %kf = fsub <4 x float> %t_sh, <float 12582912.0, float 12582912.0, float 12582912.0, float 12582912.0>
   %nkf = fneg <4 x float> %kf
-  %r = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %nkf, <4 x float> <float 0x3FE62E4300000000, float 0x3FE62E4300000000, float 0x3FE62E4300000000, float 0x3FE62E4300000000>, <4 x float> %x)
+  %r0 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %nkf, <4 x float> splat (float 0x3FE62E4000000000), <4 x float> %x)
+  %r = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %nkf, <4 x float> splat (float 0x3EB7F7D1C0000000), <4 x float> %r0)
   %r2 = fmul <4 x float> %r, %r
-  %p01 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> <float 0x3FEFFFB340000000, float 0x3FEFFFB340000000, float 0x3FEFFFB340000000, float 0x3FEFFFB340000000>, <4 x float> %r, <4 x float> <float 1.0, float 1.0, float 1.0, float 1.0>)
-  %p23 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> <float 0x3FC57E0B60000000, float 0x3FC57E0B60000000, float 0x3FC57E0B60000000, float 0x3FC57E0B60000000>, <4 x float> %r, <4 x float> <float 0x3FE0005B60000000, float 0x3FE0005B60000000, float 0x3FE0005B60000000, float 0x3FE0005B60000000>)
-  %p24 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> <float 0x3FA53A1000000000, float 0x3FA53A1000000000, float 0x3FA53A1000000000, float 0x3FA53A1000000000>, <4 x float> %r2, <4 x float> %p23)
-  %ep = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %p24, <4 x float> %r2, <4 x float> %p01)
-  %tb = bitcast <4 x float> %t_sh to <4 x i32>
-  %eb = add <4 x i32> %tb, <i32 127, i32 127, i32 127, i32 127>
-  %sh = shl <4 x i32> %eb, <i32 23, i32 23, i32 23, i32 23>
-  %sf = bitcast <4 x i32> %sh to <4 x float>
-  %res0 = fmul <4 x float> %ep, %sf
+  %q01 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> splat (float 0x3FC55547C0000000), <4 x float> %r, <4 x float> splat (float 0.5))
+  %q23 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> splat (float 0x3F8123D860000000), <4 x float> %r, <4 x float> splat (float 0x3FA5554700000000))
+  %q24 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> splat (float 0x3F56DA75C0000000), <4 x float> %r2, <4 x float> %q23)
+  %q = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %q24, <4 x float> %r2, <4 x float> %q01)
+  %tail = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %q, <4 x float> %r2, <4 x float> %r)
+  %ep = fadd <4 x float> splat (float 1.0), %tail
+  ; Split k so both factors are normal, even at -150 and +128.
+  %k = fptosi <4 x float> %kf to <4 x i32>
+  %k1 = ashr <4 x i32> %k, splat (i32 1)
+  %k2 = sub <4 x i32> %k, %k1
+  %e1 = add <4 x i32> %k1, splat (i32 127)
+  %e2 = add <4 x i32> %k2, splat (i32 127)
+  %b1 = shl <4 x i32> %e1, splat (i32 23)
+  %b2 = shl <4 x i32> %e2, splat (i32 23)
+  %s1 = bitcast <4 x i32> %b1 to <4 x float>
+  %s2 = bitcast <4 x i32> %b2 to <4 x float>
+  %scaled = fmul <4 x float> %ep, %s1
+  %res0 = fmul <4 x float> %scaled, %s2
   %res1 = select <4 x i1> %is_udf, <4 x float> zeroinitializer, <4 x float> %res0
   %res2 = select <4 x i1> %is_ovf, <4 x float> <float 0x7FF0000000000000, float 0x7FF0000000000000, float 0x7FF0000000000000, float 0x7FF0000000000000>, <4 x float> %res1
   %res = select <4 x i1> %is_nan, <4 x float> %x, <4 x float> %res2
@@ -1448,29 +1266,27 @@ entry:
   %le_hi = fcmp ole <4 x float> %t1, <float 12583040.0, float 12583040.0, float 12583040.0, float 12583040.0>
   %t_sh = select <4 x i1> %le_hi, <4 x float> %t1, <4 x float> <float 12583040.0, float 12583040.0, float 12583040.0, float 12583040.0>
   %kf = fsub <4 x float> %t_sh, <float 12582912.0, float 12582912.0, float 12582912.0, float 12582912.0>
-  %nkf = fneg <4 x float> %kf
-  %r0 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %nkf, <4 x float> <float 0x3FE62E4000000000, float 0x3FE62E4000000000, float 0x3FE62E4000000000, float 0x3FE62E4000000000>, <4 x float> %x)
-  %r = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %nkf, <4 x float> <float 0x3EB7F7D1C0000000, float 0x3EB7F7D1C0000000, float 0x3EB7F7D1C0000000, float 0x3EB7F7D1C0000000>, <4 x float> %r0)
-  %r2 = fmul <4 x float> %r, %r
-  %q01 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> <float 0x3FC55547C0000000, float 0x3FC55547C0000000, float 0x3FC55547C0000000, float 0x3FC55547C0000000>, <4 x float> %r, <4 x float> <float 0.5, float 0.5, float 0.5, float 0.5>)
-  %q23 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> <float 0x3F8123D860000000, float 0x3F8123D860000000, float 0x3F8123D860000000, float 0x3F8123D860000000>, <4 x float> %r, <4 x float> <float 0x3FA5554700000000, float 0x3FA5554700000000, float 0x3FA5554700000000, float 0x3FA5554700000000>)
-  %q24 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> <float 0x3F56DA75C0000000, float 0x3F56DA75C0000000, float 0x3F56DA75C0000000, float 0x3F56DA75C0000000>, <4 x float> %r2, <4 x float> %q23)
-  %q = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %q24, <4 x float> %r2, <4 x float> %q01)
-  %tail = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %q, <4 x float> %r2, <4 x float> %r)
-  %p = fadd <4 x float> <float 1.0, float 1.0, float 1.0, float 1.0>, %tail
-  ; Branchless split scaling 2^k1 * 2^k2 handles both subnormal outputs and k=128 cleanly
-  %tb = bitcast <4 x float> %t_sh to <4 x i32>
-  %k = sub <4 x i32> %tb, <i32 1262485504, i32 1262485504, i32 1262485504, i32 1262485504>
-  %k1 = ashr <4 x i32> %k, <i32 1, i32 1, i32 1, i32 1>
-  %k2 = sub <4 x i32> %k, %k1
-  %e1 = add <4 x i32> %k1, <i32 127, i32 127, i32 127, i32 127>
-  %e2 = add <4 x i32> %k2, <i32 127, i32 127, i32 127, i32 127>
-  %sh1 = shl <4 x i32> %e1, <i32 23, i32 23, i32 23, i32 23>
-  %sh2 = shl <4 x i32> %e2, <i32 23, i32 23, i32 23, i32 23>
-  %s1 = bitcast <4 x i32> %sh1 to <4 x float>
-  %s2 = bitcast <4 x i32> %sh2 to <4 x float>
-  %ps1 = fmul <4 x float> %p, %s1
-  %res0 = fmul <4 x float> %ps1, %s2
+  ; All possible scale factors are normal in binary64. Round just once,
+  ; after scaling the degree-9 Taylor polynomial on |r| <= ln(2)/2.
+  %kd = fpext <4 x float> %kf to <4 x double>
+  %xd = fpext <4 x float> %x to <4 x double>
+  %kl = fmul <4 x double> %kd, splat (double 0x3FE62E42FEFA39EF)
+  %r = fsub <4 x double> %xd, %kl
+  %p8 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> splat (double 0x3EC71DE3A556C734), <4 x double> %r, <4 x double> splat (double 0x3EFA01A01A01A01A))
+  %p7 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %p8, <4 x double> %r, <4 x double> splat (double 0x3F2A01A01A01A01A))
+  %p6 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %p7, <4 x double> %r, <4 x double> splat (double 0x3F56C16C16C16C17))
+  %p5 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %p6, <4 x double> %r, <4 x double> splat (double 0x3F81111111111111))
+  %p4 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %p5, <4 x double> %r, <4 x double> splat (double 0x3FA5555555555555))
+  %p3 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %p4, <4 x double> %r, <4 x double> splat (double 0x3FC5555555555555))
+  %p2 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %p3, <4 x double> %r, <4 x double> splat (double 0x3FE0000000000000))
+  %p1 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %p2, <4 x double> %r, <4 x double> splat (double 0x3FF0000000000000))
+  %p0 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %p1, <4 x double> %r, <4 x double> splat (double 0x3FF0000000000000))
+  %k = fptosi <4 x float> %kf to <4 x i64>
+  %biased = add <4 x i64> %k, splat (i64 1023)
+  %bits = shl <4 x i64> %biased, splat (i64 52)
+  %scale = bitcast <4 x i64> %bits to <4 x double>
+  %scaled = fmul <4 x double> %p0, %scale
+  %res0 = fptrunc <4 x double> %scaled to <4 x float>
   %res1 = select <4 x i1> %is_udf, <4 x float> zeroinitializer, <4 x float> %res0
   %res2 = select <4 x i1> %is_ovf, <4 x float> <float 0x7FF0000000000000, float 0x7FF0000000000000, float 0x7FF0000000000000, float 0x7FF0000000000000>, <4 x float> %res1
   %res = select <4 x i1> %is_nan, <4 x float> %x, <4 x float> %res2
@@ -1498,53 +1314,33 @@ entry:
   %mb1 = sub <4 x i32> %mb0, <i32 8388608, i32 8388608, i32 8388608, i32 8388608>
   %mb = select <4 x i1> %ge_sq2, <4 x i32> %mb1, <4 x i32> %mb0
   %m = bitcast <4 x i32> %mb to <4 x float>
-  %f = fsub <4 x float> %m, <float 1.0, float 1.0, float 1.0, float 1.0>
-  %f2 = fmul <4 x float> %f, %f
-  %f4 = fmul <4 x float> %f2, %f2
-  %q0 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> <float 0xBFD0002280000000, float 0xBFD0002280000000, float 0xBFD0002280000000, float 0xBFD0002280000000>, <4 x float> %f, <4 x float> <float 0x3FD5555540000000, float 0x3FD5555540000000, float 0x3FD5555540000000, float 0x3FD5555540000000>)
-  %q1 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> <float 0xBFC54720E0000000, float 0xBFC54720E0000000, float 0xBFC54720E0000000, float 0xBFC54720E0000000>, <4 x float> %f, <4 x float> <float 0x3FC999FF80000000, float 0x3FC999FF80000000, float 0x3FC999FF80000000, float 0x3FC999FF80000000>)
-  %q2 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> <float 0xBFC0D877C0000000, float 0xBFC0D877C0000000, float 0xBFC0D877C0000000, float 0xBFC0D877C0000000>, <4 x float> %f, <4 x float> <float 0x3FC22DA9C0000000, float 0x3FC22DA9C0000000, float 0x3FC22DA9C0000000, float 0x3FC22DA9C0000000>)
-  %q3 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> <float 0xBFB38AE420000000, float 0xBFB38AE420000000, float 0xBFB38AE420000000, float 0xBFB38AE420000000>, <4 x float> %f, <4 x float> <float 0x3FC055BB20000000, float 0x3FC055BB20000000, float 0x3FC055BB20000000, float 0x3FC055BB20000000>)
-  %r0 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %q1, <4 x float> %f2, <4 x float> %q0)
-  %r1 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %q3, <4 x float> %f2, <4 x float> %q2)
-  %q = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %r1, <4 x float> %f4, <4 x float> %r0)
-  %fq = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %f, <4 x float> %q, <4 x float> <float -0.5, float -0.5, float -0.5, float -0.5>)
-  %p_tail = fmul <4 x float> %f2, %fq
-  %ef = sitofp <4 x i32> %e to <4 x float>
-  %lo_t = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %ef, <4 x float> <float 0x3EB7F7D1C0000000, float 0x3EB7F7D1C0000000, float 0x3EB7F7D1C0000000, float 0x3EB7F7D1C0000000>, <4 x float> %p_tail)
-  %lm = fadd <4 x float> %f, %lo_t
-  %res0 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %ef, <4 x float> <float 0x3FE62E4000000000, float 0x3FE62E4000000000, float 0x3FE62E4000000000, float 0x3FE62E4000000000>, <4 x float> %lm)
+  ; log(m) = 2 atanh((m-1)/(m+1)). With |z| < 0.172 the tail
+  ; after z^11 is bounded by 2*|z|^13/(13*(1-z^2)) < 1.9e-11.
+  %md = fpext <4 x float> %m to <4 x double>
+  %num = fsub <4 x double> %md, splat (double 1.0)
+  %den = fadd <4 x double> %md, splat (double 1.0)
+  %z = fdiv <4 x double> %num, %den
+  %zz = fmul <4 x double> %z, %z
+  %p4 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> splat (double 0x3FC745D1745D1746), <4 x double> %zz, <4 x double> splat (double 0x3FCC71C71C71C71C))
+  %p3 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %p4, <4 x double> %zz, <4 x double> splat (double 0x3FD2492492492492))
+  %p2 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %p3, <4 x double> %zz, <4 x double> splat (double 0x3FD999999999999A))
+  %p1 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %p2, <4 x double> %zz, <4 x double> splat (double 0x3FE5555555555555))
+  %p0 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %p1, <4 x double> %zz, <4 x double> splat (double 0x4000000000000000))
+  %lm = fmul <4 x double> %z, %p0
+  %ed = sitofp <4 x i32> %e to <4 x double>
+  %log = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %ed, <4 x double> splat (double 0x3FE62E42FEFA39EF), <4 x double> %lm)
+  %res0 = fptrunc <4 x double> %log to <4 x float>
   %res1 = select <4 x i1> %is_inf, <4 x float> <float 0x7FF0000000000000, float 0x7FF0000000000000, float 0x7FF0000000000000, float 0x7FF0000000000000>, <4 x float> %res0
   %res2 = select <4 x i1> %is_bad, <4 x float> <float 0x7FF8000000000000, float 0x7FF8000000000000, float 0x7FF8000000000000, float 0x7FF8000000000000>, <4 x float> %res1
   %res = select <4 x i1> %is_z, <4 x float> <float 0xFFF0000000000000, float 0xFFF0000000000000, float 0xFFF0000000000000, float 0xFFF0000000000000>, <4 x float> %res2
   ret <4 x float> %res
 }
 
-; Fast positive-input <4 x float> log for shading / HairBxDF (deg-7 Estrin, max abs err <= 2.7e-6)
+; Same normalization and exceptional lanes as log4f. Absolute error
+; <= 3.82e-6 on positive finite inputs, including binary32 rounding.
 define dso_local <4 x float> @lml_fast_log4f(<4 x float> %x) nounwind memory(none) alwaysinline {
 entry:
-  %bits = bitcast <4 x float> %x to <4 x i32>
-  %exp_u = lshr <4 x i32> %bits, <i32 23, i32 23, i32 23, i32 23>
-  %e0 = sub <4 x i32> %exp_u, <i32 127, i32 127, i32 127, i32 127>
-  %mant = and <4 x i32> %bits, <i32 8388607, i32 8388607, i32 8388607, i32 8388607>
-  %mb0 = or <4 x i32> %mant, <i32 1065353216, i32 1065353216, i32 1065353216, i32 1065353216>
-  %ge_sq2 = icmp uge <4 x i32> %mb0, <i32 1068827891, i32 1068827891, i32 1068827891, i32 1068827891>
-  %e1 = add <4 x i32> %e0, <i32 1, i32 1, i32 1, i32 1>
-  %e = select <4 x i1> %ge_sq2, <4 x i32> %e1, <4 x i32> %e0
-  %mb1 = sub <4 x i32> %mb0, <i32 8388608, i32 8388608, i32 8388608, i32 8388608>
-  %mb = select <4 x i1> %ge_sq2, <4 x i32> %mb1, <4 x i32> %mb0
-  %m = bitcast <4 x i32> %mb to <4 x float>
-  %f = fsub <4 x float> %m, <float 1.0, float 1.0, float 1.0, float 1.0>
-  %f2 = fmul <4 x float> %f, %f
-  %f4 = fmul <4 x float> %f2, %f2
-  %q01 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> <float 0xBFCFF0CF20000000, float 0xBFCFF0CF20000000, float 0xBFCFF0CF20000000, float 0xBFCFF0CF20000000>, <4 x float> %f, <4 x float> <float 0x3FD5550140000000, float 0x3FD5550140000000, float 0x3FD5550140000000, float 0x3FD5550140000000>)
-  %q23 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> <float 0xBFC775FB60000000, float 0xBFC775FB60000000, float 0xBFC775FB60000000, float 0xBFC775FB60000000>, <4 x float> %f, <4 x float> <float 0x3FC9D83960000000, float 0x3FC9D83960000000, float 0x3FC9D83960000000, float 0x3FC9D83960000000>)
-  %q03 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %q23, <4 x float> %f2, <4 x float> %q01)
-  %q = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> <float 0x3FC090A5A0000000, float 0x3FC090A5A0000000, float 0x3FC090A5A0000000, float 0x3FC090A5A0000000>, <4 x float> %f4, <4 x float> %q03)
-  %fq = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %f, <4 x float> %q, <4 x float> <float -0.5, float -0.5, float -0.5, float -0.5>)
-  %lm = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %f2, <4 x float> %fq, <4 x float> %f)
-  %ef = sitofp <4 x i32> %e to <4 x float>
-  %res = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %ef, <4 x float> <float 0x3FE62E4300000000, float 0x3FE62E4300000000, float 0x3FE62E4300000000, float 0x3FE62E4300000000>, <4 x float> %lm)
+  %res = call <4 x float> @lml_log4f(<4 x float> %x)
   ret <4 x float> %res
 }
 
@@ -1630,7 +1426,21 @@ entry:
   %res1 = select <4 x i1> %p_udf, <4 x float> zeroinitializer, <4 x float> %res0
   %res2 = select <4 x i1> %p_ovf, <4 x float> <float 0x7FF0000000000000, float 0x7FF0000000000000, float 0x7FF0000000000000, float 0x7FF0000000000000>, <4 x float> %res1
   %y_lt0 = fcmp olt <4 x float> %y, zeroinitializer
-  %x0_val = select <4 x i1> %y_lt0, <4 x float> <float 0x7FF0000000000000, float 0x7FF0000000000000, float 0x7FF0000000000000, float 0x7FF0000000000000>, <4 x float> zeroinitializer
+  %x0_mag = select <4 x i1> %y_lt0, <4 x float> <float 0x7FF0000000000000, float 0x7FF0000000000000, float 0x7FF0000000000000, float 0x7FF0000000000000>, <4 x float> zeroinitializer
+  ; All odd binary32 integers have magnitude below 2^24.
+  %ay = call <4 x float> @llvm.fabs.v4f32(<4 x float> %y)
+  %small = fcmp olt <4 x float> %ay, splat (float 16777216.0)
+  %safe = select <4 x i1> %small, <4 x float> %ay, <4 x float> zeroinitializer
+  %yi = fptosi <4 x float> %safe to <4 x i32>
+  %yf = sitofp <4 x i32> %yi to <4 x float>
+  %integer = fcmp oeq <4 x float> %yf, %ay
+  %lsb = trunc <4 x i32> %yi to <4 x i1>
+  %odd = and <4 x i1> %integer, %lsb
+  %x_bits = bitcast <4 x float> %x to <4 x i32>
+  %signed = icmp slt <4 x i32> %x_bits, zeroinitializer
+  %negate = and <4 x i1> %signed, %odd
+  %neg_mag = fneg <4 x float> %x0_mag
+  %x0_val = select <4 x i1> %negate, <4 x float> %neg_mag, <4 x float> %x0_mag
   %res3 = select <4 x i1> %is_x0, <4 x float> %x0_val, <4 x float> %res2
   %xinf_val = select <4 x i1> %y_lt0, <4 x float> zeroinitializer, <4 x float> <float 0x7FF0000000000000, float 0x7FF0000000000000, float 0x7FF0000000000000, float 0x7FF0000000000000>
   %res4 = select <4 x i1> %is_xinf, <4 x float> %xinf_val, <4 x float> %res3
@@ -1662,22 +1472,23 @@ fast:
   %nkd = fneg <4 x double> %kd
   %rd0 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %nkd, <4 x double> <double 0x3FF921FB54400000, double 0x3FF921FB54400000, double 0x3FF921FB54400000, double 0x3FF921FB54400000>, <4 x double> %xd)
   %rd = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %nkd, <4 x double> <double 0x3DD0B4611A626331, double 0x3DD0B4611A626331, double 0x3DD0B4611A626331, double 0x3DD0B4611A626331>, <4 x double> %rd0)
-  %r = fptrunc <4 x double> %rd to <4 x float>
-  %r2 = fmul <4 x float> %r, %r
-  %r4 = fmul <4 x float> %r2, %r2
-  ; Parallel 2-stage Estrin for sin(r) and cos(r) in <4 x float>
-  %sp0 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> <float 0x3F811110E0000000, float 0x3F811110E0000000, float 0x3F811110E0000000, float 0x3F811110E0000000>, <4 x float> %r2, <4 x float> <float 0xBFC5555560000000, float 0xBFC5555560000000, float 0xBFC5555560000000, float 0xBFC5555560000000>)
-  %sp1 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> <float 0x3EC6DBE4A0000000, float 0x3EC6DBE4A0000000, float 0x3EC6DBE4A0000000, float 0x3EC6DBE4A0000000>, <4 x float> %r2, <4 x float> <float 0xBF2A013A80000000, float 0xBF2A013A80000000, float 0xBF2A013A80000000, float 0xBF2A013A80000000>)
-  %sp = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %sp1, <4 x float> %r4, <4 x float> %sp0)
-  %r3 = fmul <4 x float> %r, %r2
-  %sv0 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %r3, <4 x float> %sp, <4 x float> %r)
-  ; Preserve exact -0.0 and tiny subnormals on sin
-  %tiny = fcmp olt <4 x float> %ax, <float 0x3F30000000000000, float 0x3F30000000000000, float 0x3F30000000000000, float 0x3F30000000000000>
-  %sv = select <4 x i1> %tiny, <4 x float> %x, <4 x float> %sv0
-  %cp0 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> <float 0x3FA55554C0000000, float 0x3FA55554C0000000, float 0x3FA55554C0000000, float 0x3FA55554C0000000>, <4 x float> %r2, <4 x float> <float -0.5, float -0.5, float -0.5, float -0.5>)
-  %cp1 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> <float 0x3EF9A6F980000000, float 0x3EF9A6F980000000, float 0x3EF9A6F980000000, float 0x3EF9A6F980000000>, <4 x float> %r2, <4 x float> <float 0xBF56C0E0A0000000, float 0xBF56C0E0A0000000, float 0xBF56C0E0A0000000, float 0xBF56C0E0A0000000>)
-  %cp = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %cp1, <4 x float> %r4, <4 x float> %cp0)
-  %cv = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %r2, <4 x float> %cp, <4 x float> <float 1.0, float 1.0, float 1.0, float 1.0>)
+  ; Keep both reduced polynomials in binary64 through the last term.
+  %r2 = fmul <4 x double> %rd, %rd
+  %sp4 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> splat (double 0xBE5AE64567F544E4), <4 x double> %r2, <4 x double> splat (double 0x3EC71DE3A556C734))
+  %sp3 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %sp4, <4 x double> %r2, <4 x double> splat (double 0xBF2A01A01A01A01A))
+  %sp2 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %sp3, <4 x double> %r2, <4 x double> splat (double 0x3F81111111111111))
+  %sp1 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %sp2, <4 x double> %r2, <4 x double> splat (double 0xBFC5555555555555))
+  %sp0 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %sp1, <4 x double> %r2, <4 x double> splat (double 0x3FF0000000000000))
+  %cp4 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> splat (double 0xBE927E4FB7789F5C), <4 x double> %r2, <4 x double> splat (double 0x3EFA01A01A01A01A))
+  %cp3 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %cp4, <4 x double> %r2, <4 x double> splat (double 0xBF56C16C16C16C17))
+  %cp2 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %cp3, <4 x double> %r2, <4 x double> splat (double 0x3FA5555555555555))
+  %cp1 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %cp2, <4 x double> %r2, <4 x double> splat (double 0xBFE0000000000000))
+  %cp0 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %cp1, <4 x double> %r2, <4 x double> splat (double 0x3FF0000000000000))
+  %sd = fmul <4 x double> %rd, %sp0
+  %sv0 = fptrunc <4 x double> %sd to <4 x float>
+  %zero = fcmp oeq <4 x float> %x, zeroinitializer
+  %sv = select <4 x i1> %zero, <4 x float> %x, <4 x float> %sv0
+  %cv = fptrunc <4 x double> %cp0 to <4 x float>
   ; Branchless 4-lane quadrant select & XOR sign flip
   %tb64 = bitcast <4 x double> %t_sh to <4 x i64>
   %k = trunc <4 x i64> %tb64 to <4 x i32>

@@ -1783,7 +1783,7 @@ d1:
 ; Shared RFC 1951 inflate core writing into OutSink (fixed or growable).
 ; If out_consumed != null, writes byte-aligned consumed input byte count on success.
 ; Returns 1 on success, 0 on error/EOF/cap overflow.
-define internal i32 @inflate_core(ptr %src, i64 %src_len, ptr captures(none) %sink, ptr captures(address_is_null) %out_consumed) nounwind {
+define internal i32 @inflate_core(ptr %src, i64 %src_len, i64 %max_window, ptr captures(none) %sink, ptr captures(address_is_null) %out_consumed) nounwind {
 entry:
   %br = alloca %struct.BitReader, align 8
   %lt = alloca [2352 x i32], align 16
@@ -1815,6 +1815,8 @@ init_br:
   %sink_dstp = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 0
   %sink_capp = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 1
   %sink_posp = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 2
+  ; Each gzip member starts a new history, shared by all its blocks.
+  %stream_start = load i64, ptr %sink_posp, align 8
   br label %block_loop
 
 block_loop:
@@ -1934,9 +1936,9 @@ dyn_bounds:
   %hlit = add i32 %hlit0, 257
   %hdist = add i32 %hdist0, 1
   %hclen = add i32 %hclen0, 4
-  ; RFC 1951 §3.2.7: HLIT <= 286, HDIST <= 30
+  ; RFC 1951 §3.2.7: HLIT <= 286, HDIST <= 32 (symbols 30 and 31 remain invalid on decode)
   %hlit_ok = icmp sle i32 %hlit, 286
-  %hdist_ok = icmp sle i32 %hdist, 30
+  %hdist_ok = icmp sle i32 %hdist, 32
   %hd_ok = and i1 %hlit_ok, %hdist_ok
   br i1 %hd_ok, label %dyn_cl_init, label %fail
 
@@ -1967,7 +1969,7 @@ cl_build:
   %cb_ok = call i32 @huff_build(ptr %lt, ptr %cl0, i32 19, i32 0)
   %cb_good = icmp ne i32 %cb_ok, 0
   %tot_syms = add i32 %hlit, %hdist
-  %tot_ok = icmp sle i32 %tot_syms, 316
+  %tot_ok = icmp sle i32 %tot_syms, 318
   %cl_all_ok = and i1 %cb_good, %tot_ok
   br i1 %cl_all_ok, label %al_loop, label %fail
 
@@ -2368,7 +2370,10 @@ fast_dist_decode:
   %fmdist = add i32 %fdb, %fdex
   %fmdist64 = zext i32 %fmdist to i64
   %fmlen64 = zext i32 %fmlen to i64
-  %fdist_ok = icmp ule i64 %fmdist64, %fn_out
+  %fhistory = sub i64 %fn_out, %stream_start
+  %fin_history = icmp ule i64 %fmdist64, %fhistory
+  %fin_window = icmp ule i64 %fmdist64, %max_window
+  %fdist_ok = and i1 %fin_history, %fin_window
   br i1 %fdist_ok, label %fast_match_copy, label %fail
 
 fast_match_copy:
@@ -2487,7 +2492,10 @@ match_dist_ok:
   %op_m = load i64, ptr %sink_posp, align 8
   %mdist64 = zext i32 %mdist to i64
   %mlen64 = zext i32 %mlen to i64
-  %dist_ok = icmp ule i64 %mdist64, %op_m
+  %history = sub i64 %op_m, %stream_start
+  %in_history = icmp ule i64 %mdist64, %history
+  %in_window = icmp ule i64 %mdist64, %max_window
+  %dist_ok = and i1 %in_history, %in_window
   br i1 %dist_ok, label %match_ensure, label %fail
 
 match_ensure:
@@ -2525,6 +2533,24 @@ fail:
   ret i32 0
 }
 
+; Compare the gap between starts with the earlier range's length. This
+; avoids forming either end address. Empty ranges never overlap.
+define internal i1 @ranges_overlap(ptr %a, i64 %alen, ptr %b, i64 %blen) nounwind memory(none) {
+entry:
+  %ai = ptrtoaddr ptr %a to i64
+  %bi = ptrtoaddr ptr %b to i64
+  %ab = sub i64 %bi, %ai
+  %ba = sub i64 %ai, %bi
+  %b_in_a = icmp ult i64 %ab, %alen
+  %a_in_b = icmp ult i64 %ba, %blen
+  %inside = or i1 %b_in_a, %a_in_b
+  %a_nonempty = icmp sgt i64 %alen, 0
+  %b_nonempty = icmp sgt i64 %blen, 0
+  %both = and i1 %a_nonempty, %b_nonempty
+  %overlap = and i1 %both, %inside
+  ret i1 %overlap
+}
+
 ; Raw RFC 1951 DEFLATE inflate into caller buffer.
 ; Returns 1 on success, 0 on error/overflow. Writes decompressed length to *out_len.
 define dso_local i32 @lml_inflate_raw(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr captures(address_is_null) %out_len) nounwind {
@@ -2537,7 +2563,9 @@ entry:
   %bad_dst = and i1 %null_dst, %pos_cap
   %b01 = or i1 %neg_cap, %null_ol
   %bad = or i1 %b01, %bad_dst
-  br i1 %bad, label %fail, label %run
+  %overlap = call i1 @ranges_overlap(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap)
+  %invalid = or i1 %bad, %overlap
+  br i1 %invalid, label %fail, label %run
 
 run:
   %s0 = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 0
@@ -2550,7 +2578,7 @@ run:
   store i64 0, ptr %s2, align 8
   store i64 %dst_cap, ptr %s3, align 8
   store i32 0, ptr %s4, align 4
-  %ok = call i32 @inflate_core(ptr %src, i64 %src_len, ptr %sink, ptr null)
+  %ok = call i32 @inflate_core(ptr %src, i64 %src_len, i64 32768, ptr %sink, ptr null)
   %is_ok = icmp ne i32 %ok, 0
   br i1 %is_ok, label %success, label %fail
 
@@ -2582,7 +2610,9 @@ entry:
   %b23 = or i1 %neg_cap, %null_ol
   %b03 = or i1 %b01, %b23
   %bad_arg = or i1 %b03, %bad_dst
-  br i1 %bad_arg, label %fail, label %chk_hdr
+  %overlap = call i1 @ranges_overlap(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap)
+  %invalid = or i1 %bad_arg, %overlap
+  br i1 %invalid, label %fail, label %chk_hdr
 chk_hdr:
   %b0 = load i8, ptr %src, align 1
   %p1 = getelementptr i8, ptr %src, i64 1
@@ -2618,7 +2648,9 @@ do_inf:
   store i64 0, ptr %consumed, align 8
   %raw_p = getelementptr i8, ptr %src, i64 2
   %raw_len = sub i64 %src_len, 6
-  %inf_ok = call i32 @inflate_core(ptr %raw_p, i64 %raw_len, ptr %sink, ptr %consumed)
+  %cinfo64 = zext i8 %cinfo to i64
+  %window = shl i64 256, %cinfo64
+  %inf_ok = call i32 @inflate_core(ptr %raw_p, i64 %raw_len, i64 %window, ptr %sink, ptr %consumed)
   %iok = icmp ne i32 %inf_ok, 0
   %cons = load i64, ptr %consumed, align 8
   %exact_end = icmp eq i64 %cons, %raw_len
@@ -2660,7 +2692,7 @@ fail:
 
 ; Gzip decompress allocating output buffer (*out_buf via @lml_alloc, caller calls @lml_free).
 ; Enforces a 256 MiB default cap (268435456 bytes) against decompression bombs.
-define dso_local i32 @lml_gzip_decompress(ptr %src, i64 %src_len, ptr captures(address_is_null) %out_buf, ptr captures(address_is_null) %out_len) nounwind {
+define dso_local i32 @lml_gzip_decompress(ptr %src, i64 %src_len, ptr %out_buf, ptr %out_len) nounwind {
 entry:
   %r = call i32 @lml_gzip_decompress_capped(ptr %src, i64 %src_len, i64 268435456, ptr %out_buf, ptr %out_len)
   ret i32 %r
@@ -2669,10 +2701,21 @@ entry:
 ; RFC 1952 gzip decompress with strict output cap (max_out == 0 allows only 0-byte empty streams),
 ; reserved FLG bit rejection, FHCRC verification, trailing-garbage rejection, and concatenated
 ; multi-member gzip support (RFC 1952 §2.2).
-define dso_local i32 @lml_gzip_decompress_capped(ptr %src, i64 %src_len, i64 %max_out, ptr captures(address_is_null) %out_buf, ptr captures(address_is_null) %out_len) nounwind {
+define dso_local i32 @lml_gzip_decompress_capped(ptr %src, i64 %src_len, i64 %max_out, ptr %out_buf, ptr %out_len) nounwind {
 entry:
   %sink = alloca %struct.OutSink, align 8
   %consumed = alloca i64, align 8
+  ; The payload is freshly allocated. Check the caller's two output
+  ; slots before clearing either, even on a malformed stream.
+  %buf_alias = call i1 @ranges_overlap(ptr %src, i64 %src_len, ptr %out_buf, i64 8)
+  %len_alias = call i1 @ranges_overlap(ptr %src, i64 %src_len, ptr %out_len, i64 8)
+  %src_alias = or i1 %buf_alias, %len_alias
+  %has_src = icmp ne ptr %src, null
+  %overlap = and i1 %has_src, %src_alias
+  %slots_alias = call i1 @ranges_overlap(ptr %out_buf, i64 8, ptr %out_len, i64 8)
+  %invalid = or i1 %overlap, %slots_alias
+  br i1 %invalid, label %fail, label %clear_outputs
+clear_outputs:
   %has_ob = icmp ne ptr %out_buf, null
   br i1 %has_ob, label %z_ob, label %chk_ol
 z_ob:
@@ -2739,10 +2782,11 @@ parse_hdr:
   %b_ex = icmp ne i8 %has_ex, 0
   br i1 %b_ex, label %skip_ex, label %chk_name
 skip_ex:
-  %ex_hdr_end = add i64 %hpos0, 2
-  %ex_hdr_oob = icmp sgt i64 %ex_hdr_end, %src_len
+  %ex_hdr_rem = sub i64 %src_len, %hpos0
+  %ex_hdr_oob = icmp ult i64 %ex_hdr_rem, 2
   br i1 %ex_hdr_oob, label %fail_free, label %rd_xlen
 rd_xlen:
+  %ex_hdr_end = add i64 %hpos0, 2
   %ex_lo_p = getelementptr i8, ptr %src, i64 %hpos0
   %ex_hi_i = add i64 %hpos0, 1
   %ex_hi_p = getelementptr i8, ptr %src, i64 %ex_hi_i
@@ -2752,11 +2796,14 @@ rd_xlen:
   %ex_h64 = zext i8 %ex_hi to i64
   %ex_hs = shl i64 %ex_h64, 8
   %ex_len = or i64 %ex_l64, %ex_hs
+  %ex_rem = sub i64 %src_len, %ex_hdr_end
+  %ex_oob = icmp ugt i64 %ex_len, %ex_rem
+  br i1 %ex_oob, label %fail_free, label %ex_done
+ex_done:
   %pos_ex = add i64 %ex_hdr_end, %ex_len
-  %ex_oob = icmp sgt i64 %pos_ex, %src_len
-  br i1 %ex_oob, label %fail_free, label %chk_name
+  br label %chk_name
 chk_name:
-  %pos1 = phi i64 [ %hpos0, %parse_hdr ], [ %pos_ex, %rd_xlen ]
+  %pos1 = phi i64 [ %hpos0, %parse_hdr ], [ %pos_ex, %ex_done ]
   %has_nm = and i8 %flg, 8
   %b_nm = icmp ne i8 %has_nm, 0
   br i1 %b_nm, label %skip_nm, label %chk_cmt
@@ -2791,10 +2838,11 @@ chk_hcrc:
   %b_hc = icmp ne i8 %has_hc, 0
   br i1 %b_hc, label %verify_hcrc, label %chk_body_bounds
 verify_hcrc:
-  %pos3_2 = add i64 %pos3, 2
-  %hc_oob = icmp sgt i64 %pos3_2, %src_len
+  %hc_rem = sub i64 %src_len, %pos3
+  %hc_oob = icmp ult i64 %hc_rem, 2
   br i1 %hc_oob, label %fail_free, label %do_hcrc
 do_hcrc:
+  %pos3_2 = add i64 %pos3, 2
   %hdr_bytes = sub i64 %pos3, %mstart
   %hcrc32 = call i32 @lml_crc32(ptr %mptr, i64 %hdr_bytes, i32 0)
   %calc_hc16 = and i32 %hcrc32, 65535
@@ -2849,7 +2897,7 @@ do_gz_inf:
   store i64 0, ptr %consumed, align 8
   %raw_p = getelementptr i8, ptr %src, i64 %pos
   %raw_avail = sub i64 %tail_lim, %pos
-  %inf_ok = call i32 @inflate_core(ptr %raw_p, i64 %raw_avail, ptr %sink, ptr %consumed)
+  %inf_ok = call i32 @inflate_core(ptr %raw_p, i64 %raw_avail, i64 32768, ptr %sink, ptr %consumed)
   %iok = icmp ne i32 %inf_ok, 0
   br i1 %iok, label %chk_trailer, label %fail_free
 chk_trailer:
@@ -2926,11 +2974,16 @@ loop:
   %blk = select i1 %gt, i64 65535, i64 %rem
   %spos1 = add i64 %spos, %blk
   %is_last = icmp sge i64 %spos1, %src_len
-  %need = add i64 %dpos, 5
-  %dpos1 = add i64 %need, %blk
-  %fit = icmp sle i64 %dpos1, %dst_cap
+  %space = sub i64 %dst_cap, %dpos
+  %has_header = icmp uge i64 %space, 5
+  br i1 %has_header, label %check_payload, label %fail
+check_payload:
+  %payload = sub i64 %space, 5
+  %fit = icmp ule i64 %blk, %payload
   br i1 %fit, label %emit, label %fail
 emit:
+  %need = add i64 %dpos, 5
+  %dpos1 = add i64 %need, %blk
   %hdr_b = select i1 %is_last, i8 1, i8 0
   %p0 = getelementptr i8, ptr %dst, i64 %dpos
   store i8 %hdr_b, ptr %p0, align 1
@@ -3192,7 +3245,7 @@ overflow:
 }
 
 ; Fast LZ77 + fixed-Huffman compressor for inputs > 65536 bytes using caller-supplied
-; zeroed 32768-entry [32768 x i32] hash table (stores pos + 1 where 0 = empty, zero memset).
+; zeroed 32768-entry [32768 x i64] hash table (stores pos + 1 where 0 = empty).
 ; Returns 1 on success, 0 on dst_cap overflow.
 define internal i32 @deflate_fixed_large(ptr captures(none) %src, i64 %src_len, ptr captures(none) %dst, i64 %dst_cap, ptr captures(none) %out_len, ptr captures(none) %ht) nounwind noinline memory(read, argmem: readwrite) {
 entry:
@@ -3219,17 +3272,15 @@ do_hash:
   %hm = mul i32 %v24, 506832829
   %hidx = lshr i32 %hm, 17 ; 15-bit index [0..32767]
   %hidx64 = zext i32 %hidx to i64
-  %hp = getelementptr i32, ptr %ht, i64 %hidx64
-  %prev_raw = load i32, ptr %hp, align 4
+  %hp = getelementptr i64, ptr %ht, i64 %hidx64
+  %prev_raw = load i64, ptr %hp, align 8
   %pos_p1 = add i64 %pos, 1
-  %cur32 = trunc i64 %pos_p1 to i32
-  store i32 %cur32, ptr %hp, align 4
-  %has_prev = icmp ne i32 %prev_raw, 0
+  store i64 %pos_p1, ptr %hp, align 8
+  %has_prev = icmp ne i64 %prev_raw, 0
   br i1 %has_prev, label %chk_dist, label %emit_lit_w
 
 chk_dist:
-  %prev_z = zext i32 %prev_raw to i64
-  %prev64 = sub i64 %prev_z, 1
+  %prev64 = sub i64 %prev_raw, 1
   %dist = sub i64 %pos, %prev64
   %d_ok0 = icmp sgt i64 %dist, 0
   %d_ok1 = icmp sle i64 %dist, 32768
@@ -3419,7 +3470,7 @@ overflow:
 }
 
 ; Raw RFC 1951 DEFLATE compress: fast 3-byte hash LZ77 + fixed Huffman (auto fallback to stored).
-define dso_local i32 @lml_deflate_raw(ptr captures(address_is_null) %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr captures(address_is_null) %out_len) nounwind {
+define dso_local i32 @lml_deflate_raw(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr captures(address_is_null) %out_len) nounwind {
 entry:
   %neg_s = icmp slt i64 %src_len, 0
   %neg_c = icmp slt i64 %dst_cap, 0
@@ -3434,7 +3485,9 @@ entry:
   %b23 = or i1 %null_ol, %bad_d
   %b03 = or i1 %b01, %b23
   %bad = or i1 %b03, %bad_s
-  br i1 %bad, label %fail_arg, label %chk_empty
+  %overlap = call i1 @ranges_overlap(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap)
+  %invalid = or i1 %bad, %overlap
+  br i1 %invalid, label %fail_arg, label %chk_empty
 
 fail_arg:
   ret i32 0
@@ -3457,8 +3510,8 @@ do_small:
   br i1 %sm_good, label %ret_one, label %do_stored
 
 init_large:
-  ; 32768-entry zeroed hash table (128 KiB, 0 = empty, zero memset needed); fallback on OOM
-  %ht = call ptr @lml_alloc_zero(i64 131072)
+  ; 32768-entry zeroed hash table (256 KiB, 0 = empty); fallback on OOM
+  %ht = call ptr @lml_alloc_zero(i64 262144)
   %ht_null = icmp eq ptr %ht, null
   br i1 %ht_null, label %do_stored, label %do_large
 
@@ -3476,7 +3529,7 @@ do_stored:
   ret i32 %sok
 }
 
-define dso_local i32 @lml_zlib_compress(ptr captures(address_is_null) %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr captures(address_is_null) %out_len) nounwind {
+define dso_local i32 @lml_zlib_compress(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr captures(address_is_null) %out_len) nounwind {
 entry:
   %raw_len = alloca i64, align 8
   %neg_s = icmp slt i64 %src_len, 0
@@ -3490,7 +3543,9 @@ entry:
   %e23 = or i1 %short_cap, %null_d
   %e03 = or i1 %e01, %e23
   %bad_arg = or i1 %e03, %null_ol
-  br i1 %bad_arg, label %fail, label %do_comp
+  %overlap = call i1 @ranges_overlap(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap)
+  %invalid = or i1 %bad_arg, %overlap
+  br i1 %invalid, label %fail, label %do_comp
 do_comp:
   %body = getelementptr i8, ptr %dst, i64 2
   %body_cap = sub i64 %dst_cap, 6

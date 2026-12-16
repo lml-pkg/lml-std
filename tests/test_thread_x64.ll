@@ -9,7 +9,7 @@
 ; Overflow test context: { ptr total_count, ptr bad_count }
 %struct.OvfCtx = type { ptr, ptr }
 ; Concurrent external test context: { ptr tid0_active, ptr tid0_coll, ptr work_sum }
-%struct.ExtCtx = type { ptr, ptr, ptr }
+%struct.ExtCtx = type { ptr, ptr, ptr, i64 } ; last field is the start barrier
 
 declare void @lml_test_record(ptr, i32)
 declare i32 @lml_thread_num_cpus()
@@ -19,7 +19,8 @@ declare void @lml_time_sleep_ns(i64)
 declare void @lml_thread_yield()
 declare i32 @lml_thread_spawn(ptr, ptr, ptr, i64)
 declare void @lml_thread_join(ptr)
-declare void @lml_futex_wait(ptr, i32)
+declare void @lml_exit(i32)
+declare i64 @lml_sys4(i32, i64, i64, i64, i64)
 declare void @lml_futex_wake(ptr, i32)
 declare void @lml_parallel_init(i32)
 declare void @lml_parallel_cleanup()
@@ -34,7 +35,7 @@ declare i32 @lml_str_copy(ptr, i32, ptr)
 declare i32 @lml_str_append(ptr, i32, ptr)
 declare i32 @lml_str_len(ptr)
 declare i32 @lml_str_eq(ptr, ptr)
-declare i32 @lml_fs_user_runtime_dir(ptr, i32)
+@std_temp = external global [1024 x i8]
 declare i32 @lml_fs_mkdir_p(ptr, i32)
 declare i32 @lml_fs_exists(ptr)
 declare i32 @lml_fs_remove(ptr)
@@ -178,6 +179,89 @@ add_cnt:
   ret void
 }
 
+; Wait for a participant without making a missing worker hang the suite.
+define internal i1 @await_count(ptr %p, i64 %target) nounwind {
+entry:
+  %start = call i64 @lml_time_now_ns()
+  br label %check
+check:
+  %seen = load atomic i64, ptr %p acquire, align 8
+  %ready = icmp uge i64 %seen, %target
+  br i1 %ready, label %done, label %pause
+pause:
+  call void @lml_thread_yield()
+  %now = call i64 @lml_time_now_ns()
+  %elapsed = sub i64 %now, %start
+  %expired = icmp uge i64 %elapsed, 2000000000
+  br i1 %expired, label %done, label %check
+done:
+  ret i1 %ready
+}
+
+; The unsigned span is UINT64_MAX. Only three reservations are valid.
+@t_wide = private constant [24 x i8] c"thread/wide_and_cleanup\00"
+define internal void @wide_cb(i64 %s, i64 %e, i32 %tid, ptr %mask) nounwind {
+entry:
+  %a = icmp eq i64 %s, -9223372036854775808
+  %b = icmp eq i64 %s, -1
+  %c = icmp eq i64 %s, 9223372036854775806
+  %ab_end = select i1 %a, i64 -1, i64 9223372036854775806
+  %expected = select i1 %c, i64 9223372036854775807, i64 %ab_end
+  %valid = icmp eq i64 %expected, %e
+  %bc = select i1 %b, i32 2, i32 0
+  %ab = select i1 %a, i32 1, i32 %bc
+  %bit = select i1 %c, i32 4, i32 %ab
+  %prev = atomicrmw or ptr %mask, i32 %bit acq_rel, align 4
+  %again = and i32 %prev, %bit
+  %new = icmp eq i32 %again, 0
+  %known = icmp ne i32 %bit, 0
+  %unique = and i1 %new, %known
+  %ok = and i1 %unique, %valid
+  br i1 %ok, label %done, label %wrapped
+wrapped:
+  ; A wrapping scheduler may otherwise issue duplicate chunks forever.
+  call void @lml_test_record(ptr @t_wide, i32 0)
+  %removed = call i32 @lml_fs_remove(ptr @std_temp)
+  call void @lml_exit(i32 1)
+  unreachable
+done:
+  ret void
+}
+
+; A second external caller starts cleanup while the caller callback is live.
+; Phase 1 = callback entered, 2 = cleanup starting, 3 = callback leaving,
+; 4 = cleanup returned after the callback. A timeout leaves the phase short.
+define internal void @cleanup_worker(ptr %phase) nounwind {
+entry:
+  %active = call i1 @await_count(ptr %phase, i64 1)
+  br i1 %active, label %cleanup, label %done
+cleanup:
+  store atomic i64 2, ptr %phase release, align 8
+  call void @lml_parallel_cleanup()
+  %finished = cmpxchg ptr %phase, i64 3, i64 4 acq_rel acquire, align 8
+  br label %done
+done:
+  ret void
+}
+
+define internal void @cleanup_cb(i64 %s, i64 %e, i32 %tid, ptr %phase) nounwind {
+entry:
+  store atomic i64 1, ptr %phase release, align 8
+  %started = call i1 @await_count(ptr %phase, i64 2)
+  br i1 %started, label %check, label %done
+check:
+  call void @lml_parallel_cleanup()
+  call void @lml_parallel_init(i32 1)
+  %nt = call i32 @lml_parallel_num_threads()
+  %intact = icmp eq i32 %nt, 4
+  br i1 %intact, label %leave, label %done
+leave:
+  store atomic i64 3, ptr %phase release, align 8
+  br label %done
+done:
+  ret void
+}
+
 ; H2: nested ParallelFor outer callback
 define internal void @h2_outer_cb(i64 %s, i64 %e, i32 %tid, ptr %vctx) nounwind {
 entry:
@@ -189,11 +273,21 @@ entry:
   %ic_p = load ptr, ptr %ip, align 8
   %ws_p = load ptr, ptr %wp, align 8
   %is_w = icmp sgt i32 %tid, 0
-  br i1 %is_w, label %inc_w, label %do_nest
+  br i1 %is_w, label %inc_w, label %wait_worker
+wait_worker:
+  %present = call i1 @await_count(ptr %ws_p, i64 1)
+  br i1 %present, label %do_nest, label %missed
+missed:
+  %miss = atomicrmw add ptr %mis_p, i64 1 seq_cst, align 8
+  store atomic i64 -1, ptr %ws_p release, align 8
+  ret void
 inc_w:
   %wo = atomicrmw add ptr %ws_p, i64 1 seq_cst, align 8
   br label %do_nest
 do_nest:
+  ; Lifecycle operations are ignored for both caller and worker callbacks.
+  call void @lml_parallel_cleanup()
+  call void @lml_parallel_init(i32 1)
   %n0 = getelementptr %struct.NestedCtx, ptr %nc, i64 0, i32 0
   %n1 = getelementptr %struct.NestedCtx, ptr %nc, i64 0, i32 1
   %n2 = getelementptr %struct.NestedCtx, ptr %nc, i64 0, i32 2
@@ -235,7 +329,10 @@ add_sum:
 
 define internal void @h2_ext_worker(ptr %vctx) nounwind {
 entry:
-  br label %loop
+  %gate = getelementptr %struct.ExtCtx, ptr %vctx, i64 0, i32 3
+  %old = atomicrmw add ptr %gate, i64 1 acq_rel, align 8
+  %ready = call i1 @await_count(ptr %gate, i64 2)
+  br i1 %ready, label %loop, label %done
 loop:
   %r = phi i32 [ 0, %entry ], [ %r1, %loop ]
   call void @lml_parallel_for(i64 0, i64 64, i64 8, ptr @h2_ext_cb, ptr %vctx)
@@ -249,31 +346,34 @@ done:
 
 define internal void @test_linux_fs_h1() nounwind {
 entry:
-  %run = alloca [256 x i8], align 1
-  %base = alloca [300 x i8], align 1
-  %vic = alloca [320 x i8], align 1
-  %tgt = alloca [320 x i8], align 1
-  %lnk = alloca [320 x i8], align 1
-  %ldir = alloca [1600 x i8], align 1
-  %lfile = alloca [1620 x i8], align 1
+  %base = alloca [1100 x i8], align 1
+  %vic = alloca [1120 x i8], align 1
+  %tgt = alloca [1120 x i8], align 1
+  %lnk = alloca [1120 x i8], align 1
+  %ldir = alloca [2400 x i8], align 1
+  %lfile = alloca [2420 x i8], align 1
   %rb1 = alloca %struct.LmlByteBuf, align 8
   %rb2 = alloca %struct.LmlByteBuf, align 8
   %err = alloca i32, align 4
 
-  %rr = call i32 @lml_fs_user_runtime_dir(ptr %run, i32 256)
-  %c0 = call i32 @lml_str_copy(ptr %base, i32 300, ptr %run)
-  %c1 = call i32 @lml_str_append(ptr %base, i32 300, ptr @s_h1_dir)
+  %c0 = call i32 @lml_str_copy(ptr %base, i32 1100, ptr @std_temp)
+  %c1 = call i32 @lml_str_append(ptr %base, i32 1100, ptr @s_h1_dir)
   %mk0 = call i32 @lml_fs_mkdir_p(ptr %base, i32 448)
+  %created = icmp ne i32 %mk0, 0
+  br i1 %created, label %paths, label %fail
+fail:
+  call void @lml_test_record(ptr @t_fs_h1, i32 0)
+  ret void
+paths:
 
-  %cv0 = call i32 @lml_str_copy(ptr %vic, i32 320, ptr %base)
-  %cv1 = call i32 @lml_str_append(ptr %vic, i32 320, ptr @s_h1_v)
-  %ct0 = call i32 @lml_str_copy(ptr %tgt, i32 320, ptr %base)
-  %ct1 = call i32 @lml_str_append(ptr %tgt, i32 320, ptr @s_h1_t)
-  %cl0 = call i32 @lml_str_copy(ptr %lnk, i32 320, ptr %base)
-  %cl1 = call i32 @lml_str_append(ptr %lnk, i32 320, ptr @s_h1_tl)
+  %cv0 = call i32 @lml_str_copy(ptr %vic, i32 1120, ptr %base)
+  %cv1 = call i32 @lml_str_append(ptr %vic, i32 1120, ptr @s_h1_v)
+  %ct0 = call i32 @lml_str_copy(ptr %tgt, i32 1120, ptr %base)
+  %ct1 = call i32 @lml_str_append(ptr %tgt, i32 1120, ptr @s_h1_t)
+  %cl0 = call i32 @lml_str_copy(ptr %lnk, i32 1120, ptr %base)
+  %cl1 = call i32 @lml_str_append(ptr %lnk, i32 1120, ptr @s_h1_tl)
 
   %wv = call i32 @lml_fs_write_file_atomic(ptr %vic, ptr @s_h1_orig, i32 4, i32 384, ptr %err)
-  %rml0 = call i32 @lml_fs_remove(ptr %lnk)
   ; symlinkat(vic, AT_FDCWD=-100, lnk) on x86_64 (syscall 266)
   %vi = ptrtoint ptr %vic to i64
   %li = ptrtoint ptr %lnk to i64
@@ -292,18 +392,18 @@ entry:
   %rmv = call i32 @lml_fs_remove(ptr %vic)
 
   ; Build long nested directory path (> 1040 bytes)
-  %blen = call i32 @lml_str_copy(ptr %ldir, i32 1600, ptr %base)
+  %blen = call i32 @lml_str_copy(ptr %ldir, i32 2400, ptr %base)
   br label %add_segs
 add_segs:
-  %si = phi i32 [ 0, %entry ], [ %si1, %add_segs ]
-  %ca = call i32 @lml_str_append(ptr %ldir, i32 1600, ptr @s_h1_seg)
+  %si = phi i32 [ 0, %paths ], [ %si1, %add_segs ]
+  %ca = call i32 @lml_str_append(ptr %ldir, i32 2400, ptr @s_h1_seg)
   %si1 = add i32 %si, 1
   %smore = icmp slt i32 %si1, 52
   br i1 %smore, label %add_segs, label %do_long
 do_long:
   %mkl = call i32 @lml_fs_mkdir_p(ptr %ldir, i32 448)
-  %lf0 = call i32 @lml_str_copy(ptr %lfile, i32 1620, ptr %ldir)
-  %lf1 = call i32 @lml_str_append(ptr %lfile, i32 1620, ptr @s_h1_k)
+  %lf0 = call i32 @lml_str_copy(ptr %lfile, i32 2420, ptr %ldir)
+  %lf1 = call i32 @lml_str_append(ptr %lfile, i32 2420, ptr @s_h1_k)
   %llen = call i32 @lml_str_len(ptr %lfile)
   %wk = call i32 @lml_fs_write_file_atomic(ptr %lfile, ptr @s_h1_keep, i32 4, i32 384, ptr %err)
   ; Failed write (EFAULT on bad pointer) must NOT delete original longfile
@@ -324,7 +424,7 @@ rm_segs:
   %off_seg = mul i32 %ri1, 21
   %cut = add i32 %blen, %off_seg
   %cut64 = zext i32 %cut to i64
-  %cutp = getelementptr [1600 x i8], ptr %ldir, i64 0, i64 %cut64
+  %cutp = getelementptr [2400 x i8], ptr %ldir, i64 0, i64 %cut64
   store i8 0, ptr %cutp, align 1
   %rmore = icmp sgt i32 %ri1, 0
   br i1 %rmore, label %rm_segs, label %fin
@@ -359,22 +459,19 @@ fin:
 
 define internal void @test_linux_std1_regress() nounwind {
 entry:
-  %run = alloca [256 x i8], align 1
-  %f_h2 = alloca [320 x i8], align 1
-  %f_h3u = alloca [320 x i8], align 1
-  %f_h3m = alloca [320 x i8], align 1
+  %f_h2 = alloca [1120 x i8], align 1
+  %f_h3u = alloca [1120 x i8], align 1
+  %f_h3m = alloca [1120 x i8], align 1
   %rbuf = alloca [16 x i8], align 1
   %stx1 = alloca [256 x i8], align 8
   %stx2 = alloca [256 x i8], align 8
   %err = alloca i32, align 4
   %th_z = alloca %struct.LmlThread, align 8
 
-  %rr = call i32 @lml_fs_user_runtime_dir(ptr %run, i32 256)
 
   ; STD1-H2: Reject 64-bit fd > INT32_MAX (e.g. 0x100000000 | live_fd) without touching live_fd
-  %c20 = call i32 @lml_str_copy(ptr %f_h2, i32 320, ptr %run)
-  %c21 = call i32 @lml_str_append(ptr %f_h2, i32 320, ptr @s_h2_f)
-  %rm2_pre = call i32 @lml_fs_remove(ptr %f_h2)
+  %c20 = call i32 @lml_str_copy(ptr %f_h2, i32 1120, ptr @std_temp)
+  %c21 = call i32 @lml_str_append(ptr %f_h2, i32 1120, ptr @s_h2_f)
   %fd = call i64 @lml_fs_open(ptr %f_h2, i32 2, i32 384)
   %nw0 = call i64 @lml_fs_write(i64 %fd, ptr @s_h2_hi, i64 5)
   %bad_fd = or i64 %fd, 4294967296
@@ -413,10 +510,10 @@ entry:
   call void @lml_test_record(ptr @t_fs_h2, i32 %h2_oki)
 
   ; STD1-H3: write_file_atomic respects umask 0077 when mode <= 0, honors explicit mode > 0
-  %c30 = call i32 @lml_str_copy(ptr %f_h3u, i32 320, ptr %run)
-  %c31 = call i32 @lml_str_append(ptr %f_h3u, i32 320, ptr @s_h3_u)
-  %c32 = call i32 @lml_str_copy(ptr %f_h3m, i32 320, ptr %run)
-  %c33 = call i32 @lml_str_append(ptr %f_h3m, i32 320, ptr @s_h3_m)
+  %c30 = call i32 @lml_str_copy(ptr %f_h3u, i32 1120, ptr @std_temp)
+  %c31 = call i32 @lml_str_append(ptr %f_h3u, i32 1120, ptr @s_h3_u)
+  %c32 = call i32 @lml_str_copy(ptr %f_h3m, i32 1120, ptr @std_temp)
+  %c33 = call i32 @lml_str_append(ptr %f_h3m, i32 1120, ptr @s_h3_m)
   ; x86_64 umask(0077 = 63) syscall nr = 95
   %old_um = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},~{rcx},~{r11},~{memory}"(i64 95, i64 63)
   %wu = call i32 @lml_fs_write_file_atomic(ptr %f_h3u, ptr @s_h1_safe, i32 4, i32 0, ptr %err)
@@ -435,8 +532,8 @@ entry:
   %m2_raw = load i16, ptr %mp2, align 2
   %m1_perm = and i16 %m1_raw, 511
   %m2_perm = and i16 %m2_raw, 511
-  %rm3u = call i32 @lml_fs_remove(ptr %f_h3u)
   %rm3m = call i32 @lml_fs_remove(ptr %f_h3m)
+  %rm3u = call i32 @lml_fs_remove(ptr %f_h3u)
   %h3_1 = icmp ne i32 %wu, 0
   %h3_2 = icmp ne i32 %wm, 0
   %h3_3 = icmp eq i64 %sr1, 0
@@ -517,6 +614,9 @@ entry:
   %ext_act = alloca i32, align 4
   %ext_col = alloca i32, align 4
   %ext_sum = alloca i64, align 8
+  %timeout = alloca [2 x i64], align 8
+  %mask = alloca i32, align 4
+  %phase = alloca i64, align 8
   %ext_ctx = alloca %struct.ExtCtx, align 8
 
   ; 1. num_cpus + monotonic clock + sleep
@@ -537,23 +637,44 @@ entry:
   ; 2. spawn + futex_wait + yield + join
   store atomic i32 0, ptr %val release, align 4
   %sp = call i32 @lml_thread_spawn(ptr %th, ptr @worker_inc, ptr %val, i64 0)
-  br label %wait_val
+  %start_wait = call i64 @lml_time_now_ns()
+  %sp_ok = icmp ne i32 %sp, 0
+  br i1 %sp_ok, label %wait_val, label %spawn_failed
+spawn_failed:
+  call void @lml_test_record(ptr @t_thr_join, i32 0)
+  br label %pool
 wait_val:
   %cur_v = load atomic i32, ptr %val acquire, align 4
-  %v_done = icmp ne i32 %cur_v, 0
-  br i1 %v_done, label %after_wait, label %do_fwait
+  %ready = icmp ne i32 %cur_v, 0
+  br i1 %ready, label %after_wait, label %check_time
+check_time:
+  %now = call i64 @lml_time_now_ns()
+  %elapsed = sub i64 %now, %start_wait
+  %late = icmp uge i64 %elapsed, 2000000000
+  br i1 %late, label %timed_out, label %do_fwait
 do_fwait:
-  call void @lml_futex_wait(ptr %val, i32 0)
+  ; Bound each FUTEX_WAIT_PRIVATE, including retries after spurious wakes.
+  store [2 x i64] [i64 0, i64 100000000], ptr %timeout, align 8
+  %addr = ptrtoint ptr %val to i64
+  %ts_addr = ptrtoint ptr %timeout to i64
+  %wait = call i64 @lml_sys4(i32 26, i64 %addr, i64 128, i64 0, i64 %ts_addr)
   br label %wait_val
+timed_out:
+  ; The handle and argument are still live. Do not unwind or join a stuck thread.
+  call void @lml_test_record(ptr @t_thr_join, i32 0)
+  %removed = call i32 @lml_fs_remove(ptr @std_temp)
+  call void @lml_exit(i32 1)
+  unreachable
 after_wait:
   call void @lml_thread_join(ptr %th)
   %fv = load atomic i32, ptr %val acquire, align 4
-  %sp_ok = icmp ne i32 %sp, 0
   %fv_ok = icmp eq i32 %fv, 42
   %sj_ok = and i1 %sp_ok, %fv_ok
   %sj_i = zext i1 %sj_ok to i32
   call void @lml_test_record(ptr @t_thr_join, i32 %sj_i)
 
+  br label %pool
+pool:
   ; 3. ParallelFor (sum 0..999 = 499500) + ParallelFor2D (64x48 = 3072)
   call void @lml_parallel_init(i32 4)
   %nt = call i32 @lml_parallel_num_threads()
@@ -623,17 +744,26 @@ after_wait:
   store ptr %ext_act, ptr %ec0, align 8
   store ptr %ext_col, ptr %ec1, align 8
   store ptr %ext_sum, ptr %ec2, align 8
+  %gate = getelementptr %struct.ExtCtx, ptr %ext_ctx, i64 0, i32 3
+  store atomic i64 0, ptr %gate release, align 8
   %sp2 = call i32 @lml_thread_spawn(ptr %th_ext, ptr @h2_ext_worker, ptr %ext_ctx, i64 0)
+  %spawned = icmp ne i32 %sp2, 0
+  br i1 %spawned, label %compete, label %results
+compete:
   call void @h2_ext_worker(ptr %ext_ctx)
   call void @lml_thread_join(ptr %th_ext)
 
+  br label %results
+results:
+  %workers = load atomic i64, ptr %nest_ws acquire, align 8
+  %participated = icmp ugt i64 %workers, 0
   %nmis = load atomic i64, ptr %nest_mis acquire, align 8
   %ncnt = load atomic i64, ptr %nest_cnt acquire, align 8
   %ecol = load atomic i32, ptr %ext_col acquire, align 4
   %esum = load atomic i64, ptr %ext_sum acquire, align 8
   %h2_1 = icmp eq i64 %nmis, 0
   %h2_2 = icmp eq i64 %ncnt, 288 ; 32 * (8 + 1)
-  %h2_3 = icmp ne i32 %sp2, 0
+  %h2_3 = and i1 %spawned, %participated
   %h2_4 = icmp eq i32 %ecol, 0
   %h2_5 = icmp eq i64 %esum, 2600 ; 2 threads * 20 rounds * (64 + 1)
   %h2a = and i1 %h2_1, %h2_2
@@ -642,6 +772,33 @@ after_wait:
   %h2_ok = and i1 %h2c, %h2_5
   %h2_i = zext i1 %h2_ok to i32
   call void @lml_test_record(ptr @t_thr_h2, i32 %h2_i)
+
+  store atomic i32 0, ptr %mask release, align 4
+  call void @lml_parallel_for(i64 -9223372036854775808, i64 9223372036854775807, i64 9223372036854775807, ptr @wide_cb, ptr %mask)
+  store atomic i64 0, ptr %phase release, align 8
+  %sp3 = call i32 @lml_thread_spawn(ptr %th_ext, ptr @cleanup_worker, ptr %phase, i64 0)
+  %launched = icmp ne i32 %sp3, 0
+  br i1 %launched, label %race, label %cleanup
+race:
+  ; A one-chunk job always runs on ID 0.
+  call void @lml_parallel_for(i64 0, i64 1, i64 1, ptr @cleanup_cb, ptr %phase)
+  call void @lml_thread_join(ptr %th_ext)
+  br label %cleanup
+cleanup:
+  %state = load atomic i64, ptr %phase acquire, align 8
+  %final = call i32 @lml_parallel_num_threads()
+  %stopped = icmp eq i32 %final, 1
+  call void @lml_parallel_cleanup()
+  %after = call i32 @lml_parallel_num_threads()
+  %bits = load atomic i32, ptr %mask acquire, align 4
+  %all = icmp eq i32 %bits, 7
+  %ordered = icmp eq i64 %state, 4
+  %intact = and i1 %ordered, %stopped
+  %clean = icmp eq i32 %after, 1
+  %safe = and i1 %intact, %clean
+  %wide = and i1 %safe, %all
+  %wide_i = zext i1 %wide to i32
+  call void @lml_test_record(ptr @t_wide, i32 %wide_i)
 
   ; 6. L1 regression: pool re-init + Linux syscall bounds check (id >= 30 / id < 0 -> -ENOSYS)
   call void @lml_parallel_init(i32 2)

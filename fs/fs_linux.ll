@@ -21,10 +21,10 @@ declare i32 @lml_buf_push_cstr(ptr, ptr)
 declare i32 @lml_buf_push_u32_dec(ptr, i32)
 declare void @lml_buf64_init(ptr)
 declare void @lml_buf64_free(ptr)
+declare i32 @lml_buf64_push_u8(ptr, i8)
 declare i32 @lml_buf64_reserve(ptr, i64)
 declare i32 @lml_str_len(ptr)
 declare i32 @lml_str_copy(ptr, i32, ptr)
-declare i32 @lml_str_append(ptr, i32, ptr)
 declare ptr @lml_os_envp()
 @environ = extern_weak global ptr
 declare i32 @lml_sys_o_directory()
@@ -290,9 +290,38 @@ ret0:
 ; File I/O (Capped Read + Atomic Write + 64-bit Whole-File & Dir Listing)
 ; ============================================================================
 
-define dso_local i32 @lml_fs_read_file(ptr %path_u8, ptr %out_buf, i32 %max_bytes, ptr captures(address_is_null) %out_err) nounwind {
+define internal i64 @fs_size_hint(i64 %fdr) nounwind {
 entry:
   %stx = alloca [256 x i8], align 8
+  ; Query file size on open fd: statx(fd, "", AT_EMPTY_PATH=4096, STATX_TYPE|STATX_SIZE=513, &stx)
+  %zst = call ptr @memset(ptr %stx, i32 0, i64 256)
+  %ei = ptrtoint ptr @s_fs_empty to i64
+  %si = ptrtoint ptr %stx to i64
+  %sr = call i64 @lml_sys5(i32 19, i64 %fdr, i64 %ei, i64 4096, i64 513, i64 %si)
+  %sr_ok = icmp eq i64 %sr, 0
+  br i1 %sr_ok, label %chk_reg, label %unknown
+
+chk_reg:
+  %mask = load i32, ptr %stx, align 4
+  %has_ms = and i32 %mask, 513
+  %ms_ok = icmp eq i32 %has_ms, 513
+  %mp = getelementptr i8, ptr %stx, i64 28
+  %mode = load i16, ptr %mp, align 2
+  %ft = and i16 %mode, -4096 ; S_IFMT = 0xF000
+  %is_reg = icmp eq i16 %ft, -32768 ; S_IFREG = 0x8000
+  %szp = getelementptr i8, ptr %stx, i64 40
+  %fsz = load i64, ptr %szp, align 8
+  %pos_sz = icmp sgt i64 %fsz, 0
+  %r0 = and i1 %ms_ok, %is_reg
+  %use_reg = and i1 %r0, %pos_sz
+  %hint = select i1 %use_reg, i64 %fsz, i64 0
+  ret i64 %hint
+unknown:
+  ret i64 0
+}
+
+define dso_local i32 @lml_fs_read_file(ptr %path_u8, ptr %out_buf, i32 %max_bytes, ptr captures(address_is_null) %out_err) nounwind {
+entry:
   %probe = alloca i8, align 1
   call void @fs_store_err(ptr %out_err, i32 0)
   %ok1 = icmp ne ptr %path_u8, null
@@ -322,39 +351,18 @@ fail_open:
   ret i32 0
 
 stat_fd:
-  ; Query file size on open fd: statx(fd, "", AT_EMPTY_PATH=4096, STATX_TYPE|STATX_SIZE=513, &stx)
-  %zst = call ptr @memset(ptr %stx, i32 0, i64 256)
-  %ei = ptrtoint ptr @s_fs_empty to i64
-  %si = ptrtoint ptr %stx to i64
-  %sr = call i64 @lml_sys5(i32 19, i64 %fdr, i64 %ei, i64 4096, i64 513, i64 %si)
-  %sr_ok = icmp eq i64 %sr, 0
-  br i1 %sr_ok, label %chk_reg, label %rinit_stream
-
-chk_reg:
-  %mask = load i32, ptr %stx, align 4
-  %has_ms = and i32 %mask, 513
-  %ms_ok = icmp eq i32 %has_ms, 513
-  %mp = getelementptr i8, ptr %stx, i64 28
-  %mode = load i16, ptr %mp, align 2
-  %ft = and i16 %mode, -4096 ; S_IFMT = 0xF000
-  %is_reg = icmp eq i16 %ft, -32768 ; S_IFREG = 0x8000
-  %szp = getelementptr i8, ptr %stx, i64 40
-  %fsz = load i64, ptr %szp, align 8
-  %pos_sz = icmp sgt i64 %fsz, 0
-  %r0 = and i1 %ms_ok, %is_reg
-  %use_reg = and i1 %r0, %pos_sz
-  br i1 %use_reg, label %reg_chk_cap, label %rinit_stream
+  %fsz = call i64 @fs_size_hint(i64 %fdr)
+  %known = icmp sgt i64 %fsz, 0
+  br i1 %known, label %reg_chk_cap, label %rinit_stream
 
 reg_chk_cap:
   %cap64 = zext i32 %cap to i64
   %too_big = icmp ugt i64 %fsz, %cap64
-  br i1 %too_big, label %fail_big, label %reg_reserve
-
-reg_reserve:
-  %fsz32 = trunc i64 %fsz to i32
+  %hint = select i1 %too_big, i64 %cap64, i64 %fsz
+  %fsz32 = trunc i64 %hint to i32
   %res_ok = call i32 @lml_buf_reserve(ptr %out_buf, i32 %fsz32)
   %res_good = icmp ne i32 %res_ok, 0
-  br i1 %res_good, label %rinit_reg, label %fail_oom
+  br i1 %res_good, label %rinit_reg, label %rinit_stream
 
 rinit_reg:
   br label %rinit
@@ -371,7 +379,7 @@ rinit:
   br label %rloop
 
 rloop:
-  %total = phi i32 [ 0, %rinit ], [ %total_next, %r_adv ]
+  %total = phi i32 [ 0, %rinit ], [ %total_next, %r_adv ], [ %after_probe, %keep_probe ]
   %rem = sub i32 %cap, %total
   %at_cap = icmp sle i32 %rem, 0
   br i1 %at_cap, label %probe_eof, label %ensure_space
@@ -382,19 +390,32 @@ probe_eof:
   br i1 %p_eof, label %ok_close, label %chk_perr
 chk_perr:
   %p_err = icmp ugt i64 %pn, -4096
-  br i1 %p_err, label %chk_pintr, label %fail_big
+  br i1 %p_err, label %chk_pintr, label %probe_data
 chk_pintr:
   %pe64 = sub i64 0, %pn
   %pe = trunc i64 %pe64 to i32
   %p_in = icmp eq i32 %pe, 4
   br i1 %p_in, label %probe_eof, label %fail_read_p
 
+probe_data:
+  br i1 %at_cap, label %fail_big, label %keep_probe
+keep_probe:
+  ; Only grow a full buffer once we know another byte exists.
+  %byte = load i8, ptr %probe, align 1
+  %pushed = call i32 @lml_buf_push_u8(ptr %out_buf, i8 %byte)
+  %kept = icmp ne i32 %pushed, 0
+  %after_probe = add i32 %total, 1
+  br i1 %kept, label %rloop, label %fail_oom
+
 ensure_space:
   %cur_len = load i32, ptr %p_len, align 4
   %buf_cap = load i32, ptr %p_cap, align 4
   %need_min = add i32 %cur_len, 1
   %has_sp = icmp sgt i32 %buf_cap, %need_min
-  br i1 %has_sp, label %do_read_prep, label %grow_space
+  br i1 %has_sp, label %do_read_prep, label %check_full
+check_full:
+  %full = icmp eq i32 %buf_cap, %need_min
+  br i1 %full, label %probe_eof, label %grow_space
 
 grow_space:
   %gt_rem = icmp sgt i32 %chunk_lim, %rem
@@ -531,7 +552,7 @@ open_eintr:
   br i1 %is_oin, label %open_eintr, label %open_chk
 open_chk:
   %bad_fd = icmp ugt i64 %fdr, -4096
-  br i1 %bad_fd, label %open_err, label %chk_chmod
+  br i1 %bad_fd, label %open_err, label %wloop
 open_err:
   %eo64 = sub i64 0, %fdr
   %eo = trunc i64 %eo64 to i32
@@ -546,16 +567,10 @@ fail_open:
   call void @lml_buf_free(ptr %tbuf)
   call void @fs_store_err(ptr %out_err, i32 %eo)
   ret i32 0
-chk_chmod:
-  br i1 %has_m, label %do_chmod, label %wloop
-do_chmod:
-  ; sys 20 = fchmod(fd, mode)
-  %cm = call i64 @lml_sys2(i32 20, i64 %fdr, i64 %use_m)
-  br label %wloop
 wloop:
-  %off = phi i32 [ 0, %chk_chmod ], [ 0, %do_chmod ], [ %off_n, %wstep ]
+  %off = phi i32 [ 0, %open_chk ], [ %off_n, %wstep ]
   %done = icmp sge i32 %off, %len
-  br i1 %done, label %close_mv, label %do_wr
+  br i1 %done, label %chk_chmod, label %do_wr
 do_wr:
   %o64 = zext i32 %off to i64
   %rem = sub i32 %len, %off
@@ -583,12 +598,23 @@ w_eintr:
 wstep:
   %off_n = phi i32 [ %off_a, %adv ], [ %off, %w_eintr ]
   br label %wloop
+chk_chmod:
+  br i1 %has_m, label %do_chmod, label %close_mv
+do_chmod:
+  ; sys 20 = fchmod(fd, mode)
+  %cm = call i64 @lml_sys2(i32 20, i64 %fdr, i64 %use_m)
+  %cm_ok = icmp eq i64 %cm, 0
+  br i1 %cm_ok, label %close_mv, label %fail_chmod
+fail_chmod:
+  %cm_neg = trunc i64 %cm to i32
+  %cm_err = sub i32 0, %cm_neg
+  br label %fail_wr_close
 fail_w0:
   br label %fail_wr_close
 fail_wr:
   br label %fail_wr_close
 fail_wr_close:
-  %w_code = phi i32 [ 28, %fail_w0 ], [ %ew, %fail_wr ] ; ENOSPC = 28
+  %w_code = phi i32 [ 28, %fail_w0 ], [ %ew, %fail_wr ], [ %cm_err, %fail_chmod ] ; ENOSPC = 28
   %c_f = call i64 @lml_sys1(i32 2, i64 %fdr)
   br label %unlink_fail
 close_mv:
@@ -624,17 +650,9 @@ ret1:
 ; Environment & Standard User Directories
 ; ============================================================================
 
-define dso_local i32 @lml_fs_get_env(ptr %name_u8, ptr %out_u8, i32 %cap) nounwind {
+; A /proc result borrows storage from the caller's scratch buffer.
+define internal ptr @fs_lookup_env(ptr %name_u8, ptr %ebuf) nounwind {
 entry:
-  %ebuf = alloca %struct.LmlByteBuf, align 8
-  %ok1 = icmp ne ptr %name_u8, null
-  %ok2 = icmp ne ptr %out_u8, null
-  %ok3 = icmp sgt i32 %cap, 0
-  %a1 = and i1 %ok1, %ok2
-  %ok = and i1 %a1, %ok3
-  br i1 %ok, label %prep, label %ret0
-prep:
-  store i8 0, ptr %out_u8, align 1
   %nlen = call i32 @lml_str_len(ptr %name_u8)
   %npos = icmp sgt i32 %nlen, 0
   br i1 %npos, label %chk_envp, label %ret0
@@ -659,31 +677,29 @@ ep_loop:
 ep_cmp:
   %vp = call ptr @fs_match_env_entry(ptr %es, ptr %name_u8, i32 %nlen)
   %hit = icmp ne ptr %vp, null
-  br i1 %hit, label %copy_hit, label %ep_next
-copy_hit:
-  %cp = call i32 @lml_str_copy(ptr %out_u8, i32 %cap, ptr %vp)
-  ret i32 1
+  br i1 %hit, label %found_entry, label %ep_next
+found_entry:
+  ret ptr %vp
 ep_next:
   %idx1 = add i64 %idx, 1
   br label %ep_loop
 
 read_proc:
   ; Fallback for allowCrt dynamic binaries where glibc _start ran instead of lml_linux_start
-  call void @lml_buf_init(ptr %ebuf)
   %rok = call i32 @lml_fs_read_file(ptr @s_fs_proc_env, ptr %ebuf, i32 1048576, ptr null)
   %r_good = icmp ne i32 %rok, 0
-  br i1 %r_good, label %scan_init, label %free_ret0
+  br i1 %r_good, label %scan_init, label %ret0
 scan_init:
   %dp = getelementptr %struct.LmlByteBuf, ptr %ebuf, i64 0, i32 0
   %lp = getelementptr %struct.LmlByteBuf, ptr %ebuf, i64 0, i32 1
   %data = load ptr, ptr %dp, align 8
   %dlen = load i32, ptr %lp, align 4
   %has_d = icmp sgt i32 %dlen, 0
-  br i1 %has_d, label %scan_loop, label %free_ret0
+  br i1 %has_d, label %scan_loop, label %ret0
 scan_loop:
   %off = phi i32 [ 0, %scan_init ], [ %off_next, %scan_adv ]
   %at_end = icmp sge i32 %off, %dlen
-  br i1 %at_end, label %free_ret0, label %scan_chk
+  br i1 %at_end, label %ret0, label %scan_chk
 scan_chk:
   %o64 = zext i32 %off to i64
   %cur = getelementptr i8, ptr %data, i64 %o64
@@ -691,61 +707,105 @@ scan_chk:
   %hit2 = icmp ne ptr %vp2, null
   br i1 %hit2, label %proc_hit, label %scan_adv
 proc_hit:
-  %cp2 = call i32 @lml_str_copy(ptr %out_u8, i32 %cap, ptr %vp2)
-  call void @lml_buf_free(ptr %ebuf)
-  ret i32 1
+  ret ptr %vp2
 scan_adv:
   %elen = call i32 @lml_str_len(ptr %cur)
   %e1 = add i32 %elen, 1
   %off_next = add i32 %off, %e1
   br label %scan_loop
-free_ret0:
-  call void @lml_buf_free(ptr %ebuf)
-  br label %ret0
 ret0:
+  ret ptr null
+}
+
+; Only absolute XDG values take precedence over the default directories.
+define internal ptr @fs_xdg(ptr %name, ptr %scratch) nounwind {
+entry:
+  %v = call ptr @fs_lookup_env(ptr %name, ptr %scratch)
+  %missing = icmp eq ptr %v, null
+  br i1 %missing, label %unset, label %check
+check:
+  %first = load i8, ptr %v, align 1
+  %absolute = icmp eq i8 %first, 47
+  br i1 %absolute, label %found, label %unset
+found:
+  ret ptr %v
+unset:
+  ret ptr null
+}
+
+define internal i32 @fs_copy_env(ptr captures(address_is_null) %out, i32 %cap, ptr captures(address_is_null) %v, ptr captures(address_is_null) %suffix) nounwind memory(argmem: readwrite) {
+entry:
+  %valid = icmp ne ptr %out, null
+  %positive = icmp sgt i32 %cap, 0
+  %can_write = and i1 %valid, %positive
+  br i1 %can_write, label %lookup, label %fail
+lookup:
+  %missing = icmp eq ptr %v, null
+  br i1 %missing, label %clear, label %measure
+measure:
+  %len = call i32 @lml_str_len(ptr %v)
+  %extra = call i32 @lml_str_len(ptr %suffix)
+  ; Widen before adding so an unrepresentable length cannot wrap to a fit.
+  %base64 = zext i32 %len to i64
+  %suffix64 = zext i32 %extra to i64
+  %size64 = add i64 %base64, %suffix64
+  %required = add i64 %size64, 1
+  %limit = zext i32 %cap to i64
+  %fits = icmp ule i64 %required, %limit
+  br i1 %fits, label %copy, label %clear
+copy:
+  %base_cap = add i32 %len, 1
+  %n = call i32 @lml_str_copy(ptr %out, i32 %base_cap, ptr %v)
+  %tail = getelementptr i8, ptr %out, i32 %n
+  %remaining = sub i32 %cap, %n
+  %m = call i32 @lml_str_copy(ptr %tail, i32 %remaining, ptr %suffix)
+  ret i32 1
+clear:
+  store i8 0, ptr %out, align 1
+  br label %fail
+fail:
   ret i32 0
+}
+
+define dso_local i32 @lml_fs_get_env(ptr %name_u8, ptr %out_u8, i32 %cap) nounwind {
+entry:
+  %scratch = alloca %struct.LmlByteBuf, align 8
+  call void @lml_buf_init(ptr %scratch)
+  %v = call ptr @fs_lookup_env(ptr %name_u8, ptr %scratch)
+  %r = call i32 @fs_copy_env(ptr %out_u8, i32 %cap, ptr %v, ptr null)
+  call void @lml_buf_free(ptr %scratch)
+  ret i32 %r
 }
 
 define dso_local i32 @lml_fs_user_config_dir(ptr %out_u8, i32 %cap) nounwind {
 entry:
-  %ok1 = icmp ne ptr %out_u8, null
-  %ok2 = icmp sgt i32 %cap, 0
-  %ok = and i1 %ok1, %ok2
-  br i1 %ok, label %try_xdg, label %ret0
-try_xdg:
-  %x = call i32 @lml_fs_get_env(ptr @s_fs_env_xdg_cfg, ptr %out_u8, i32 %cap)
-  %hx = icmp ne i32 %x, 0
-  br i1 %hx, label %ret1, label %try_home
-try_home:
-  %h = call i32 @lml_fs_get_env(ptr @s_fs_env_home, ptr %out_u8, i32 %cap)
-  %hh = icmp ne i32 %h, 0
-  br i1 %hh, label %add_cfg, label %ret0
-add_cfg:
-  %a = call i32 @lml_str_append(ptr %out_u8, i32 %cap, ptr @s_fs_dot_cfg)
-  br label %ret1
-ret1:
-  ret i32 1
-ret0:
-  ret i32 0
+  %scratch = alloca %struct.LmlByteBuf, align 8
+  call void @lml_buf_init(ptr %scratch)
+  %xdg = call ptr @fs_xdg(ptr @s_fs_env_xdg_cfg, ptr %scratch)
+  %missing = icmp eq ptr %xdg, null
+  br i1 %missing, label %fallback, label %copy
+fallback:
+  call void @lml_buf_clear(ptr %scratch)
+  %home = call ptr @fs_lookup_env(ptr @s_fs_env_home, ptr %scratch)
+  br label %copy
+copy:
+  %v = phi ptr [ %xdg, %entry ], [ %home, %fallback ]
+  %suffix = phi ptr [ null, %entry ], [ @s_fs_dot_cfg, %fallback ]
+  %r = call i32 @fs_copy_env(ptr %out_u8, i32 %cap, ptr %v, ptr %suffix)
+  call void @lml_buf_free(ptr %scratch)
+  ret i32 %r
 }
 
 define dso_local i32 @lml_fs_user_runtime_dir(ptr %out_u8, i32 %cap) nounwind {
 entry:
-  %ok1 = icmp ne ptr %out_u8, null
-  %ok2 = icmp sgt i32 %cap, 0
-  %ok = and i1 %ok1, %ok2
-  br i1 %ok, label %try_xdg, label %ret0
-try_xdg:
-  %x = call i32 @lml_fs_get_env(ptr @s_fs_env_xdg_run, ptr %out_u8, i32 %cap)
-  %hx = icmp ne i32 %x, 0
-  br i1 %hx, label %ret1, label %use_tmp
-use_tmp:
-  %c = call i32 @lml_str_copy(ptr %out_u8, i32 %cap, ptr @s_fs_tmp_dir)
-  br label %ret1
-ret1:
-  ret i32 1
-ret0:
-  ret i32 0
+  %scratch = alloca %struct.LmlByteBuf, align 8
+  call void @lml_buf_init(ptr %scratch)
+  %xdg = call ptr @fs_xdg(ptr @s_fs_env_xdg_run, ptr %scratch)
+  %missing = icmp eq ptr %xdg, null
+  %v = select i1 %missing, ptr @s_fs_tmp_dir, ptr %xdg
+  %r = call i32 @fs_copy_env(ptr %out_u8, i32 %cap, ptr %v, ptr null)
+  call void @lml_buf_free(ptr %scratch)
+  ret i32 %r
 }
 
 define dso_local i32 @lml_fs_exe_path(ptr %out_u8, i32 %cap) nounwind {
@@ -846,6 +906,13 @@ done:
 
 define dso_local i64 @lml_fs_write(i64 %fd, ptr %buf, i64 %len) nounwind {
 entry:
+  %result = call i64 @fs_write_loop(i64 %fd, ptr %buf, i64 %len, i1 true)
+  ret i64 %result
+}
+
+; Whole-file callers need the terminal error, streaming callers need progress.
+define internal i64 @fs_write_loop(i64 %fd, ptr %buf, i64 %len, i1 %partial) nounwind {
+entry:
   %bad_fd1 = icmp slt i64 %fd, 0
   %bad_fd2 = icmp sgt i64 %fd, 2147483647
   %bad_buf = icmp eq ptr %buf, null
@@ -876,9 +943,13 @@ chk_zero:
   %is_z = icmp eq i64 %r, 0
   br i1 %is_z, label %ret_zero_wr, label %adv
 ret_zero_wr:
+  br label %failed
+failed:
+  %error = phi i64 [ -5, %ret_zero_wr ], [ %r, %ret_err ]
   %has_prog = icmp sgt i64 %off, 0
-  %zres = select i1 %has_prog, i64 %off, i64 -5 ; partial progress or -EIO
-  ret i64 %zres
+  %report = and i1 %partial, %has_prog
+  %result = select i1 %report, i64 %off, i64 %error
+  ret i64 %result
 adv:
   %off_adv = add i64 %off, %r
   br label %next
@@ -888,7 +959,7 @@ next:
 ret_ok:
   ret i64 %len
 ret_err:
-  ret i64 %r
+  br label %failed
 }
 
 define dso_local i64 @lml_fs_seek(i64 %fd, i64 %offset, i32 %whence) nounwind {
@@ -931,8 +1002,9 @@ do_cl:
 
 ; Read entire file of arbitrary 64-bit size into a heap-allocated NUL-terminated buffer.
 ; Sets *out_len (if non-null) to exact byte length; returns null (and *out_len=0) on error.
-define dso_local ptr @lml_fs_read_file_alloc(ptr captures(address_is_null) %path, ptr captures(address_is_null) %out_len) nounwind {
+define dso_local ptr @lml_fs_read_file_alloc(ptr %path, ptr captures(address_is_null) %out_len) nounwind {
 entry:
+  %probe = alloca i8, align 1
   %buf64 = alloca %struct.LmlByteBuf64, align 8
   %has_ol0 = icmp ne ptr %out_len, null
   br i1 %has_ol0, label %zero_ol, label %chk_path
@@ -947,59 +1019,26 @@ open_f:
   %bad = icmp slt i64 %fd, 0
   br i1 %bad, label %ret_null, label %get_sz
 get_sz:
-  %sz = call i64 @lml_fs_seek(i64 %fd, i64 0, i32 2)
-  %s0 = call i64 @lml_fs_seek(i64 %fd, i64 0, i32 0)
-  %pos_sz = icmp sgt i64 %sz, 0
-  %lt_max = icmp slt i64 %sz, 9223372036854775807
-  %ok_s0 = icmp sge i64 %s0, 0
-  %ok_a = and i1 %pos_sz, %lt_max
-  %fast_ok = and i1 %ok_a, %ok_s0
-  br i1 %fast_ok, label %alloc_fast, label %stream_init
-
-alloc_fast:
-  %alloc_sz = add nuw i64 %sz, 1
-  %buf = call ptr @lml_alloc(i64 %alloc_sz)
-  %null_b = icmp eq ptr %buf, null
-  br i1 %null_b, label %fail_close, label %rd_loop
-rd_loop:
-  %pos = phi i64 [ 0, %alloc_fast ], [ %pos1, %rd_adv ]
-  %done = icmp sge i64 %pos, %sz
-  br i1 %done, label %finish_fast, label %rd_step
-rd_step:
-  %rem0 = sub i64 %sz, %pos
-  %big_c = icmp sgt i64 %rem0, 1073741824
-  %rem = select i1 %big_c, i64 1073741824, i64 %rem0
-  %dp = getelementptr i8, ptr %buf, i64 %pos
-  %n = call i64 @lml_fs_read(i64 %fd, ptr %dp, i64 %rem)
-  %is_err = icmp slt i64 %n, 0
-  br i1 %is_err, label %fail_free_fast, label %rd_chk_eof
-rd_chk_eof:
-  %is_eof = icmp eq i64 %n, 0
-  br i1 %is_eof, label %finish_fast, label %rd_adv
-rd_adv:
-  %pos1 = add i64 %pos, %n
-  br label %rd_loop
-finish_fast:
-  %actual = phi i64 [ %pos, %rd_loop ], [ %pos, %rd_chk_eof ]
-  %cl1 = call i32 @lml_fs_close(i64 %fd)
-  %nul_p = getelementptr i8, ptr %buf, i64 %actual
-  store i8 0, ptr %nul_p, align 1
-  br i1 %has_ol0, label %st_ol_fast, label %ret_fast
-st_ol_fast:
-  store i64 %actual, ptr %out_len, align 8
-  br label %ret_fast
-ret_fast:
-  ret ptr %buf
-fail_free_fast:
-  call void @lml_free(ptr %buf)
-  br label %fail_close
-
-; Streaming fallback for 0-size /proc files, empty files, or non-seekable pipes.
-stream_init:
+  ; Never seek. A hint can be stale, and the source may be a pipe.
+  %hint = call i64 @fs_size_hint(i64 %fd)
   call void @lml_buf64_init(ptr %buf64)
   %b64_dp = getelementptr %struct.LmlByteBuf64, ptr %buf64, i64 0, i32 0
   %b64_lp = getelementptr %struct.LmlByteBuf64, ptr %buf64, i64 0, i32 1
   %b64_cp = getelementptr %struct.LmlByteBuf64, ptr %buf64, i64 0, i32 2
+  %positive = icmp sgt i64 %hint, 0
+  %safe = icmp slt i64 %hint, 9223372036854775807
+  %use_hint = and i1 %positive, %safe
+  br i1 %use_hint, label %prealloc, label %small
+prealloc:
+  %bytes = add i64 %hint, 1
+  %initial = call ptr @lml_alloc(i64 %bytes)
+  %allocated = icmp ne ptr %initial, null
+  br i1 %allocated, label %set_hint, label %small
+set_hint:
+  store ptr %initial, ptr %b64_dp, align 8
+  store i64 %bytes, ptr %b64_cp, align 8
+  br label %stream_loop
+small:
   %r0 = call i32 @lml_buf64_reserve(ptr %buf64, i64 4096)
   %r0_ok = icmp ne i32 %r0, 0
   br i1 %r0_ok, label %stream_loop, label %stream_fail
@@ -1007,26 +1046,27 @@ stream_loop:
   %sl = load i64, ptr %b64_lp, align 8
   %sc = load i64, ptr %b64_cp, align 8
   %sneed = add i64 %sl, 1
-  %shas = icmp sgt i64 %sc, %sneed
-  br i1 %shas, label %stream_read, label %stream_grow
-stream_grow:
-  %sg = call i32 @lml_buf64_reserve(ptr %buf64, i64 65536)
-  %sg_ok = icmp ne i32 %sg, 0
-  br i1 %sg_ok, label %stream_read, label %stream_fail
-stream_read:
   %sd = load ptr, ptr %b64_dp, align 8
-  %sc2 = load i64, ptr %b64_cp, align 8
-  %savail0 = sub i64 %sc2, %sl
-  %savail = sub i64 %savail0, 1
-  %sbig = icmp sgt i64 %savail, 65536
-  %schunk = select i1 %sbig, i64 65536, i64 %savail
   %sdst = getelementptr i8, ptr %sd, i64 %sl
-  %sn = call i64 @lml_fs_read(i64 %fd, ptr %sdst, i64 %schunk)
+  %full = icmp eq i64 %sc, %sneed
+  %savail = sub i64 %sc, %sneed
+  %sbig = icmp sgt i64 %savail, 1048576
+  %schunk = select i1 %sbig, i64 1048576, i64 %savail
+  %dest = select i1 %full, ptr %probe, ptr %sdst
+  %count = select i1 %full, i64 1, i64 %schunk
+  %sn = call i64 @lml_fs_read(i64 %fd, ptr %dest, i64 %count)
   %s_err = icmp slt i64 %sn, 0
   br i1 %s_err, label %stream_fail, label %stream_chk_eof
 stream_chk_eof:
   %s_eof = icmp eq i64 %sn, 0
-  br i1 %s_eof, label %stream_done, label %stream_adv
+  br i1 %s_eof, label %stream_done, label %check_probe
+check_probe:
+  br i1 %full, label %keep_probe, label %stream_adv
+keep_probe:
+  %byte = load i8, ptr %probe, align 1
+  %pushed = call i32 @lml_buf64_push_u8(ptr %buf64, i8 %byte)
+  %kept = icmp ne i32 %pushed, 0
+  br i1 %kept, label %stream_loop, label %stream_fail
 stream_adv:
   %sl1 = add i64 %sl, %sn
   store i64 %sl1, ptr %b64_lp, align 8
@@ -1043,7 +1083,6 @@ ret_s:
 stream_fail:
   call void @lml_buf64_free(ptr %buf64)
   br label %fail_close
-
 fail_close:
   %cl2 = call i32 @lml_fs_close(i64 %fd)
   br label %ret_null
@@ -1053,7 +1092,7 @@ ret_null:
 
 ; Write arbitrary 64-bit buffer to file (truncating/creating with 0644).
 ; Returns 0 on success, negative -errno on failure.
-define dso_local i32 @lml_fs_write_file_raw(ptr captures(address_is_null) %path, ptr captures(address_is_null) %data, i64 %len) nounwind {
+define dso_local i32 @lml_fs_write_file_raw(ptr %path, ptr %data, i64 %len) nounwind {
 entry:
   %path_null = icmp eq ptr %path, null
   %neg_len = icmp slt i64 %len, 0
@@ -1076,19 +1115,13 @@ chk_zero:
   %is_z = icmp eq i64 %len, 0
   br i1 %is_z, label %do_close, label %do_wr
 do_wr:
-  %nw = call i64 @lml_fs_write(i64 %fd, ptr %data, i64 %len)
+  %nw = call i64 @fs_write_loop(i64 %fd, ptr %data, i64 %len, i1 false)
   %w_neg = icmp slt i64 %nw, 0
-  br i1 %w_neg, label %wr_err, label %chk_short
+  br i1 %w_neg, label %wr_err, label %do_close
 wr_err:
   %cl_e = call i32 @lml_fs_close(i64 %fd)
   %ew = trunc i64 %nw to i32
   ret i32 %ew
-chk_short:
-  %short = icmp ne i64 %nw, %len
-  br i1 %short, label %short_err, label %do_close
-short_err:
-  %cl_s = call i32 @lml_fs_close(i64 %fd)
-  ret i32 -5 ; -EIO
 do_close:
   %cl = call i32 @lml_fs_close(i64 %fd)
   ret i32 %cl
@@ -1192,9 +1225,19 @@ stat_unk:
   ; Fallback statx(dirfd, dname, AT_SYMLINK_NOFOLLOW=256, STATX_TYPE=1, &stx)
   %zs = call ptr @memset(ptr %stx, i32 0, i64 256)
   %ni = ptrtoint ptr %dname to i64
+  br label %stat_retry
+stat_retry:
   %sr = call i64 @lml_sys5(i32 19, i64 %fd, i64 %ni, i64 256, i64 1, i64 %si)
   %sr_ok = icmp eq i64 %sr, 0
-  br i1 %sr_ok, label %stat_unk_ok, label %invoke_cb
+  br i1 %sr_ok, label %stat_mask, label %stat_error
+stat_error:
+  %interrupted = icmp eq i64 %sr, -4
+  br i1 %interrupted, label %stat_retry, label %done_err
+stat_mask:
+  %mask = load i32, ptr %stx, align 4
+  %type_bit = and i32 %mask, 1
+  %has_type = icmp ne i32 %type_bit, 0
+  br i1 %has_type, label %stat_unk_ok, label %done_err
 stat_unk_ok:
   %mp = getelementptr i8, ptr %stx, i64 28
   %mode = load i16, ptr %mp, align 2
@@ -1203,7 +1246,7 @@ stat_unk_ok:
   %isdir_u = zext i1 %is_d_u to i32
   br label %invoke_cb
 invoke_cb:
-  %is_dir = phi i32 [ %isdir_k, %known_type ], [ 0, %stat_unk ], [ %isdir_u, %stat_unk_ok ]
+  %is_dir = phi i32 [ %isdir_k, %known_type ], [ %isdir_u, %stat_unk_ok ]
   %stop = call i32 %cb(ptr %dname, i32 %is_dir, ptr %ctx)
   %do_stop = icmp ne i32 %stop, 0
   br i1 %do_stop, label %done_ok, label %ent_next
@@ -1214,7 +1257,8 @@ done_ok:
   %cl_ok = call i64 @lml_sys1(i32 2, i64 %fd)
   ret i32 0
 done_err:
-  %er32 = trunc i64 %nread to i32
+  %error = phi i64 [ %nread, %gd_chk_err ], [ %sr, %stat_error ], [ -5, %stat_mask ]
+  %er32 = trunc i64 %error to i32
   call void @lml_free(ptr %dbuf)
   %cl_er = call i64 @lml_sys1(i32 2, i64 %fd)
   ret i32 %er32

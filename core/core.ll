@@ -2,7 +2,7 @@
 ; growable ByteBuf, math, ASCII/UTF-8/UTF-16 string utilities, and
 ; pure OS-independent UTF-8 <-> UTF-16 codec.
 ; Platform backends (core_win.ll / core_linux.ll / core_macos.ll) supply heap allocators,
-; stdout/stderr, exit, and case folding.
+; stdout/stderr, and exit. UTF-16 case mapping is shared by all platforms.
 
 ; Dynamic growable byte buffer (always NUL-terminated when data != null)
 ; 0: data (ptr), 1: len (i32), 2: cap (i32)
@@ -19,7 +19,6 @@ declare ptr @lml_alloc(i64)
 declare ptr @lml_alloc_zero(i64)
 declare ptr @lml_realloc(ptr, i64)
 declare void @lml_free(ptr)
-declare i32 @lml_wstr_tolower_buf(ptr, i32, ptr, i32)
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg)
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1 immarg)
 declare { i64, i1 } @llvm.uadd.with.overflow.i64(i64, i64)
@@ -508,7 +507,15 @@ entry:
   %len = load i32, ptr %p_len, align 4
   %cap = load i32, ptr %p_cap, align 4
   %neg = icmp slt i32 %additional, 0
-  br i1 %neg, label %fail, label %calc
+  %cap_ok = icmp sge i32 %cap, 0
+  %initial = icmp eq i32 %cap, 0
+  %empty = icmp eq i32 %len, 0
+  ; With a nonnegative cap, unsigned comparison also rejects negative lengths.
+  %in_bounds = icmp ult i32 %len, %cap
+  %valid_len = select i1 %initial, i1 %empty, i1 %in_bounds
+  %valid = and i1 %cap_ok, %valid_len
+  %proceed = select i1 %neg, i1 false, i1 %valid
+  br i1 %proceed, label %calc, label %fail
 calc:
   %len64 = sext i32 %len to i64
   %add64 = sext i32 %additional to i64
@@ -552,10 +559,10 @@ entry:
   %p_cap = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 2
   %len = load i32, ptr %p_len, align 4
   %cap = load i32, ptr %p_cap, align 4
-  %need = add i32 %len, 2
-  %fits = icmp sle i32 %need, %cap
-  %nonneg = icmp sge i32 %len, 0
-  %fast = and i1 %fits, %nonneg
+  %space = icmp sge i32 %cap, 2
+  %limit = sub i32 %cap, 2
+  %fits = icmp ule i32 %len, %limit
+  %fast = and i1 %space, %fits
   br i1 %fast, label %write_fast, label %slow
 slow:
   %ok = call i32 @lml_buf_reserve(ptr %buf, i32 1)
@@ -879,17 +886,38 @@ ret0:
 ; ============================================================================
 
 define dso_local float @lml_fmin(float %a, float %b) nounwind memory(none) {
-  %lt = fcmp olt float %a, %b
-  %r = select i1 %lt, float %a, float %b
+entry:
+  %better = fcmp olt float %a, %b
+  %bnan = fcmp uno float %b, %b
+  %take_a = or i1 %better, %bnan
+  %ordinary = select i1 %take_a, float %a, float %b
+  ; Equal nonzero numbers have identical bits. For zeros combine the signs.
+  %eq = fcmp oeq float %a, %b
+  %ai = bitcast float %a to i32
+  %bi = bitcast float %b to i32
+  %bits = or i32 %ai, %bi
+  %tie = bitcast i32 %bits to float
+  %r = select i1 %eq, float %tie, float %ordinary
   ret float %r
 }
 
 define dso_local float @lml_fmax(float %a, float %b) nounwind memory(none) {
-  %gt = fcmp ogt float %a, %b
-  %r = select i1 %gt, float %a, float %b
+entry:
+  %better = fcmp ogt float %a, %b
+  %bnan = fcmp uno float %b, %b
+  %take_a = or i1 %better, %bnan
+  %ordinary = select i1 %take_a, float %a, float %b
+  ; Equal nonzero numbers have identical bits. For zeros combine the signs.
+  %eq = fcmp oeq float %a, %b
+  %ai = bitcast float %a to i32
+  %bi = bitcast float %b to i32
+  %bits = and i32 %ai, %bi
+  %tie = bitcast i32 %bits to float
+  %r = select i1 %eq, float %tie, float %ordinary
   ret float %r
 }
 
+; Ignore a lone NaN at each step. A NaN value selects the lower bound first.
 define dso_local float @lml_fclamp(float %v, float %lo, float %hi) nounwind memory(none) {
   %a = call float @lml_fmax(float %v, float %lo)
   %b = call float @lml_fmin(float %a, float %hi)
@@ -1017,20 +1045,12 @@ define dso_local i8 @lml_ascii_upper(i8 %c) nounwind memory(none) {
 
 define dso_local i32 @lml_str_len(ptr captures(address_is_null) %s) #1 {
 entry:
-  %is_null = icmp eq ptr %s, null
-  br i1 %is_null, label %zero, label %loop
-zero:
-  ret i32 0
-loop:
-  %i = phi i32 [ 0, %entry ], [ %next, %loop ]
-  %idx = zext i32 %i to i64
-  %p = getelementptr i8, ptr %s, i64 %idx
-  %c = load i8, ptr %p, align 1
-  %end = icmp eq i8 %c, 0
-  %next = add i32 %i, 1
-  br i1 %end, label %done, label %loop
-done:
-  ret i32 %i
+  ; One extra unit distinguishes INT32_MAX from an unrepresentable length.
+  %n = call i64 @lml_strnlen(ptr %s, i64 2147483648)
+  %overflow = icmp ugt i64 %n, 2147483647
+  %len = trunc i64 %n to i32
+  %result = select i1 %overflow, i32 -1, i32 %len
+  ret i32 %result
 }
 
 define dso_local i64 @lml_strnlen(ptr captures(address_is_null) %s, i64 %max_len) #1 {
@@ -1224,13 +1244,14 @@ entry:
   %bad = or i1 %sn, %xn
   br i1 %bad, label %ret0, label %meas
 meas:
-  %sl = call i32 @lml_str_len(ptr %s)
-  %xl = call i32 @lml_str_len(ptr %sfx)
-  %lt = icmp slt i32 %sl, %xl
-  br i1 %lt, label %ret0, label %cmp
+  %sl = call i64 @lml_strnlen(ptr %s, i64 2147483648)
+  %xl = call i64 @lml_strnlen(ptr %sfx, i64 2147483648)
+  %lt = icmp ult i64 %sl, %xl
+  %overflow = icmp ugt i64 %sl, 2147483647
+  %reject = or i1 %lt, %overflow
+  br i1 %reject, label %ret0, label %cmp
 cmp:
-  %off = sub i32 %sl, %xl
-  %off64 = sext i32 %off to i64
+  %off64 = sub i64 %sl, %xl
   %tail = getelementptr i8, ptr %s, i64 %off64
   %eq = call i32 @lml_str_eq(ptr %tail, ptr %sfx)
   ret i32 %eq
@@ -1245,42 +1266,44 @@ entry:
   %bad = or i1 %hn, %nn
   br i1 %bad, label %not_found, label %meas
 meas:
-  %hl = call i32 @lml_str_len(ptr %hay)
-  %nl = call i32 @lml_str_len(ptr %needle)
-  %n0 = icmp eq i32 %nl, 0
+  %hl = call i64 @lml_strnlen(ptr %hay, i64 2147483648)
+  %nl = call i64 @lml_strnlen(ptr %needle, i64 2147483648)
+  %overflow = icmp ugt i64 %hl, 2147483647
+  br i1 %overflow, label %not_found, label %check_empty
+check_empty:
+  %n0 = icmp eq i64 %nl, 0
   br i1 %n0, label %ret0, label %chk
 chk:
-  %lt = icmp slt i32 %hl, %nl
+  %lt = icmp slt i64 %hl, %nl
   br i1 %lt, label %not_found, label %prep
 prep:
-  %lim = sub i32 %hl, %nl
+  %lim = sub i64 %hl, %nl
   br label %outer
 outer:
-  %i = phi i32 [ 0, %prep ], [ %i1, %outer_next ]
-  %over = icmp sgt i32 %i, %lim
+  %i = phi i64 [ 0, %prep ], [ %i1, %outer_next ]
+  %over = icmp sgt i64 %i, %lim
   br i1 %over, label %not_found, label %inner
 inner:
-  %j = phi i32 [ 0, %outer ], [ %j1, %inner_ok ]
-  %done_j = icmp sge i32 %j, %nl
+  %j = phi i64 [ 0, %outer ], [ %j1, %inner_ok ]
+  %done_j = icmp sge i64 %j, %nl
   br i1 %done_j, label %found, label %cmp
 cmp:
-  %hi = add i32 %i, %j
-  %h64 = sext i32 %hi to i64
-  %n64 = sext i32 %j to i64
-  %hp = getelementptr i8, ptr %hay, i64 %h64
-  %np = getelementptr i8, ptr %needle, i64 %n64
+  %hi = add i64 %i, %j
+  %hp = getelementptr i8, ptr %hay, i64 %hi
+  %np = getelementptr i8, ptr %needle, i64 %j
   %hc = load i8, ptr %hp, align 1
   %nc = load i8, ptr %np, align 1
   %eq = icmp eq i8 %hc, %nc
   br i1 %eq, label %inner_ok, label %outer_next
 inner_ok:
-  %j1 = add i32 %j, 1
+  %j1 = add i64 %j, 1
   br label %inner
 outer_next:
-  %i1 = add i32 %i, 1
+  %i1 = add i64 %i, 1
   br label %outer
 found:
-  ret i32 %i
+  %index = trunc i64 %i to i32
+  ret i32 %index
 ret0:
   ret i32 0
 not_found:
@@ -1290,49 +1313,49 @@ not_found:
 define dso_local i32 @lml_str_copy(ptr captures(none) %dst, i32 %cap, ptr captures(address_is_null) %src) nounwind memory(argmem: readwrite) {
 entry:
   %bad = icmp sle i32 %cap, 0
-  br i1 %bad, label %ret0, label %chk_src
-chk_src:
-  %is_null = icmp eq ptr %src, null
-  br i1 %is_null, label %nul0, label %loop
-nul0:
-  store i8 0, ptr %dst, align 1
-  ret i32 0
-loop:
-  %i = phi i32 [ 0, %chk_src ], [ %next, %store_c ]
-  %max = sub i32 %cap, 1
-  %at_max = icmp sge i32 %i, %max
-  br i1 %at_max, label %finish, label %read_c
-read_c:
-  %idx = zext i32 %i to i64
-  %sp = getelementptr i8, ptr %src, i64 %idx
-  %c = load i8, ptr %sp, align 1
-  %end = icmp eq i8 %c, 0
-  br i1 %end, label %finish, label %store_c
-store_c:
-  %dp = getelementptr i8, ptr %dst, i64 %idx
-  store i8 %c, ptr %dp, align 1
-  %next = add i32 %i, 1
-  br label %loop
-finish:
-  %fidx = zext i32 %i to i64
-  %fp = getelementptr i8, ptr %dst, i64 %fidx
-  store i8 0, ptr %fp, align 1
-  ret i32 %i
+  br i1 %bad, label %ret0, label %measure
+measure:
+  %bound = zext i32 %cap to i64
+  %n = call i64 @lml_strnlen(ptr %src, i64 %bound)
+  %cut = icmp eq i64 %n, %bound
+  %max = sub i64 %bound, 1
+  br i1 %cut, label %boundary, label %copy
+boundary:
+  ; A continuation byte at the cut belongs to the preceding code point.
+  %i = phi i64 [ %max, %measure ], [ %prev, %boundary ]
+  %p = getelementptr i8, ptr %src, i64 %i
+  %c = load i8, ptr %p, align 1
+  %prefix = and i8 %c, -64
+  %cont = icmp eq i8 %prefix, -128
+  %more = icmp ne i64 %i, 0
+  %back = and i1 %cont, %more
+  %prev = sub i64 %i, 1
+  br i1 %back, label %boundary, label %copy
+copy:
+  %count = phi i64 [ %n, %measure ], [ %i, %boundary ]
+  call void @llvm.memmove.p0.p0.i64(ptr %dst, ptr %src, i64 %count, i1 false)
+  %end = getelementptr i8, ptr %dst, i64 %count
+  store i8 0, ptr %end, align 1
+  %result = trunc i64 %count to i32
+  ret i32 %result
 ret0:
   ret i32 0
 }
 
 define dso_local i32 @lml_str_append(ptr captures(address_is_null) %dst, i32 %cap, ptr captures(address_is_null) %src) nounwind memory(argmem: readwrite) {
 entry:
-  %dst_null = icmp eq ptr %dst, null
-  br i1 %dst_null, label %ret0, label %go
-go:
-  %cur = call i32 @lml_str_len(ptr %dst)
-  %rem = sub i32 %cap, %cur
-  %bad = icmp sle i32 %rem, 0
-  br i1 %bad, label %done, label %append
+  %invalid = icmp sle i32 %cap, 0
+  %null = icmp eq ptr %dst, null
+  %bad = or i1 %invalid, %null
+  br i1 %bad, label %ret0, label %measure
+measure:
+  %bound = zext i32 %cap to i64
+  %idx = call i64 @lml_strnlen(ptr %dst, i64 %bound)
+  %cur = trunc i64 %idx to i32
+  %terminated = icmp ult i32 %cur, %cap
+  br i1 %terminated, label %append, label %done
 append:
-  %idx = zext i32 %cur to i64
+  %rem = sub i32 %cap, %cur
   %dp = getelementptr i8, ptr %dst, i64 %idx
   %added = call i32 @lml_str_copy(ptr %dp, i32 %rem, ptr %src)
   %tot = add i32 %cur, %added
@@ -1399,22 +1422,38 @@ done:
 ; UTF-16 String Helpers (NUL-terminated i16*, surrogate-safe copy)
 ; ============================================================================
 
-define dso_local i32 @lml_wstr_len(ptr captures(address_is_null) %s) nounwind memory(read) {
+define internal i64 @lml_wstrnlen(ptr captures(address_is_null) %s, i64 %max_len) #1 {
 entry:
   %is_null = icmp eq ptr %s, null
-  br i1 %is_null, label %zero, label %loop
+  %bad_len = icmp sle i64 %max_len, 0
+  %skip = or i1 %is_null, %bad_len
+  br i1 %skip, label %zero, label %loop
 zero:
-  ret i32 0
+  ret i64 0
 loop:
-  %i = phi i32 [ 0, %entry ], [ %next, %loop ]
-  %idx = zext i32 %i to i64
-  %p = getelementptr i16, ptr %s, i64 %idx
+  %i = phi i64 [ 0, %entry ], [ %next, %step ]
+  %p = getelementptr i16, ptr %s, i64 %i
   %c = load i16, ptr %p, align 2
   %end = icmp eq i16 %c, 0
-  %next = add i32 %i, 1
-  br i1 %end, label %done, label %loop
+  br i1 %end, label %done, label %step
+step:
+  %next = add nuw i64 %i, 1
+  %more = icmp slt i64 %next, %max_len
+  br i1 %more, label %loop, label %ret_max
 done:
-  ret i32 %i
+  ret i64 %i
+ret_max:
+  ret i64 %max_len
+}
+
+define dso_local i32 @lml_wstr_len(ptr captures(address_is_null) %s) nounwind memory(read) {
+entry:
+  ; One extra unit distinguishes INT32_MAX from an unrepresentable length.
+  %n = call i64 @lml_wstrnlen(ptr %s, i64 2147483648)
+  %overflow = icmp ugt i64 %n, 2147483647
+  %len = trunc i64 %n to i32
+  %result = select i1 %overflow, i32 -1, i32 %len
+  ret i32 %result
 }
 
 define dso_local i32 @lml_wstr_eq(ptr captures(address_is_null) %a, ptr captures(address_is_null) %b) nounwind memory(read) {
@@ -1455,6 +1494,318 @@ define dso_local i16 @lml_wch_upper_ascii(i16 %c) nounwind memory(none) {
   ret i16 %r
 }
 
+; Unicode 17 BMP mappings derived from Python str.lower and str.casefold.
+; bmp_lower contains single-unit lowercase changes outside ASCII.
+; bmp_fold_extra contains single-unit folds of already lowercase characters.
+; Expanding folds keep the lowercase unit, preserving source offsets.
+; Rows are inclusive first, last, signed delta (mod 65536), stride minus one.
+@bmp_lower = private unnamed_addr constant [172 x [4 x i16]] [
+  [4 x i16] [i16 192, i16 214, i16 32, i16 0],
+  [4 x i16] [i16 216, i16 222, i16 32, i16 0],
+  [4 x i16] [i16 256, i16 302, i16 1, i16 1],
+  [4 x i16] [i16 306, i16 310, i16 1, i16 1],
+  [4 x i16] [i16 313, i16 327, i16 1, i16 1],
+  [4 x i16] [i16 330, i16 374, i16 1, i16 1],
+  [4 x i16] [i16 376, i16 376, i16 -121, i16 0],
+  [4 x i16] [i16 377, i16 381, i16 1, i16 1],
+  [4 x i16] [i16 385, i16 385, i16 210, i16 0],
+  [4 x i16] [i16 386, i16 388, i16 1, i16 1],
+  [4 x i16] [i16 390, i16 390, i16 206, i16 0],
+  [4 x i16] [i16 391, i16 391, i16 1, i16 0],
+  [4 x i16] [i16 393, i16 394, i16 205, i16 0],
+  [4 x i16] [i16 395, i16 395, i16 1, i16 0],
+  [4 x i16] [i16 398, i16 398, i16 79, i16 0],
+  [4 x i16] [i16 399, i16 399, i16 202, i16 0],
+  [4 x i16] [i16 400, i16 400, i16 203, i16 0],
+  [4 x i16] [i16 401, i16 401, i16 1, i16 0],
+  [4 x i16] [i16 403, i16 403, i16 205, i16 0],
+  [4 x i16] [i16 404, i16 404, i16 207, i16 0],
+  [4 x i16] [i16 406, i16 406, i16 211, i16 0],
+  [4 x i16] [i16 407, i16 407, i16 209, i16 0],
+  [4 x i16] [i16 408, i16 408, i16 1, i16 0],
+  [4 x i16] [i16 412, i16 412, i16 211, i16 0],
+  [4 x i16] [i16 413, i16 413, i16 213, i16 0],
+  [4 x i16] [i16 415, i16 415, i16 214, i16 0],
+  [4 x i16] [i16 416, i16 420, i16 1, i16 1],
+  [4 x i16] [i16 422, i16 422, i16 218, i16 0],
+  [4 x i16] [i16 423, i16 423, i16 1, i16 0],
+  [4 x i16] [i16 425, i16 425, i16 218, i16 0],
+  [4 x i16] [i16 428, i16 428, i16 1, i16 0],
+  [4 x i16] [i16 430, i16 430, i16 218, i16 0],
+  [4 x i16] [i16 431, i16 431, i16 1, i16 0],
+  [4 x i16] [i16 433, i16 434, i16 217, i16 0],
+  [4 x i16] [i16 435, i16 437, i16 1, i16 1],
+  [4 x i16] [i16 439, i16 439, i16 219, i16 0],
+  [4 x i16] [i16 440, i16 440, i16 1, i16 0],
+  [4 x i16] [i16 444, i16 444, i16 1, i16 0],
+  [4 x i16] [i16 452, i16 452, i16 2, i16 0],
+  [4 x i16] [i16 453, i16 453, i16 1, i16 0],
+  [4 x i16] [i16 455, i16 455, i16 2, i16 0],
+  [4 x i16] [i16 456, i16 456, i16 1, i16 0],
+  [4 x i16] [i16 458, i16 458, i16 2, i16 0],
+  [4 x i16] [i16 459, i16 475, i16 1, i16 1],
+  [4 x i16] [i16 478, i16 494, i16 1, i16 1],
+  [4 x i16] [i16 497, i16 497, i16 2, i16 0],
+  [4 x i16] [i16 498, i16 500, i16 1, i16 1],
+  [4 x i16] [i16 502, i16 502, i16 -97, i16 0],
+  [4 x i16] [i16 503, i16 503, i16 -56, i16 0],
+  [4 x i16] [i16 504, i16 542, i16 1, i16 1],
+  [4 x i16] [i16 544, i16 544, i16 -130, i16 0],
+  [4 x i16] [i16 546, i16 562, i16 1, i16 1],
+  [4 x i16] [i16 570, i16 570, i16 10795, i16 0],
+  [4 x i16] [i16 571, i16 571, i16 1, i16 0],
+  [4 x i16] [i16 573, i16 573, i16 -163, i16 0],
+  [4 x i16] [i16 574, i16 574, i16 10792, i16 0],
+  [4 x i16] [i16 577, i16 577, i16 1, i16 0],
+  [4 x i16] [i16 579, i16 579, i16 -195, i16 0],
+  [4 x i16] [i16 580, i16 580, i16 69, i16 0],
+  [4 x i16] [i16 581, i16 581, i16 71, i16 0],
+  [4 x i16] [i16 582, i16 590, i16 1, i16 1],
+  [4 x i16] [i16 880, i16 882, i16 1, i16 1],
+  [4 x i16] [i16 886, i16 886, i16 1, i16 0],
+  [4 x i16] [i16 895, i16 895, i16 116, i16 0],
+  [4 x i16] [i16 902, i16 902, i16 38, i16 0],
+  [4 x i16] [i16 904, i16 906, i16 37, i16 0],
+  [4 x i16] [i16 908, i16 908, i16 64, i16 0],
+  [4 x i16] [i16 910, i16 911, i16 63, i16 0],
+  [4 x i16] [i16 913, i16 929, i16 32, i16 0],
+  [4 x i16] [i16 931, i16 939, i16 32, i16 0],
+  [4 x i16] [i16 975, i16 975, i16 8, i16 0],
+  [4 x i16] [i16 984, i16 1006, i16 1, i16 1],
+  [4 x i16] [i16 1012, i16 1012, i16 -60, i16 0],
+  [4 x i16] [i16 1015, i16 1015, i16 1, i16 0],
+  [4 x i16] [i16 1017, i16 1017, i16 -7, i16 0],
+  [4 x i16] [i16 1018, i16 1018, i16 1, i16 0],
+  [4 x i16] [i16 1021, i16 1023, i16 -130, i16 0],
+  [4 x i16] [i16 1024, i16 1039, i16 80, i16 0],
+  [4 x i16] [i16 1040, i16 1071, i16 32, i16 0],
+  [4 x i16] [i16 1120, i16 1152, i16 1, i16 1],
+  [4 x i16] [i16 1162, i16 1214, i16 1, i16 1],
+  [4 x i16] [i16 1216, i16 1216, i16 15, i16 0],
+  [4 x i16] [i16 1217, i16 1229, i16 1, i16 1],
+  [4 x i16] [i16 1232, i16 1326, i16 1, i16 1],
+  [4 x i16] [i16 1329, i16 1366, i16 48, i16 0],
+  [4 x i16] [i16 4256, i16 4293, i16 7264, i16 0],
+  [4 x i16] [i16 4295, i16 4295, i16 7264, i16 0],
+  [4 x i16] [i16 4301, i16 4301, i16 7264, i16 0],
+  [4 x i16] [i16 5024, i16 5103, i16 -26672, i16 0],
+  [4 x i16] [i16 5104, i16 5109, i16 8, i16 0],
+  [4 x i16] [i16 7305, i16 7305, i16 1, i16 0],
+  [4 x i16] [i16 7312, i16 7354, i16 -3008, i16 0],
+  [4 x i16] [i16 7357, i16 7359, i16 -3008, i16 0],
+  [4 x i16] [i16 7680, i16 7828, i16 1, i16 1],
+  [4 x i16] [i16 7838, i16 7838, i16 -7615, i16 0],
+  [4 x i16] [i16 7840, i16 7934, i16 1, i16 1],
+  [4 x i16] [i16 7944, i16 7951, i16 -8, i16 0],
+  [4 x i16] [i16 7960, i16 7965, i16 -8, i16 0],
+  [4 x i16] [i16 7976, i16 7983, i16 -8, i16 0],
+  [4 x i16] [i16 7992, i16 7999, i16 -8, i16 0],
+  [4 x i16] [i16 8008, i16 8013, i16 -8, i16 0],
+  [4 x i16] [i16 8025, i16 8031, i16 -8, i16 1],
+  [4 x i16] [i16 8040, i16 8047, i16 -8, i16 0],
+  [4 x i16] [i16 8072, i16 8079, i16 -8, i16 0],
+  [4 x i16] [i16 8088, i16 8095, i16 -8, i16 0],
+  [4 x i16] [i16 8104, i16 8111, i16 -8, i16 0],
+  [4 x i16] [i16 8120, i16 8121, i16 -8, i16 0],
+  [4 x i16] [i16 8122, i16 8123, i16 -74, i16 0],
+  [4 x i16] [i16 8124, i16 8124, i16 -9, i16 0],
+  [4 x i16] [i16 8136, i16 8139, i16 -86, i16 0],
+  [4 x i16] [i16 8140, i16 8140, i16 -9, i16 0],
+  [4 x i16] [i16 8152, i16 8153, i16 -8, i16 0],
+  [4 x i16] [i16 8154, i16 8155, i16 -100, i16 0],
+  [4 x i16] [i16 8168, i16 8169, i16 -8, i16 0],
+  [4 x i16] [i16 8170, i16 8171, i16 -112, i16 0],
+  [4 x i16] [i16 8172, i16 8172, i16 -7, i16 0],
+  [4 x i16] [i16 8184, i16 8185, i16 -128, i16 0],
+  [4 x i16] [i16 8186, i16 8187, i16 -126, i16 0],
+  [4 x i16] [i16 8188, i16 8188, i16 -9, i16 0],
+  [4 x i16] [i16 8486, i16 8486, i16 -7517, i16 0],
+  [4 x i16] [i16 8490, i16 8490, i16 -8383, i16 0],
+  [4 x i16] [i16 8491, i16 8491, i16 -8262, i16 0],
+  [4 x i16] [i16 8498, i16 8498, i16 28, i16 0],
+  [4 x i16] [i16 8544, i16 8559, i16 16, i16 0],
+  [4 x i16] [i16 8579, i16 8579, i16 1, i16 0],
+  [4 x i16] [i16 9398, i16 9423, i16 26, i16 0],
+  [4 x i16] [i16 11264, i16 11311, i16 48, i16 0],
+  [4 x i16] [i16 11360, i16 11360, i16 1, i16 0],
+  [4 x i16] [i16 11362, i16 11362, i16 -10743, i16 0],
+  [4 x i16] [i16 11363, i16 11363, i16 -3814, i16 0],
+  [4 x i16] [i16 11364, i16 11364, i16 -10727, i16 0],
+  [4 x i16] [i16 11367, i16 11371, i16 1, i16 1],
+  [4 x i16] [i16 11373, i16 11373, i16 -10780, i16 0],
+  [4 x i16] [i16 11374, i16 11374, i16 -10749, i16 0],
+  [4 x i16] [i16 11375, i16 11375, i16 -10783, i16 0],
+  [4 x i16] [i16 11376, i16 11376, i16 -10782, i16 0],
+  [4 x i16] [i16 11378, i16 11378, i16 1, i16 0],
+  [4 x i16] [i16 11381, i16 11381, i16 1, i16 0],
+  [4 x i16] [i16 11390, i16 11391, i16 -10815, i16 0],
+  [4 x i16] [i16 11392, i16 11490, i16 1, i16 1],
+  [4 x i16] [i16 11499, i16 11501, i16 1, i16 1],
+  [4 x i16] [i16 11506, i16 11506, i16 1, i16 0],
+  [4 x i16] [i16 42560, i16 42604, i16 1, i16 1],
+  [4 x i16] [i16 42624, i16 42650, i16 1, i16 1],
+  [4 x i16] [i16 42786, i16 42798, i16 1, i16 1],
+  [4 x i16] [i16 42802, i16 42862, i16 1, i16 1],
+  [4 x i16] [i16 42873, i16 42875, i16 1, i16 1],
+  [4 x i16] [i16 42877, i16 42877, i16 30204, i16 0],
+  [4 x i16] [i16 42878, i16 42886, i16 1, i16 1],
+  [4 x i16] [i16 42891, i16 42891, i16 1, i16 0],
+  [4 x i16] [i16 42893, i16 42893, i16 23256, i16 0],
+  [4 x i16] [i16 42896, i16 42898, i16 1, i16 1],
+  [4 x i16] [i16 42902, i16 42920, i16 1, i16 1],
+  [4 x i16] [i16 42922, i16 42922, i16 23228, i16 0],
+  [4 x i16] [i16 42923, i16 42923, i16 23217, i16 0],
+  [4 x i16] [i16 42924, i16 42924, i16 23221, i16 0],
+  [4 x i16] [i16 42925, i16 42925, i16 23231, i16 0],
+  [4 x i16] [i16 42926, i16 42926, i16 23228, i16 0],
+  [4 x i16] [i16 42928, i16 42928, i16 23278, i16 0],
+  [4 x i16] [i16 42929, i16 42929, i16 23254, i16 0],
+  [4 x i16] [i16 42930, i16 42930, i16 23275, i16 0],
+  [4 x i16] [i16 42931, i16 42931, i16 928, i16 0],
+  [4 x i16] [i16 42932, i16 42946, i16 1, i16 1],
+  [4 x i16] [i16 42948, i16 42948, i16 -48, i16 0],
+  [4 x i16] [i16 42949, i16 42949, i16 23229, i16 0],
+  [4 x i16] [i16 42950, i16 42950, i16 30152, i16 0],
+  [4 x i16] [i16 42951, i16 42953, i16 1, i16 1],
+  [4 x i16] [i16 42955, i16 42955, i16 23193, i16 0],
+  [4 x i16] [i16 42956, i16 42970, i16 1, i16 1],
+  [4 x i16] [i16 42972, i16 42972, i16 22975, i16 0],
+  [4 x i16] [i16 42997, i16 42997, i16 1, i16 0],
+  [4 x i16] [i16 65313, i16 65338, i16 32, i16 0]
+], align 2
+
+@bmp_fold_extra = private unnamed_addr constant [23 x [4 x i16]] [
+  [4 x i16] [i16 181, i16 181, i16 775, i16 0],
+  [4 x i16] [i16 383, i16 383, i16 -268, i16 0],
+  [4 x i16] [i16 837, i16 837, i16 116, i16 0],
+  [4 x i16] [i16 962, i16 962, i16 1, i16 0],
+  [4 x i16] [i16 976, i16 976, i16 -30, i16 0],
+  [4 x i16] [i16 977, i16 977, i16 -25, i16 0],
+  [4 x i16] [i16 981, i16 981, i16 -15, i16 0],
+  [4 x i16] [i16 982, i16 982, i16 -22, i16 0],
+  [4 x i16] [i16 1008, i16 1008, i16 -54, i16 0],
+  [4 x i16] [i16 1009, i16 1009, i16 -48, i16 0],
+  [4 x i16] [i16 1013, i16 1013, i16 -64, i16 0],
+  [4 x i16] [i16 5112, i16 5117, i16 -8, i16 0],
+  [4 x i16] [i16 7296, i16 7296, i16 -6222, i16 0],
+  [4 x i16] [i16 7297, i16 7297, i16 -6221, i16 0],
+  [4 x i16] [i16 7298, i16 7298, i16 -6212, i16 0],
+  [4 x i16] [i16 7299, i16 7300, i16 -6210, i16 0],
+  [4 x i16] [i16 7301, i16 7301, i16 -6211, i16 0],
+  [4 x i16] [i16 7302, i16 7302, i16 -6204, i16 0],
+  [4 x i16] [i16 7303, i16 7303, i16 -6180, i16 0],
+  [4 x i16] [i16 7304, i16 7304, i16 -30269, i16 0],
+  [4 x i16] [i16 7835, i16 7835, i16 -58, i16 0],
+  [4 x i16] [i16 8126, i16 8126, i16 -7173, i16 0],
+  [4 x i16] [i16 43888, i16 43967, i16 26672, i16 0]
+], align 2
+
+define internal i16 @map_bmp(i16 %c, ptr captures(none) %rows, i32 %count) nounwind memory(read) {
+entry:
+  br label %search
+search:
+  %lo = phi i32 [ 0, %entry ], [ %next, %advance ]
+  %hi = phi i32 [ %count, %entry ], [ %end, %advance ]
+  %empty = icmp eq i32 %lo, %hi
+  br i1 %empty, label %same, label %check
+check:
+  %sum = add i32 %lo, %hi
+  %mid = lshr i32 %sum, 1
+  %row = getelementptr [4 x i16], ptr %rows, i32 %mid
+  %first = load i16, ptr %row, align 2
+  %p1 = getelementptr i16, ptr %row, i32 1
+  %last = load i16, ptr %p1, align 2
+  %left = icmp ult i16 %c, %first
+  %right = icmp ugt i16 %c, %last
+  %outside = or i1 %left, %right
+  br i1 %outside, label %advance, label %match
+advance:
+  %after = add i32 %mid, 1
+  %next = select i1 %left, i32 %lo, i32 %after
+  %end = select i1 %left, i32 %mid, i32 %hi
+  br label %search
+match:
+  %p2 = getelementptr i16, ptr %row, i32 2
+  %p3 = getelementptr i16, ptr %row, i32 3
+  %delta = load i16, ptr %p2, align 2
+  %mask = load i16, ptr %p3, align 2
+  %offset = sub i16 %c, %first
+  %skip = and i16 %offset, %mask
+  %hit = icmp eq i16 %skip, 0
+  %mapped = add i16 %c, %delta
+  %result = select i1 %hit, i16 %mapped, i16 %c
+  ret i16 %result
+same:
+  ret i16 %c
+}
+
+define internal i16 @lower_bmp(i16 %c) nounwind memory(none) {
+entry:
+  %ascii = icmp ult i16 %c, 128
+  br i1 %ascii, label %fast, label %lookup
+fast:
+  %offset = sub i16 %c, 65
+  %upper = icmp ult i16 %offset, 26
+  %lower = add i16 %c, 32
+  %out = select i1 %upper, i16 %lower, i16 %c
+  ret i16 %out
+lookup:
+  %mapped = call i16 @map_bmp(i16 %c, ptr @bmp_lower, i32 172)
+  ret i16 %mapped
+}
+
+define internal i16 @fold_bmp(i16 %c) nounwind memory(none) {
+entry:
+  %lower = call i16 @lower_bmp(i16 %c)
+  %ascii = icmp ult i16 %c, 128
+  br i1 %ascii, label %done, label %extra
+extra:
+  %fold = call i16 @map_bmp(i16 %lower, ptr @bmp_fold_extra, i32 23)
+  ret i16 %fold
+done:
+  ret i16 %lower
+}
+
+define dso_local i32 @lml_wstr_tolower_buf(ptr captures(address_is_null) %src, i32 %len, ptr captures(address_is_null) %dst, i32 %cap) nounwind memory(argmem: readwrite) {
+entry:
+  %bad1 = icmp sle i32 %len, 0
+  %bad2 = icmp sle i32 %cap, 0
+  %bad3 = icmp eq ptr %src, null
+  %bad4 = icmp eq ptr %dst, null
+  %ba = or i1 %bad1, %bad2
+  %bb = or i1 %bad3, %bad4
+  %bad = or i1 %ba, %bb
+  br i1 %bad, label %zero, label %check
+check:
+  %truncated = icmp sgt i32 %len, %cap
+  %length = zext i32 %len to i64
+  br i1 %truncated, label %adjust, label %start
+adjust:
+  %limit = zext i32 %cap to i64
+  %safe = call i64 @wide_prefix(ptr %src, i64 %limit)
+  br label %start
+start:
+  %count = phi i64 [ %length, %check ], [ %safe, %adjust ]
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %start ], [ %next, %convert ]
+  %end = icmp eq i64 %i, %count
+  br i1 %end, label %done, label %convert
+convert:
+  %sp = getelementptr i16, ptr %src, i64 %i
+  %c = load i16, ptr %sp, align 2
+  %lower = call i16 @lower_bmp(i16 %c)
+  %dp = getelementptr i16, ptr %dst, i64 %i
+  store i16 %lower, ptr %dp, align 2
+  %next = add i64 %i, 1
+  br label %loop
+done:
+  %result = trunc i64 %count to i32
+  ret i32 %result
+zero:
+  ret i32 0
+}
+
 define dso_local i32 @lml_wstr_eq_icase(ptr captures(address_is_null) %a, ptr captures(address_is_null) %b) nounwind memory(read) {
 entry:
   %an = icmp eq ptr %a, null
@@ -1470,8 +1821,8 @@ loop:
   %pb = getelementptr i16, ptr %b, i64 %i
   %ca0 = load i16, ptr %pa, align 2
   %cb0 = load i16, ptr %pb, align 2
-  %ca = call i16 @lml_wch_upper_ascii(i16 %ca0)
-  %cb = call i16 @lml_wch_upper_ascii(i16 %cb0)
+  %ca = call i16 @fold_bmp(i16 %ca0)
+  %cb = call i16 @fold_bmp(i16 %cb0)
   %same = icmp eq i16 %ca, %cb
   br i1 %same, label %chk_end, label %ret0
 chk_end:
@@ -1511,75 +1862,63 @@ ret_eq:
   ret i32 0
 }
 
+; Use only when truncating. Drop a trailing high surrogate before writing.
+define internal i64 @wide_prefix(ptr captures(none) %src, i64 %limit) nounwind memory(read) {
+entry:
+  %empty = icmp eq i64 %limit, 0
+  br i1 %empty, label %zero, label %check
+zero:
+  ret i64 0
+check:
+  %prev = sub i64 %limit, 1
+  %p = getelementptr i16, ptr %src, i64 %prev
+  %c = load i16, ptr %p, align 2
+  %tag = and i16 %c, -1024
+  %high = icmp eq i16 %tag, -10240
+  %n = select i1 %high, i64 %prev, i64 %limit
+  ret i64 %n
+}
+
 ; Surrogate-safe UTF-16 copy (never leaves an unpaired high surrogate if truncated)
 define dso_local i32 @lml_wstr_copy(ptr captures(none) %dst, i32 %cap, ptr captures(address_is_null) %src) nounwind memory(argmem: readwrite) {
 entry:
   %bad = icmp sle i32 %cap, 0
-  br i1 %bad, label %ret0, label %chk_src
-chk_src:
-  %is_null = icmp eq ptr %src, null
-  br i1 %is_null, label %nul0, label %loop_init
-nul0:
-  store i16 0, ptr %dst, align 2
-  ret i32 0
-loop_init:
-  %max = sub i32 %cap, 1
-  br label %loop
-loop:
-  %i = phi i32 [ 0, %loop_init ], [ %next, %store_c ]
-  %at_max = icmp sge i32 %i, %max
-  br i1 %at_max, label %chk_surr, label %read_c
-read_c:
-  %idx = zext i32 %i to i64
-  %sp = getelementptr i16, ptr %src, i64 %idx
-  %c = load i16, ptr %sp, align 2
-  %end = icmp eq i16 %c, 0
-  br i1 %end, label %finish, label %store_c
-store_c:
-  %dp = getelementptr i16, ptr %dst, i64 %idx
-  store i16 %c, ptr %dp, align 2
-  %next = add i32 %i, 1
-  br label %loop
-chk_surr:
-  %has_prev = icmp sgt i32 %i, 0
-  br i1 %has_prev, label %chk_trunc, label %finish
-chk_trunc:
-  %tidx = zext i32 %i to i64
-  %tsp = getelementptr i16, ptr %src, i64 %tidx
-  %tch = load i16, ptr %tsp, align 2
-  %was_trunc = icmp ne i16 %tch, 0
-  br i1 %was_trunc, label %chk_hi, label %finish
-chk_hi:
-  %pm1 = sub i32 %i, 1
-  %pidx = zext i32 %pm1 to i64
-  %pdp = getelementptr i16, ptr %dst, i64 %pidx
-  %pch = load i16, ptr %pdp, align 2
-  %hi_lo = icmp uge i16 %pch, -10240 ; 0xD800
-  %hi_hi = icmp ule i16 %pch, -9217  ; 0xDBFF
-  %is_hi = and i1 %hi_lo, %hi_hi
-  %adj = select i1 %is_hi, i32 %pm1, i32 %i
-  br label %finish
-finish:
-  %fin_i = phi i32 [ %i, %read_c ], [ %i, %chk_surr ], [ %i, %chk_trunc ], [ %adj, %chk_hi ]
-  %fidx = zext i32 %fin_i to i64
-  %fp = getelementptr i16, ptr %dst, i64 %fidx
-  store i16 0, ptr %fp, align 2
-  ret i32 %fin_i
+  br i1 %bad, label %ret0, label %measure
+measure:
+  %bound = zext i32 %cap to i64
+  %n = call i64 @lml_wstrnlen(ptr %src, i64 %bound)
+  %cut = icmp eq i64 %n, %bound
+  %max = sub i64 %bound, 1
+  br i1 %cut, label %boundary, label %copy
+boundary:
+  %safe = call i64 @wide_prefix(ptr %src, i64 %max)
+  br label %copy
+copy:
+  %count = phi i64 [ %n, %measure ], [ %safe, %boundary ]
+  %bytes = shl i64 %count, 1
+  call void @llvm.memmove.p0.p0.i64(ptr %dst, ptr %src, i64 %bytes, i1 false)
+  %end = getelementptr i16, ptr %dst, i64 %count
+  store i16 0, ptr %end, align 2
+  %result = trunc i64 %count to i32
+  ret i32 %result
 ret0:
   ret i32 0
 }
 
 define dso_local i32 @lml_wstr_append(ptr captures(address_is_null) %dst, i32 %cap, ptr captures(address_is_null) %src) nounwind memory(argmem: readwrite) {
 entry:
-  %dst_null = icmp eq ptr %dst, null
-  br i1 %dst_null, label %ret0, label %go
-go:
-  %cur = call i32 @lml_wstr_len(ptr %dst)
-  %rem = sub i32 %cap, %cur
-  %bad = icmp sle i32 %rem, 0
-  br i1 %bad, label %done, label %append
+  %invalid = icmp sle i32 %cap, 0
+  %null = icmp eq ptr %dst, null
+  %bad = or i1 %invalid, %null
+  br i1 %bad, label %ret0, label %measure
+measure:
+  %bound = zext i32 %cap to i64
+  %idx = call i64 @lml_wstrnlen(ptr %dst, i64 %bound)
+  %cur = trunc i64 %idx to i32
+  %terminated = icmp ult i32 %cur, %cap
+  br i1 %terminated, label %append, label %done
 append:
-  %idx = zext i32 %cur to i64
+  %rem = sub i32 %cap, %cur
   %dp = getelementptr i16, ptr %dst, i64 %idx
   %added = call i32 @lml_wstr_copy(ptr %dp, i32 %rem, ptr %src)
   %tot = add i32 %cur, %added
@@ -1592,18 +1931,21 @@ ret0:
 
 define dso_local i32 @lml_wstr_append_ch(ptr captures(address_is_null) %dst, i32 %cap, i16 %ch) nounwind memory(argmem: readwrite) {
 entry:
-  %dst_null = icmp eq ptr %dst, null
-  br i1 %dst_null, label %ret0, label %go
-go:
-  %cur = call i32 @lml_wstr_len(ptr %dst)
-  %no_room = icmp sle i32 %cap, 1
-  br i1 %no_room, label %done, label %chk
-chk:
-  %max = sub i32 %cap, 1
-  %ok = icmp slt i32 %cur, %max
-  br i1 %ok, label %write, label %done
+  %invalid = icmp sle i32 %cap, 0
+  %null = icmp eq ptr %dst, null
+  %bad = or i1 %invalid, %null
+  br i1 %bad, label %ret0, label %measure
+measure:
+  %bound = zext i32 %cap to i64
+  %idx = call i64 @lml_wstrnlen(ptr %dst, i64 %bound)
+  %cur = trunc i64 %idx to i32
+  %terminated = icmp ult i32 %cur, %cap
+  br i1 %terminated, label %append, label %done
+append:
+  %rem = sub i32 %cap, %cur
+  %room = icmp uge i32 %rem, 2
+  br i1 %room, label %write, label %done
 write:
-  %idx = zext i32 %cur to i64
   %p = getelementptr i16, ptr %dst, i64 %idx
   store i16 %ch, ptr %p, align 2
   %nidx = add i64 %idx, 1
@@ -1765,102 +2107,57 @@ non_blank:
   ret i32 0
 }
 
-define dso_local i32 @lml_wstr_find_icase(ptr %haystack, ptr %needle) nounwind {
+define dso_local i32 @lml_wstr_find_icase(ptr captures(address_is_null) %haystack, ptr captures(address_is_null) %needle) nounwind memory(read) {
 entry:
-  %hstk = alloca [128 x i16], align 2
-  %nstk = alloca [128 x i16], align 2
   %hn = icmp eq ptr %haystack, null
   %nn = icmp eq ptr %needle, null
-  %bad_p = or i1 %hn, %nn
-  br i1 %bad_p, label %ret_nf_early, label %meas
+  %bad = or i1 %hn, %nn
+  br i1 %bad, label %not_found, label %meas
 meas:
-  %hlen0 = call i32 @lml_wstr_len(ptr %haystack)
-  %nlen0 = call i32 @lml_wstr_len(ptr %needle)
-  %n_empty = icmp eq i32 %nlen0, 0
-  br i1 %n_empty, label %ret_zero, label %chk_len
-ret_zero:
-  ret i32 0
-chk_len:
-  %lt_h = icmp slt i32 %hlen0, %nlen0
-  br i1 %lt_h, label %ret_nf_early, label %prep_h
-ret_nf_early:
-  ret i32 -1
-prep_h:
-  %h_big = icmp sgt i32 %hlen0, 128
-  br i1 %h_big, label %alloc_h, label %prep_n
-alloc_h:
-  %h64 = zext i32 %hlen0 to i64
-  %hbytes = shl i64 %h64, 1
-  %hhp = call ptr @lml_alloc_zero(i64 %hbytes)
-  %h_null = icmp eq ptr %hhp, null
-  br i1 %h_null, label %ret_nf_early, label %prep_n
-prep_n:
-  %hbuf = phi ptr [ %hstk, %prep_h ], [ %hhp, %alloc_h ]
-  %h_is_heap = phi i1 [ false, %prep_h ], [ true, %alloc_h ]
-  %n_big = icmp sgt i32 %nlen0, 128
-  br i1 %n_big, label %alloc_n, label %do_lower
-alloc_n:
-  %n64 = zext i32 %nlen0 to i64
-  %nbytes = shl i64 %n64, 1
-  %nhp = call ptr @lml_alloc_zero(i64 %nbytes)
-  %n_null = icmp eq ptr %nhp, null
-  br i1 %n_null, label %cleanup_nf, label %do_lower
-do_lower:
-  %nbuf = phi ptr [ %nstk, %prep_n ], [ %nhp, %alloc_n ]
-  %n_is_heap = phi i1 [ false, %prep_n ], [ true, %alloc_n ]
-  %hlen = call i32 @lml_wstr_tolower_buf(ptr %haystack, i32 %hlen0, ptr %hbuf, i32 %hlen0)
-  %nlen = call i32 @lml_wstr_tolower_buf(ptr %needle, i32 %nlen0, ptr %nbuf, i32 %nlen0)
-  %bad1 = icmp sle i32 %nlen, 0
-  %bad2 = icmp slt i32 %hlen, %nlen
-  %bad = or i1 %bad1, %bad2
-  br i1 %bad, label %cleanup, label %prep_search
-prep_search:
-  %limit = sub i32 %hlen, %nlen
+  %hl = call i64 @lml_wstrnlen(ptr %haystack, i64 2147483648)
+  %nl = call i64 @lml_wstrnlen(ptr %needle, i64 2147483648)
+  %overflow = icmp ugt i64 %hl, 2147483647
+  br i1 %overflow, label %not_found, label %check_empty
+check_empty:
+  %n0 = icmp eq i64 %nl, 0
+  br i1 %n0, label %ret0, label %chk
+chk:
+  %lt = icmp slt i64 %hl, %nl
+  br i1 %lt, label %not_found, label %prep
+prep:
+  %lim = sub i64 %hl, %nl
   br label %outer
 outer:
-  %i = phi i32 [ 0, %prep_search ], [ %i1, %outer_next ]
-  %over = icmp sgt i32 %i, %limit
-  br i1 %over, label %cleanup, label %inner
+  %i = phi i64 [ 0, %prep ], [ %i1, %outer_next ]
+  %over = icmp sgt i64 %i, %lim
+  br i1 %over, label %not_found, label %inner
 inner:
-  %j = phi i32 [ 0, %outer ], [ %j1, %inner_match ]
-  %done_j = icmp sge i32 %j, %nlen
-  br i1 %done_j, label %cleanup, label %cmp_ch
-cmp_ch:
-  %hi = add i32 %i, %j
-  %hidx = sext i32 %hi to i64
-  %nidx = sext i32 %j to i64
-  %hp = getelementptr i16, ptr %hbuf, i64 %hidx
-  %np = getelementptr i16, ptr %nbuf, i64 %nidx
-  %hc = load i16, ptr %hp, align 2
-  %nc = load i16, ptr %np, align 2
+  %j = phi i64 [ 0, %outer ], [ %j1, %inner_ok ]
+  %done_j = icmp sge i64 %j, %nl
+  br i1 %done_j, label %found, label %cmp
+cmp:
+  %hi = add i64 %i, %j
+  %hp = getelementptr i16, ptr %haystack, i64 %hi
+  %np = getelementptr i16, ptr %needle, i64 %j
+  %hc0 = load i16, ptr %hp, align 2
+  %nc0 = load i16, ptr %np, align 2
+  %hc = call i16 @fold_bmp(i16 %hc0)
+  %nc = call i16 @fold_bmp(i16 %nc0)
   %eq = icmp eq i16 %hc, %nc
-  br i1 %eq, label %inner_match, label %outer_next
-inner_match:
-  %j1 = add i32 %j, 1
+  br i1 %eq, label %inner_ok, label %outer_next
+inner_ok:
+  %j1 = add i64 %j, 1
   br label %inner
 outer_next:
-  %i1 = add i32 %i, 1
+  %i1 = add i64 %i, 1
   br label %outer
-cleanup_nf:
-  br i1 %h_is_heap, label %free_h_only, label %ret_nf_only
-free_h_only:
-  call void @lml_free(ptr %hbuf)
-  br label %ret_nf_only
-ret_nf_only:
+found:
+  %index = trunc i64 %i to i32
+  ret i32 %index
+ret0:
+  ret i32 0
+not_found:
   ret i32 -1
-cleanup:
-  %res = phi i32 [ -1, %do_lower ], [ -1, %outer ], [ %i, %inner ]
-  br i1 %h_is_heap, label %free_h, label %chk_free_n
-free_h:
-  call void @lml_free(ptr %hbuf)
-  br label %chk_free_n
-chk_free_n:
-  br i1 %n_is_heap, label %free_n, label %ret_res
-free_n:
-  call void @lml_free(ptr %nbuf)
-  br label %ret_res
-ret_res:
-  ret i32 %res
 }
 
 ; ============================================================================
@@ -1870,18 +2167,17 @@ ret_res:
 ; Internal UTF-8 -> UTF-16 converter.
 ; When out_w == null, returns exact UTF-16 unit count needed (does not write).
 ; When out_w != null, writes up to out_max units (never splitting a surrogate pair).
-define internal i32 @lml_utf8_to_utf16_raw(ptr captures(none) %u8, i32 %u8_len, ptr captures(address_is_null) %out_w, i32 %out_max) nounwind memory(argmem: readwrite) {
+define internal i64 @lml_utf8_to_utf16_raw(ptr captures(none) %u8, i64 %u8_len, ptr captures(address_is_null) %out_w, i64 %out_max) nounwind memory(argmem: readwrite) {
 entry:
   %measuring = icmp eq ptr %out_w, null
   br label %loop
 loop:
-  %i = phi i32 [ 0, %entry ], [ %i_next, %step ]
-  %o = phi i32 [ 0, %entry ], [ %o_next, %step ]
-  %done_in = icmp sge i32 %i, %u8_len
+  %i = phi i64 [ 0, %entry ], [ %i_next, %step ]
+  %o = phi i64 [ 0, %entry ], [ %o_end, %step ]
+  %done_in = icmp sge i64 %i, %u8_len
   br i1 %done_in, label %done, label %decode
 decode:
-  %i64 = zext i32 %i to i64
-  %p0 = getelementptr i8, ptr %u8, i64 %i64
+  %p0 = getelementptr i8, ptr %u8, i64 %i
   %b0_8 = load i8, ptr %p0, align 1
   %b0 = zext i8 %b0_8 to i32
   %is1 = icmp ult i32 %b0, 128
@@ -1889,16 +2185,15 @@ decode:
 dec1:
   br label %emit
 chk2:
-  %rem_in = sub i32 %u8_len, %i
+  %rem_in = sub i64 %u8_len, %i
   %m2 = and i32 %b0, 224
   %h2 = icmp eq i32 %m2, 192
-  %r2 = icmp sge i32 %rem_in, 2
+  %r2 = icmp sge i64 %rem_in, 2
   %ok2 = and i1 %h2, %r2
   br i1 %ok2, label %dec2, label %chk3
 dec2:
-  %i_p1 = add i32 %i, 1
-  %i1_64 = zext i32 %i_p1 to i64
-  %p1 = getelementptr i8, ptr %u8, i64 %i1_64
+  %i_p1 = add i64 %i, 1
+  %p1 = getelementptr i8, ptr %u8, i64 %i_p1
   %b1_8 = load i8, ptr %p1, align 1
   %b1 = zext i8 %b1_8 to i32
   %c1m = and i32 %b1, 192
@@ -1914,11 +2209,11 @@ dec2_ok:
 chk3:
   %m3 = and i32 %b0, 240
   %h3 = icmp eq i32 %m3, 224
-  %r3 = icmp sge i32 %rem_in, 3
+  %r3 = icmp sge i64 %rem_in, 3
   %ok3 = and i1 %h3, %r3
   br i1 %ok3, label %dec3, label %chk4
 dec3:
-  %p3_1 = getelementptr i8, ptr %u8, i64 %i64
+  %p3_1 = getelementptr i8, ptr %u8, i64 %i
   %p3a = getelementptr i8, ptr %p3_1, i64 1
   %p3b = getelementptr i8, ptr %p3_1, i64 2
   %v3a8 = load i8, ptr %p3a, align 1
@@ -1948,11 +2243,11 @@ dec3_ok:
 chk4:
   %m4 = and i32 %b0, 248
   %h4 = icmp eq i32 %m4, 240
-  %r4 = icmp sge i32 %rem_in, 4
+  %r4 = icmp sge i64 %rem_in, 4
   %ok4 = and i1 %h4, %r4
   br i1 %ok4, label %dec4, label %dec_bad
 dec4:
-  %p4_0 = getelementptr i8, ptr %u8, i64 %i64
+  %p4_0 = getelementptr i8, ptr %u8, i64 %i
   %p4a = getelementptr i8, ptr %p4_0, i64 1
   %p4b = getelementptr i8, ptr %p4_0, i64 2
   %p4c = getelementptr i8, ptr %p4_0, i64 3
@@ -1990,27 +2285,19 @@ dec_bad:
   br label %emit
 emit:
   %cp = phi i32 [ %b0, %dec1 ], [ %cp2, %dec2_ok ], [ %cp3, %dec3_ok ], [ %cp4, %dec4_ok ], [ 65533, %dec_bad ]
-  %adv = phi i32 [ 1, %dec1 ], [ 2, %dec2_ok ], [ 3, %dec3_ok ], [ 4, %dec4_ok ], [ 1, %dec_bad ]
+  %adv = phi i64 [ 1, %dec1 ], [ 2, %dec2_ok ], [ 3, %dec3_ok ], [ 4, %dec4_ok ], [ 1, %dec_bad ]
   %is_bmp = icmp ule i32 %cp, 65535
-  %need_u = select i1 %is_bmp, i32 1, i32 2
-  br i1 %measuring, label %meas_step, label %chk_cap
-meas_step:
-  %m_rem = sub i32 2147483647, %o
-  %m_fits = icmp sge i32 %m_rem, %need_u
-  %o_m0 = add i32 %o, %need_u
-  %o_m = select i1 %m_fits, i32 %o_m0, i32 2147483647
-  br label %step
+  %need_u = select i1 %is_bmp, i64 1, i64 2
+  %o_end = add i64 %o, %need_u
+  br i1 %measuring, label %step, label %chk_cap
 chk_cap:
-  %rem = sub i32 %out_max, %o
-  %fits = icmp sge i32 %rem, %need_u
+  %fits = icmp ule i64 %o_end, %out_max
   br i1 %fits, label %write_cp, label %done
 write_cp:
-  %o_end = add i32 %o, %need_u
-  %o64 = zext i32 %o to i64
   br i1 %is_bmp, label %write_bmp, label %write_surr
 write_bmp:
   %u16 = trunc i32 %cp to i16
-  %wp = getelementptr i16, ptr %out_w, i64 %o64
+  %wp = getelementptr i16, ptr %out_w, i64 %o
   store i16 %u16, ptr %wp, align 2
   br label %step
 write_surr:
@@ -2021,17 +2308,16 @@ write_surr:
   %lo_v = add i32 %lo_s, 56320 ; 0xDC00
   %hi16 = trunc i32 %hi_v to i16
   %lo16 = trunc i32 %lo_v to i16
-  %wp1 = getelementptr i16, ptr %out_w, i64 %o64
+  %wp1 = getelementptr i16, ptr %out_w, i64 %o
   %wp2 = getelementptr i16, ptr %wp1, i64 1
   store i16 %hi16, ptr %wp1, align 2
   store i16 %lo16, ptr %wp2, align 2
   br label %step
 step:
-  %o_next = phi i32 [ %o_m, %meas_step ], [ %o_end, %write_bmp ], [ %o_end, %write_surr ]
-  %i_next = add i32 %i, %adv
+  %i_next = add i64 %i, %adv
   br label %loop
 done:
-  ret i32 %o
+  ret i64 %o
 }
 
 define dso_local i32 @lml_utf8_to_utf16_buf(ptr captures(address_is_null) %utf8, i32 %utf8_len, ptr captures(address_is_null) %out_w, i32 %out_cap) nounwind memory(argmem: readwrite) {
@@ -2044,25 +2330,32 @@ chk:
   %is_null = icmp eq ptr %utf8, null
   br i1 %is_null, label %empty_out, label %get_len
 get_len:
+  %explicit = zext i32 %utf8_len to i64
   %neg = icmp slt i32 %utf8_len, 0
   br i1 %neg, label %calc_len, label %have_len
 calc_len:
-  %sl = call i32 @lml_str_len(ptr %utf8)
+  %sl = call i64 @lml_strnlen(ptr %utf8, i64 2147483648)
   br label %have_len
 have_len:
-  %elen = phi i32 [ %utf8_len, %get_len ], [ %sl, %calc_len ]
-  %is_z = icmp sle i32 %elen, 0
+  %elen = phi i64 [ %explicit, %get_len ], [ %sl, %calc_len ]
+  %too_long = icmp ugt i64 %elen, 2147483647
+  br i1 %too_long, label %overflow, label %check_empty
+check_empty:
+  %is_z = icmp eq i64 %elen, 0
   br i1 %is_z, label %empty_out, label %convert
 empty_out:
   store i16 0, ptr %out_w, align 2
   ret i32 0
 convert:
-  %max = sub i32 %out_cap, 1
-  %n = call i32 @lml_utf8_to_utf16_raw(ptr %utf8, i32 %elen, ptr %out_w, i32 %max)
-  %idx = zext i32 %n to i64
-  %nul_p = getelementptr i16, ptr %out_w, i64 %idx
+  %capacity = zext i32 %out_cap to i64
+  %max = sub i64 %capacity, 1
+  %n = call i64 @lml_utf8_to_utf16_raw(ptr %utf8, i64 %elen, ptr %out_w, i64 %max)
+  %nul_p = getelementptr i16, ptr %out_w, i64 %n
   store i16 0, ptr %nul_p, align 2
-  ret i32 %n
+  %result = trunc i64 %n to i32
+  ret i32 %result
+overflow:
+  ret i32 -1
 ret0:
   ret i32 0
 }
@@ -2072,36 +2365,35 @@ entry:
   %is_null = icmp eq ptr %utf8, null
   br i1 %is_null, label %alloc_empty, label %get_len
 get_len:
+  %explicit = zext i32 %utf8_len to i64
   %neg = icmp slt i32 %utf8_len, 0
   br i1 %neg, label %calc_len, label %have_len
 calc_len:
-  %sl = call i32 @lml_str_len(ptr %utf8)
+  %sl = call i64 @lml_strnlen(ptr %utf8, i64 2147483648)
   br label %have_len
 have_len:
-  %elen = phi i32 [ %utf8_len, %get_len ], [ %sl, %calc_len ]
-  %is_z = icmp sle i32 %elen, 0
+  %elen = phi i64 [ %explicit, %get_len ], [ %sl, %calc_len ]
+  %too_long = icmp ugt i64 %elen, 2147483647
+  br i1 %too_long, label %ret_null, label %check_empty
+check_empty:
+  %is_z = icmp eq i64 %elen, 0
   br i1 %is_z, label %alloc_empty, label %measure
 alloc_empty:
   %e = call ptr @lml_alloc_zero(i64 2)
   ret ptr %e
 measure:
-  %need = call i32 @lml_utf8_to_utf16_raw(ptr %utf8, i32 %elen, ptr null, i32 0)
-  %sat = icmp eq i32 %need, 2147483647
-  br i1 %sat, label %ret_null, label %chk_need
-chk_need:
-  %ok = icmp sgt i32 %need, 0
-  br i1 %ok, label %alloc, label %alloc_empty
+  %need = call i64 @lml_utf8_to_utf16_raw(ptr %utf8, i64 %elen, ptr null, i64 0)
+  %overflow = icmp ugt i64 %need, 2147483647
+  br i1 %overflow, label %ret_null, label %alloc
 alloc:
-  %units = add i32 %need, 1
-  %units64 = zext i32 %units to i64
+  %units64 = add i64 %need, 1
   %bytes = mul i64 %units64, 2
   %buf = call ptr @lml_alloc_zero(i64 %bytes)
   %bn = icmp eq ptr %buf, null
   br i1 %bn, label %ret_null, label %fill
 fill:
-  %w = call i32 @lml_utf8_to_utf16_raw(ptr %utf8, i32 %elen, ptr %buf, i32 %need)
-  %widx = zext i32 %w to i64
-  %np = getelementptr i16, ptr %buf, i64 %widx
+  %w = call i64 @lml_utf8_to_utf16_raw(ptr %utf8, i64 %elen, ptr %buf, i64 %need)
+  %np = getelementptr i16, ptr %buf, i64 %w
   store i16 0, ptr %np, align 2
   ret ptr %buf
 ret_null:
@@ -2110,25 +2402,24 @@ ret_null:
 
 ; Internal UTF-16 -> UTF-8 converter.
 ; When out_u8 == null, returns exact UTF-8 byte count needed.
-define internal i32 @lml_utf16_to_utf8_raw(ptr captures(none) %wstr, i32 %wlen, ptr captures(address_is_null) %out_u8, i32 %out_max) nounwind memory(argmem: readwrite) {
+define internal i64 @lml_utf16_to_utf8_raw(ptr captures(none) %wstr, i64 %wlen, ptr captures(address_is_null) %out_u8, i64 %out_max) nounwind memory(argmem: readwrite) {
 entry:
   %measuring = icmp eq ptr %out_u8, null
   br label %loop
 loop:
-  %i = phi i32 [ 0, %entry ], [ %i_next, %step ]
-  %o = phi i32 [ 0, %entry ], [ %o_next, %step ]
-  %done_in = icmp sge i32 %i, %wlen
+  %i = phi i64 [ 0, %entry ], [ %i_next, %step ]
+  %o = phi i64 [ 0, %entry ], [ %o_end, %step ]
+  %done_in = icmp sge i64 %i, %wlen
   br i1 %done_in, label %done, label %decode
 decode:
-  %i64 = zext i32 %i to i64
-  %p0 = getelementptr i16, ptr %wstr, i64 %i64
+  %p0 = getelementptr i16, ptr %wstr, i64 %i
   %u0_16 = load i16, ptr %p0, align 2
   %u0 = zext i16 %u0_16 to i32
   %hs1 = icmp uge i32 %u0, 55296 ; 0xD800
   %hs2 = icmp ule i32 %u0, 56319 ; 0xDBFF
   %is_hi = and i1 %hs1, %hs2
-  %ip1 = add i32 %i, 1
-  %has_next = icmp slt i32 %ip1, %wlen
+  %ip1 = add i64 %i, 1
+  %has_next = icmp slt i64 %ip1, %wlen
   %try_pair = and i1 %is_hi, %has_next
   br i1 %try_pair, label %chk_lo, label %single
 chk_lo:
@@ -2155,28 +2446,20 @@ single:
   br label %emit
 emit:
   %cp = phi i32 [ %cp_p, %dec_pair ], [ %cp_s, %single ]
-  %adv = phi i32 [ 2, %dec_pair ], [ 1, %single ]
+  %adv = phi i64 [ 2, %dec_pair ], [ 1, %single ]
   %lt80 = icmp ult i32 %cp, 128
   %lt800 = icmp ult i32 %cp, 2048
   %lt10000 = icmp ult i32 %cp, 65536
-  %n34 = select i1 %lt10000, i32 3, i32 4
-  %n234 = select i1 %lt800, i32 2, i32 %n34
-  %need_b = select i1 %lt80, i32 1, i32 %n234
-  br i1 %measuring, label %meas_step, label %chk_cap
-meas_step:
-  %m_rem = sub i32 2147483647, %o
-  %m_fits = icmp sge i32 %m_rem, %need_b
-  %o_m0 = add i32 %o, %need_b
-  %o_m = select i1 %m_fits, i32 %o_m0, i32 2147483647
-  br label %step
+  %n34 = select i1 %lt10000, i64 3, i64 4
+  %n234 = select i1 %lt800, i64 2, i64 %n34
+  %need_b = select i1 %lt80, i64 1, i64 %n234
+  %o_end = add i64 %o, %need_b
+  br i1 %measuring, label %step, label %chk_cap
 chk_cap:
-  %rem = sub i32 %out_max, %o
-  %fits = icmp sge i32 %rem, %need_b
+  %fits = icmp ule i64 %o_end, %out_max
   br i1 %fits, label %write_cp, label %done
 write_cp:
-  %o_end = add i32 %o, %need_b
-  %o64 = zext i32 %o to i64
-  %dst = getelementptr i8, ptr %out_u8, i64 %o64
+  %dst = getelementptr i8, ptr %out_u8, i64 %o
   br i1 %lt80, label %w1, label %chk_w2
 w1:
   %b1_0 = trunc i32 %cp to i8
@@ -2238,11 +2521,10 @@ w4:
   store i8 %w4d, ptr %dst4d, align 1
   br label %step
 step:
-  %o_next = phi i32 [ %o_m, %meas_step ], [ %o_end, %w1 ], [ %o_end, %w2 ], [ %o_end, %w3 ], [ %o_end, %w4 ]
-  %i_next = add i32 %i, %adv
+  %i_next = add i64 %i, %adv
   br label %loop
 done:
-  ret i32 %o
+  ret i64 %o
 }
 
 define dso_local i32 @lml_utf16_to_utf8_buf(ptr captures(address_is_null) %wstr, i32 %wlen, ptr captures(address_is_null) %out_u8, i32 %out_cap) nounwind memory(argmem: readwrite) {
@@ -2255,33 +2537,43 @@ chk:
   %is_null = icmp eq ptr %wstr, null
   br i1 %is_null, label %empty_out, label %get_len
 get_len:
+  %explicit = zext i32 %wlen to i64
   %neg = icmp slt i32 %wlen, 0
   br i1 %neg, label %calc_len, label %have_len
 calc_len:
-  %wl = call i32 @lml_wstr_len(ptr %wstr)
+  %wl = call i64 @lml_wstrnlen(ptr %wstr, i64 2147483648)
   br label %have_len
 have_len:
-  %elen = phi i32 [ %wlen, %get_len ], [ %wl, %calc_len ]
-  %is_z = icmp sle i32 %elen, 0
+  %elen = phi i64 [ %explicit, %get_len ], [ %wl, %calc_len ]
+  %too_long = icmp ugt i64 %elen, 2147483647
+  br i1 %too_long, label %overflow, label %check_empty
+check_empty:
+  %is_z = icmp eq i64 %elen, 0
   br i1 %is_z, label %empty_out, label %convert
 empty_out:
   store i8 0, ptr %out_u8, align 1
   ret i32 0
 convert:
-  %max = sub i32 %out_cap, 1
-  %n = call i32 @lml_utf16_to_utf8_raw(ptr %wstr, i32 %elen, ptr %out_u8, i32 %max)
-  %idx = zext i32 %n to i64
-  %nul_p = getelementptr i8, ptr %out_u8, i64 %idx
+  %capacity = zext i32 %out_cap to i64
+  %max = sub i64 %capacity, 1
+  %n = call i64 @lml_utf16_to_utf8_raw(ptr %wstr, i64 %elen, ptr %out_u8, i64 %max)
+  %nul_p = getelementptr i8, ptr %out_u8, i64 %n
   store i8 0, ptr %nul_p, align 1
-  ret i32 %n
+  %result = trunc i64 %n to i32
+  ret i32 %result
+overflow:
+  ret i32 -1
 ret0:
   ret i32 0
 }
 
 define dso_local ptr @lml_utf16_to_utf8_alloc(ptr captures(address_is_null) %wstr, ptr captures(address_is_null) %out_len) nounwind {
 entry:
-  %wlen = call i32 @lml_wstr_len(ptr %wstr)
-  %is_z = icmp sle i32 %wlen, 0
+  %wlen = call i64 @lml_wstrnlen(ptr %wstr, i64 2147483648)
+  %too_long = icmp ugt i64 %wlen, 2147483647
+  br i1 %too_long, label %ret_null, label %check_empty
+check_empty:
+  %is_z = icmp eq i64 %wlen, 0
   br i1 %is_z, label %alloc_empty, label %measure
 alloc_empty:
   %e = call ptr @lml_alloc_zero(i64 1)
@@ -2293,27 +2585,23 @@ set_o0:
 ret_e:
   ret ptr %e
 measure:
-  %need = call i32 @lml_utf16_to_utf8_raw(ptr %wstr, i32 %wlen, ptr null, i32 0)
-  %sat = icmp eq i32 %need, 2147483647
-  br i1 %sat, label %ret_null, label %chk_need
-chk_need:
-  %ok = icmp sgt i32 %need, 0
-  br i1 %ok, label %alloc, label %alloc_empty
+  %need = call i64 @lml_utf16_to_utf8_raw(ptr %wstr, i64 %wlen, ptr null, i64 0)
+  %overflow = icmp ugt i64 %need, 2147483647
+  br i1 %overflow, label %ret_null, label %alloc
 alloc:
-  %bytes0 = add i32 %need, 1
-  %bytes = zext i32 %bytes0 to i64
+  %bytes = add i64 %need, 1
   %buf = call ptr @lml_alloc_zero(i64 %bytes)
   %bn = icmp eq ptr %buf, null
   br i1 %bn, label %ret_null, label %fill
 fill:
-  %w = call i32 @lml_utf16_to_utf8_raw(ptr %wstr, i32 %wlen, ptr %buf, i32 %need)
-  %idx = zext i32 %w to i64
-  %np = getelementptr i8, ptr %buf, i64 %idx
+  %w = call i64 @lml_utf16_to_utf8_raw(ptr %wstr, i64 %wlen, ptr %buf, i64 %need)
+  %np = getelementptr i8, ptr %buf, i64 %w
   store i8 0, ptr %np, align 1
   %has_o = icmp ne ptr %out_len, null
   br i1 %has_o, label %set_o, label %ret_b
 set_o:
-  store i32 %w, ptr %out_len, align 4
+  %result = trunc i64 %w to i32
+  store i32 %result, ptr %out_len, align 4
   br label %ret_b
 ret_b:
   ret ptr %buf

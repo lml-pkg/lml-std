@@ -76,12 +76,9 @@ done:
 define dso_local float @lml_rng_uniform_f32(ptr captures(none) %rng) nounwind memory(argmem: readwrite) {
 entry:
   %u = call i32 @lml_rng_uniform_u32(ptr %rng)
-  %f = uitofp i32 %u to float
-  ; 0x1p-32f = 2^-32 (exact dyadic)
-  %v = fmul float %f, 0x3DF0000000000000
-  ; OneMinusEpsilon (f32) = 0x1.fffffep-1 = 0x3FEFFFFFE0000000
-  %over = fcmp ogt float %v, 0x3FEFFFFFE0000000
-  %res = select i1 %over, float 0x3FEFFFFFE0000000, float %v
+  %top = lshr i32 %u, 8
+  %f = uitofp i32 %top to float
+  %res = fmul float %f, 0x3E70000000000000 ; 2^-24
   ret float %res
 }
 
@@ -93,12 +90,9 @@ entry:
   %hi64 = zext i32 %hi to i64
   %hish = shl i64 %hi64, 32
   %u = or i64 %lo64, %hish
-  %d = uitofp i64 %u to double
-  ; 2^-64 = 0x3BF0000000000000
-  %v = fmul double %d, 0x3BF0000000000000
-  ; OneMinusEpsilon (f64) = 0x1.fffffffffffffp-1 = 0x3FEFFFFFFFFFFFFF
-  %over = fcmp ogt double %v, 0x3FEFFFFFFFFFFFFF
-  %res = select i1 %over, double 0x3FEFFFFFFFFFFFFF, double %v
+  %top = lshr i64 %u, 11
+  %f = uitofp i64 %top to double
+  %res = fmul double %f, 0x3CA0000000000000 ; 2^-53
   ret double %res
 }
 

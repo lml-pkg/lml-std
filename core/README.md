@@ -7,7 +7,7 @@ Cross-platform runtime primitives, memory allocators, growable byte buffer, math
 
 ## Platform Backends
 
-- **Windows** (`core_win.ll`, `core_win_x64.ll` / `core_win_arm64.ll`): `ProcessHeap` allocators, `WriteFile` stdout/stderr, `ExitProcess`, `LCMapStringW`, `_fltused`, `__chkstk`. Links `kernel32.lib`.
+- **Windows** (`core_win.ll`, `core_win_x64.ll` / `core_win_arm64.ll`): `ProcessHeap` allocators, `WriteFile` stdout/stderr, `ExitProcess`, `_fltused`, `__chkstk`. Links `kernel32.lib`.
 - **Linux** (`core_linux.ll`, `core_linux_x64.ll` / `core_linux_arm64.ll`): lock-safe slab + `mmap` allocator, direct `syscall`/`svc #0` wrappers (`@lml_sys1..6`), startup `argc`/`argv`/`envp`.
 - **macOS** (`core_macos.ll`, `core_macos_arm64.ll` / `core_macos_x64.ll`): `libSystem.B.dylib` `calloc`/`realloc`/`free`, `EINTR`-safe `write`, `_exit`, `@lml_macos_stat`, startup `argc`/`argv`/`envp`.
 
@@ -22,3 +22,18 @@ Cross-platform runtime primitives, memory allocators, growable byte buffer, math
 - **Process / I/O**: `@lml_stdout_write`, `@lml_stderr_write`, `@lml_exit`, `@lml_arch_name`
 
 Run `lml decls` in your project to generate exact LLVM IR `declare` signatures.
+
+## Numeric behavior
+
+- Decimal parsers round directly to binary32 or binary64, with ties to even. The bounded parser accepts a non-NUL-terminated slice.
+- Each `lml_fmt_*` call appends a complete number or leaves the buffer unchanged. The void API does not report allocation failure.
+- `lml_fmt_f64` and `lml_fmt_f32` round ties away from zero and use scientific notation for magnitudes at least `2^64`. `lml_fmt_f32_fixed` always uses fixed notation and rounds ties to even. All three accept 0–12 fractional digits. `lml_fmt_g` rounds ties to even at 1–15 significant digits, then chooses notation and trims fractional zeros. Precision below the range selects 6, and precision above it selects the maximum.
+- `lml_fmin` and `lml_fmax` select the numeric operand when only one is NaN. For opposite signed zeros, the minimum is negative and the maximum positive. `lml_fclamp(v, lo, hi)` applies these rules as `min(max(v, lo), hi)`.
+- Uniform floats use the high 24 or 53 random bits on an evenly spaced grid in `[0, 1)`. This changes the floating-point sequence while preserving the PCG32 integer stream and draw counts.
+
+## Strings and Linux syscalls
+
+- String copies and appends support overlap and truncate valid UTF-8 and UTF-16 at character boundaries. Capacity includes the terminator. Append returns 0 for nonpositive capacity and returns the capacity unchanged if the destination has no terminator within it. Neither case writes to the destination.
+- `lml_str_len` and `lml_wstr_len` return `-1` above `INT32_MAX` code units. For oversized NUL-terminated inputs, searches return `-1`, suffix tests return false, and UTF conversion returns `-1` for buffer calls or null for allocating calls. Allocating conversions also reject output longer than `INT32_MAX`.
+- UTF-16 case-insensitive comparison and search share locale-independent single-unit BMP folding. Search offsets count original UTF-16 units. Lowercasing writes at most `cap` units without adding a terminator or splitting a surrogate pair. Multi-unit case expansions and supplementary case mappings are unsupported.
+- On Linux, `lml_sys5` and `lml_sys6` return `-EINVAL` for `clone` (ID 6) with a nonzero child stack. Use an architecture-specific trampoline for that case. Fork-like calls with a zero child stack are passed through.

@@ -13,4 +13,14 @@ Cross-platform zero-CRT / zero-libc IEEE-754 math library in pure LLVM IR.
 - **4-wide SIMD `<4 x float>` (`libm_f32.ll`)**: `@lml_exp4f`, `@lml_log4f`, `@lml_fast_exp4f`, `@lml_fast_log4f`, `@lml_pow4f`, `@lml_sincos4f`
 - **IEEE-754 binary16, transfer & numerical helpers (`float_bits.ll`)**: `@lml_half_to_f32`, `@lml_f32_to_half`, `@lml_next_float_up`, `@lml_next_float_down`, `@lml_lerpf`, `@lml_safe_sqrtf`, `@lml_safe_asinf`, `@lml_safe_acosf`, `@lml_diff_of_products`, `@lml_sum_of_products`, `@lml_quadratic`, `@lml_find_interval_f32`, `@lml_srgb_to_linear`, `@lml_linear_to_srgb`
 
+## Accuracy and edge cases
+
+The kernels assume round-to-nearest, ties-to-even and gradual underflow.
+
+- `expf`, `exp4f`, `log2f`, `sincos4f`, `tanf`, `atan2f` and `erfinvf` target at most 1 ULP. For `erfinvf` the reference uses the clamped input.
+- `fast_expf` and `fast_exp4f` use split scaling for exponents from −150 through 128. They preserve subnormal results down to the binary32 rounding threshold near −103.97208.
+- `fast_log4f` shares the `log4f` kernel. Its absolute error bound is `3.82e-6` for positive finite inputs, including subnormals and final binary32 rounding. Both signed zeros give −∞, +∞ gives +∞, and negative inputs and NaNs give NaN.
+- `pow4f` accepts nonnegative bases. Odd integer exponents preserve the sign of −0, including a result of −∞ for negative odd exponents.
+- `quadratic` returns zero and leaves both outputs untouched for non-finite coefficients or roots that are non-finite after conversion to binary32.
+
 Run `lml decls` in your project to generate exact LLVM IR `declare` signatures.

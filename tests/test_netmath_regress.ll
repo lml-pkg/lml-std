@@ -14,6 +14,7 @@ declare i32 @lml_test_finish()
 ; lml/core
 declare void @lml_buf_init(ptr)
 declare void @lml_buf_free(ptr)
+declare i32 @lml_buf_push_u32_dec(ptr, i32)
 declare i32 @lml_buf_push_cstr(ptr, ptr)
 declare void @lml_free(ptr)
 declare i32 @lml_str_eq(ptr, ptr)
@@ -69,8 +70,7 @@ declare i64 @SSL_CTX_ctrl(ptr, i32, i64, ptr)
 declare i64 @ERR_peek_error()
 
 ; Test names
-@t_gz_bomb    = private unnamed_addr constant [24 x i8] c"compress/gzip_4gib_bomb\00", align 1
-@t_gz_isize0  = private unnamed_addr constant [25 x i8] c"compress/gzip_isize0_cap\00", align 1
+@t_gz_cap = private constant [27 x i8] c"compress/gzip_cap_boundary\00"
 @t_gz_isize   = private unnamed_addr constant [29 x i8] c"compress/gzip_isize_mismatch\00", align 1
 @t_def_trunc  = private unnamed_addr constant [30 x i8] c"compress/deflate_trunc_stream\00", align 1
 @t_huff_cinfo = private unnamed_addr constant [30 x i8] c"compress/cinfo_hlit_kraft_chk\00", align 1
@@ -88,19 +88,7 @@ declare i64 @ERR_peek_error()
 @t_http_std2_v6 = private unnamed_addr constant [28 x i8] c"http/std2_ipv6_host_tls_min\00", align 1
 
 ; Compress test vectors
-@gz_bomb_4g = private unnamed_addr constant [19 x i8] [
-  i8 31, i8 -117, i8 8, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 3,
-  i8 -1, i8 0, i8 0, i8 0, i8 0, i8 -1, i8 -1, i8 -1, i8 -1
-], align 1
-@gz_bomb_256m = private unnamed_addr constant [19 x i8] [
-  i8 31, i8 -117, i8 8, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 3,
-  i8 -1, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 16
-], align 1
-@gz_isize0_64 = private unnamed_addr constant [24 x i8] [
-  i8 31, i8 -117, i8 8, i8 0, i8 0, i8 0, i8 0, i8 0, i8 2, i8 -1,
-  i8 115, i8 116, i8 -92, i8 12, i8 0, i8 0, i8 60, i8 98, i8 76, i8 65,
-  i8 0, i8 0, i8 0, i8 0
-], align 1
+@gz64 = private constant [24 x i8] c"\1F\8B\08\00\00\00\00\00\00\FFst\A4\0C\00\00<bLA@\00\00\00"
 @gz_isize_bad = private unnamed_addr constant [25 x i8] [
   i8 31, i8 -117, i8 8, i8 0, i8 0, i8 0, i8 0, i8 0, i8 2, i8 -1,
   i8 -53, i8 72, i8 -51, i8 -55, i8 -55, i8 7, i8 0,
@@ -184,6 +172,8 @@ declare i64 @ERR_peek_error()
 @s2_pre      = private unnamed_addr constant [5 x i8] c"PRE:\00", align 1
 @s2_cl0_ndl  = private unnamed_addr constant [20 x i8] c"Content-Length: 0\0D\0A\00", align 1
 @s2_v6_host  = private unnamed_addr constant [4 x i8] c"::1\00", align 1
+@s2_bracketed = private constant [6 x i8] c"[::1]\00"
+@s2_crlf = private constant [3 x i8] c"\0D\0A\00"
 @s2_v6_ndl   = private unnamed_addr constant [13 x i8] c"Host: [::1]:\00", align 1
 @s2_exp_v6   = private unnamed_addr constant [3 x i8] c"V6\00", align 1
 @s2_exp_cl0  = private unnamed_addr constant [4 x i8] c"CL0\00", align 1
@@ -209,53 +199,90 @@ declare i64 @ERR_peek_error()
 ; ULP comparison helpers (exact IEEE-754 ordered integer distance)
 ; ============================================================================
 
-define internal i1 @ulp64_le(double %got, i64 %exp_bits, i64 %max_ulp) nounwind {
+define internal i1 @ulp64_le(double %got, i64 %exp_bits, i64 %max_ulp) nounwind memory(none) {
 entry:
-  %is_nan = fcmp uno double %got, %got
-  br i1 %is_nan, label %ret_f, label %cmp
-cmp:
-  %gb = bitcast double %got to i64
-  %gn = icmp slt i64 %gb, 0
-  %en = icmp slt i64 %exp_bits, 0
-  %g_flip = sub i64 -9223372036854775808, %gb
-  %e_flip = sub i64 -9223372036854775808, %exp_bits
-  %go = select i1 %gn, i64 %g_flip, i64 %gb
-  %eo = select i1 %en, i64 %e_flip, i64 %exp_bits
-  %d1 = sub i64 %go, %eo
-  %d2 = sub i64 %eo, %go
-  %ge = icmp sge i64 %go, %eo
-  %dist = select i1 %ge, i64 %d1, i64 %d2
-  %ok = icmp ule i64 %dist, %max_ulp
+  %bits = bitcast double %got to i64
+  %g = and i64 %bits, 9223372036854775807
+  %e = and i64 %exp_bits, 9223372036854775807
+  %gnan = icmp ugt i64 %g, 9218868437227405312
+  %enan = icmp ugt i64 %e, 9218868437227405312
+  %both_nan = and i1 %gnan, %enan
+  %equal = icmp eq i64 %bits, %exp_bits
+  %exact = or i1 %equal, %both_nan
+  ; Only nonzero finite values of the same sign admit a ULP tolerance.
+  %gm = sub i64 %g, 1
+  %em = sub i64 %e, 1
+  %gf = icmp ult i64 %gm, 9218868437227405311
+  %ef = icmp ult i64 %em, 9218868437227405311
+  %finite = and i1 %gf, %ef
+  %xor = xor i64 %bits, %exp_bits
+  %same_sign = icmp sge i64 %xor, 0
+  %compare = and i1 %finite, %same_sign
+  br i1 %compare, label %distance, label %special
+special:
+  ret i1 %exact
+distance:
+  %ge = icmp uge i64 %g, %e
+  %a = sub i64 %g, %e
+  %b = sub i64 %e, %g
+  %diff = select i1 %ge, i64 %a, i64 %b
+  %ok = icmp ule i64 %diff, %max_ulp
   ret i1 %ok
-ret_f:
-  ret i1 false
 }
 
-define internal i1 @ulp32_le(float %got, i32 %exp_bits, i32 %max_ulp) nounwind {
+define internal i1 @ulp32_le(float %got, i32 %exp_bits, i32 %max_ulp) nounwind memory(none) {
 entry:
-  %is_nan = fcmp uno float %got, %got
-  br i1 %is_nan, label %ret_f, label %cmp
-cmp:
-  %gb = bitcast float %got to i32
-  %gn = icmp slt i32 %gb, 0
-  %en = icmp slt i32 %exp_bits, 0
-  %g_flip = sub i32 -2147483648, %gb
-  %e_flip = sub i32 -2147483648, %exp_bits
-  %go = select i1 %gn, i32 %g_flip, i32 %gb
-  %eo = select i1 %en, i32 %e_flip, i32 %exp_bits
-  %d1 = sub i32 %go, %eo
-  %d2 = sub i32 %eo, %go
-  %ge = icmp sge i32 %go, %eo
-  %dist = select i1 %ge, i32 %d1, i32 %d2
-  %ok = icmp ule i32 %dist, %max_ulp
+  %bits = bitcast float %got to i32
+  %g = and i32 %bits, 2147483647
+  %e = and i32 %exp_bits, 2147483647
+  %gnan = icmp ugt i32 %g, 2139095040
+  %enan = icmp ugt i32 %e, 2139095040
+  %both_nan = and i1 %gnan, %enan
+  %equal = icmp eq i32 %bits, %exp_bits
+  %exact = or i1 %equal, %both_nan
+  ; Only nonzero finite values of the same sign admit a ULP tolerance.
+  %gm = sub i32 %g, 1
+  %em = sub i32 %e, 1
+  %gf = icmp ult i32 %gm, 2139095039
+  %ef = icmp ult i32 %em, 2139095039
+  %finite = and i1 %gf, %ef
+  %xor = xor i32 %bits, %exp_bits
+  %same_sign = icmp sge i32 %xor, 0
+  %compare = and i1 %finite, %same_sign
+  br i1 %compare, label %distance, label %special
+special:
+  ret i1 %exact
+distance:
+  %ge = icmp uge i32 %g, %e
+  %a = sub i32 %g, %e
+  %b = sub i32 %e, %g
+  %diff = select i1 %ge, i32 %a, i32 %b
+  %ok = icmp ule i32 %diff, %max_ulp
   ret i1 %ok
-ret_f:
-  ret i1 false
 }
 
 ; ============================================================================
 ; 1. lml/compress Regression Tests (C1, C2, H5, L1)
 ; ============================================================================
+
+define internal i1 @gzip_cap(i64 %cap, i32 %expected) nounwind {
+entry:
+  %data = alloca ptr, align 8
+  %size = alloca i64, align 8
+  %rc = call i32 @lml_gzip_decompress_capped(ptr @gz64, i64 24, i64 %cap, ptr %data, ptr %size)
+  %p = load ptr, ptr %data, align 8
+  %n = load i64, ptr %size, align 8
+  %success = icmp ne i32 %expected, 0
+  %len = select i1 %success, i64 64, i64 0
+  %have = icmp ne ptr %p, null
+  %allocated = icmp eq i1 %have, %success
+  %complete = icmp eq i64 %n, %len
+  %status = icmp eq i32 %rc, %expected
+  %both = and i1 %status, %complete
+  %ok = and i1 %both, %allocated
+  call void @lml_free(ptr %p)
+  ret i1 %ok
+}
 
 define internal void @test_compress_regress() nounwind {
 entry:
@@ -265,23 +292,14 @@ entry:
   %cbuf = alloca [256 x i8], align 8
   %clen = alloca i64, align 8
 
-  ; C1a: Gzip 19-byte 4 GiB bomb & 256 MiB ISIZE bomb rejected immediately
-  store ptr null, ptr %out_p, align 8
-  store i64 0, ptr %out_l, align 8
-  %r_b4g = call i32 @lml_gzip_decompress(ptr @gz_bomb_4g, i64 19, ptr %out_p, ptr %out_l)
-  %r_b256 = call i32 @lml_gzip_decompress_capped(ptr @gz_bomb_256m, i64 19, i64 268435456, ptr %out_p, ptr %out_l)
-  %b0 = icmp eq i32 %r_b4g, 0
-  %b1 = icmp eq i32 %r_b256, 0
-  %bomb_ok = and i1 %b0, %b1
-  %bomb_i = zext i1 %bomb_ok to i32
-  call void @lml_test_record(ptr @t_gz_bomb, i32 %bomb_i)
-
-  ; C1b: ISIZE=0 64-byte payload cannot bypass max_out=10
-  %r_is0 = call i32 @lml_gzip_decompress_capped(ptr @gz_isize0_64, i64 24, i64 10, ptr %out_p, ptr %out_l)
-  %is0_ok = icmp eq i32 %r_is0, 0
-  %is0_i = zext i1 %is0_ok to i32
-  call void @lml_test_record(ptr @t_gz_isize0, i32 %is0_i)
-
+  ; Same valid 64-byte payload below, at and above the output limit.
+  %below = call i1 @gzip_cap(i64 65, i32 1)
+  %exact = call i1 @gzip_cap(i64 64, i32 1)
+  %above = call i1 @gzip_cap(i64 63, i32 0)
+  %gz_cap_1 = and i1 %below, %exact
+  %gz_cap_2 = and i1 %gz_cap_1, %above
+  %gz_cap_i = zext i1 %gz_cap_2 to i32
+  call void @lml_test_record(ptr @t_gz_cap, i32 %gz_cap_i)
   ; C1c: ISIZE mismatch rejected + valid 0-byte empty gzip succeeds
   %r_mis = call i32 @lml_gzip_decompress(ptr @gz_isize_bad, i64 25, ptr %out_p, ptr %out_l)
   %mis_ok = icmp eq i32 %r_mis, 0
@@ -315,7 +333,7 @@ entry:
   %tr_i = zext i1 %tr_ok to i32
   call void @lml_test_record(ptr @t_def_trunc, i32 %tr_i)
 
-  ; C2b: Invalid CINFO=8, hlit>286, hdist>30, Kraft oversubscribed & incomplete rejected
+  ; C2b: Invalid CINFO=8, hlit>286, empty HDIST=31 tree, Kraft oversubscribed & incomplete rejected
   %r_ci = call i32 @lml_zlib_decompress(ptr @z_cinfo8, i64 13, ptr %obuf, i64 256, ptr %out_l)
   %r_hl = call i32 @lml_inflate_raw(ptr @raw_hlit287, i64 12, ptr %obuf, i64 256, ptr %out_l)
   %r_hd = call i32 @lml_inflate_raw(ptr @raw_hdist31, i64 12, ptr %obuf, i64 256, ptr %out_l)
@@ -335,6 +353,12 @@ entry:
 
   ; H5: deflate_raw roundtrip (normal + empty) and .rodata CRC32 (direct + chained)
   %dc_ok = call i32 @lml_deflate_raw(ptr @s_raw_pay, i64 60, ptr %cbuf, i64 256, ptr %clen)
+  %compressed = icmp ne i32 %dc_ok, 0
+  br i1 %compressed, label %inflate, label %failed
+failed:
+  call void @lml_test_record(ptr @t_def_crc, i32 0)
+  ret void
+inflate:
   %cl = load i64, ptr %clen, align 8
   %di_ok = call i32 @lml_inflate_raw(ptr %cbuf, i64 %cl, ptr %obuf, i64 256, ptr %out_l)
   %ol = load i64, ptr %out_l, align 8
@@ -371,9 +395,9 @@ entry:
   %cb_p = call double @lml_cbrt(double 1.0e+308)
   %cb_n = call double @lml_cbrt(double -1.0e+308)
   %cb_m = call double @lml_cbrt(double 0x7FEFFFFFFFFFFFFF)
-  %ck0 = call i1 @ulp64_le(double %cb_p, i64 6143072863556699626, i64 2)
+  %ck0 = call i1 @ulp64_le(double %cb_p, i64 6143072863556699625, i64 2)
   %cb_n_neg = fneg double %cb_n
-  %ck1 = call i1 @ulp64_le(double %cb_n_neg, i64 6143072863556699626, i64 2)
+  %ck1 = call i1 @ulp64_le(double %cb_n_neg, i64 6143072863556699625, i64 2)
   %ck2 = fcmp olt double %cb_n, 0.0
   %ck3 = call i1 @ulp64_le(double %cb_m, i64 6144080472076808843, i64 2)
   %ca0 = and i1 %ck0, %ck1
@@ -523,6 +547,111 @@ entry:
 ; 3. lml/http (Linux) Security & Loopback Protocol Regression Tests (H3, L1)
 ; ============================================================================
 
+@resp_11 = private constant [47 x i8] c"HTTP/1.1 200 OK\0D\0AContent-Length: 4294967296\0D\0A\0D\0A"
+@resp_12 = private constant [57 x i8] c"HTTP/1.1 304 Not Modified\0D\0AContent-Length: 4294967296\0D\0A\0D\0A"
+@resp_13 = private constant [52 x i8] c"HTTP/1.0 200 OK\0D\0ATransfer-Encoding: chunked\0D\0A\0D\0A0\0D\0A\0D\0A"
+@resp_14 = private constant [72 x i8] c"HTTP/1.1 101 Switching Protocols\0D\0AConnection: Upgrade\0D\0AUpgrade: test\0D\0A\0D\0A"
+@resp_15 = private constant [94 x i8] c"HTTP/1.1 100 Continue\0D\0A\0D\0AHTTP/1.1 103 Early Hints\0D\0A\0D\0AHTTP/1.1 200 OK\0D\0AConnection: close\0D\0A\0D\0Aa\00b"
+@binary = private constant [3 x i8] c"a\00b"
+@head = private constant [5 x i8] c"HEAD\00"
+@connect_verb = private constant [8 x i8] c"CONNECT\00"
+@trace = private constant [6 x i8] c"TRACE\00"
+@fragment = private constant [11 x i8] c"/path#frag\00"
+@t_framing = private constant [31 x i8] c"http/bodyless_protocol_and_eof\00"
+
+declare i16 @llvm.bswap.i16(i16)
+declare i32 @poll(ptr, i64, i32)
+declare i32 @alarm(i32)
+declare i32 @clock_gettime(i32, ptr)
+declare i32 @memcmp(ptr, ptr, i64)
+declare ptr @__errno_location()
+declare i32 @pthread_sigmask(i32, ptr, ptr)
+declare i32 @sigpending(ptr)
+declare i32 @sigismember(ptr, i32)
+
+; Each child also arms an overall alarm to bound a sequence of partial reads.
+define internal void @mock_poll(i32 %fd, i16 %events) nounwind {
+entry:
+  %pfd = alloca { i32, i16, i16 }, align 4
+  store i32 %fd, ptr %pfd, align 4
+  %ep = getelementptr i8, ptr %pfd, i64 4
+  store i16 %events, ptr %ep, align 2
+  %rc = call i32 @poll(ptr %pfd, i64 1, i32 5000)
+  %ready = icmp eq i32 %rc, 1
+  br i1 %ready, label %done, label %fail
+fail:
+  call void @_exit(i32 2)
+  unreachable
+done:
+  ret void
+}
+
+define internal i1 @child_ok(i32 %pid) nounwind {
+entry:
+  %status = alloca i32, align 4
+  br label %wait
+wait:
+  %rc = call i32 @waitpid(i32 %pid, ptr %status, i32 0)
+  %reaped = icmp eq i32 %rc, %pid
+  br i1 %reaped, label %check, label %error
+error:
+  %ep = call ptr @__errno_location()
+  %err = load i32, ptr %ep, align 4
+  %intr = icmp eq i32 %err, 4
+  br i1 %intr, label %wait, label %fail
+check:
+  %raw = load i32, ptr %status, align 4
+  %ok = icmp eq i32 %raw, 0
+  ret i1 %ok
+fail:
+  ret i1 false
+}
+
+define internal i64 @monotonic_ns() nounwind {
+entry:
+  %ts = alloca [2 x i64], align 8
+  %rc = call i32 @clock_gettime(i32 1, ptr %ts)
+  %ok = icmp eq i32 %rc, 0
+  br i1 %ok, label %read, label %fail
+read:
+  %sec = load i64, ptr %ts, align 8
+  %np = getelementptr i64, ptr %ts, i64 1
+  %ns = load i64, ptr %np, align 8
+  %base = mul i64 %sec, 1000000000
+  %time = add i64 %base, %ns
+  ret i64 %time
+fail:
+  ret i64 -1
+}
+
+; Compare the SIGPIPE disposition, mask and pending bit around real TLS I/O.
+define internal i1 @pipe_state(ptr %snapshot) nounwind {
+entry:
+  %mask = alloca [128 x i8], align 8
+  %pending = alloca [128 x i8], align 8
+  %action = alloca [200 x i8], align 8
+  store [16 x i8] zeroinitializer, ptr %snapshot, align 8
+  %sa = call i32 @sigaction(i32 13, ptr null, ptr %action)
+  %a = call i32 @pthread_sigmask(i32 0, ptr null, ptr %mask)
+  %b = call i32 @sigpending(ptr %pending)
+  %ab = or i32 %a, %b
+  %all = or i32 %ab, %sa
+  %ok = icmp eq i32 %all, 0
+  br i1 %ok, label %save, label %fail
+save:
+  %handler = load ptr, ptr %action, align 8
+  store ptr %handler, ptr %snapshot, align 8
+  %m = call i32 @sigismember(ptr %mask, i32 13)
+  %p = call i32 @sigismember(ptr %pending, i32 13)
+  %mp = getelementptr i8, ptr %snapshot, i64 8
+  %pp = getelementptr i8, ptr %snapshot, i64 12
+  store i32 %m, ptr %mp, align 4
+  store i32 %p, ptr %pp, align 4
+  ret i1 true
+fail:
+  ret i1 false
+}
+
 define internal void @mock_send_all(i32 %fd, ptr %data, i64 %len) nounwind {
 entry:
   br label %loop
@@ -533,9 +662,13 @@ loop:
 do_s:
   %rem = sub i64 %len, %off
   %p = getelementptr i8, ptr %data, i64 %off
-  %n = call i64 @send(i32 %fd, ptr %p, i64 %rem, i32 16384)
+  call void @mock_poll(i32 %fd, i16 4)
+  %n = call i64 @send(i32 %fd, ptr %p, i64 %rem, i32 16448)
   %ok = icmp sgt i64 %n, 0
-  br i1 %ok, label %adv, label %ret_done
+  br i1 %ok, label %adv, label %send_failed
+send_failed:
+  call void @_exit(i32 6)
+  unreachable
 adv:
   %off1 = add i64 %off, %n
   br label %loop
@@ -556,7 +689,8 @@ rd:
   %p = getelementptr i8, ptr %buf, i64 %t64
   %rem = sub i32 4095, %tot
   %r64 = zext i32 %rem to i64
-  %n = call i64 @recv(i32 %fd, ptr %p, i64 %r64, i32 0)
+  call void @mock_poll(i32 %fd, i16 1)
+  %n = call i64 @recv(i32 %fd, ptr %p, i64 %r64, i32 64)
   %pos = icmp sgt i64 %n, 0
   br i1 %pos, label %chk, label %done
 chk:
@@ -596,21 +730,27 @@ scan_next:
 done_found:
   ret i32 %tot1
 done:
-  ret i32 %tot
+  call void @_exit(i32 3)
+  unreachable
 }
 
 define internal void @run_mock_server_child(i32 %srv_fd) nounwind {
 entry:
   %rbuf = alloca [4096 x i8], align 1
+  %timer = call i32 @alarm(i32 30)
   br label %loop
 loop:
   %idx = phi i32 [ 0, %entry ], [ %idx1, %next_conn ]
-  %done = icmp sge i32 %idx, 11
+  %done = icmp sge i32 %idx, 16
   br i1 %done, label %exit_child, label %do_acc
 do_acc:
+  call void @mock_poll(i32 %srv_fd, i16 1)
   %cfd = call i32 @accept(i32 %srv_fd, ptr null, ptr null)
   %cok = icmp sge i32 %cfd, 0
-  br i1 %cok, label %serve, label %exit_child
+  br i1 %cok, label %serve, label %accept_failed
+accept_failed:
+  call void @_exit(i32 4)
+  unreachable
 serve:
   %rn = call i32 @mock_read_req(i32 %cfd, ptr %rbuf)
   switch i32 %idx, label %send_10 [
@@ -624,6 +764,11 @@ serve:
     i32 7, label %s7
     i32 8, label %s8
     i32 9, label %s9
+    i32 11, label %s11
+    i32 12, label %s12
+    i32 13, label %s13
+    i32 14, label %s14
+    i32 15, label %s15
   ]
 s0:
   call void @mock_send_all(i32 %cfd, ptr @resp_0_ok, i64 43)
@@ -655,6 +800,25 @@ s8:
 s9:
   call void @mock_send_all(i32 %cfd, ptr @resp_9_dup_cl, i64 62)
   br label %close_c
+s11:
+  call void @mock_send_all(i32 %cfd, ptr @resp_11, i64 47)
+  br label %close_c
+s12:
+  call void @mock_send_all(i32 %cfd, ptr @resp_12, i64 57)
+  br label %close_c
+s13:
+  call void @mock_send_all(i32 %cfd, ptr @resp_13, i64 52)
+  br label %close_c
+s14:
+  call void @mock_send_all(i32 %cfd, ptr @resp_14, i64 72)
+  br label %close_c
+s15:
+  ; Separate the final binary byte from the headers and first body bytes.
+  call void @mock_send_all(i32 %cfd, ptr @resp_15, i64 93)
+  %pause = call i32 @usleep(i32 10000)
+  %last = getelementptr i8, ptr @resp_15, i64 93
+  call void @mock_send_all(i32 %cfd, ptr %last, i64 1)
+  br label %close_c
 send_10:
   ; Request 10 is "GET /" + 1100*'a' + "Z HTTP/1.1..." -> 'Z' is at offset 4 + 1 + 1100 = 1105!
   %has_1106 = icmp sge i32 %rn, 1106
@@ -682,13 +846,13 @@ exit_child:
   unreachable
 }
 
-define internal i1 @run_u8_expect(ptr %sess, i16 %port, ptr %exp_body, i32 %exp_rc, i32 %exp_st, i32 %exp_err) nounwind {
+define internal i1 @run_u8_expect(ptr %sess, i16 %port, ptr %host, ptr %method, ptr %exp_body, i32 %exp_len, i32 %exp_rc, i32 %exp_st, i32 %exp_err) nounwind {
 entry:
   %buf = alloca %struct.LmlByteBuf, align 8
   %st = alloca i32, align 4
   %err = alloca i32, align 4
   call void @lml_buf_init(ptr %buf)
-  %rc = call i32 @lml_http_request_u8(ptr %sess, ptr @s_ua_ok, ptr @s_get, ptr @s_127, i16 %port, i32 0, ptr @s_p_ok, ptr null, ptr null, i32 0, i32 3000, ptr %buf, ptr %st, ptr %err)
+  %rc = call i32 @lml_http_request_u8(ptr %sess, ptr @s_ua_ok, ptr %method, ptr %host, i16 %port, i32 0, ptr @s_p_ok, ptr null, ptr null, i32 0, i32 3000, ptr %buf, ptr %st, ptr %err)
   %stv = load i32, ptr %st, align 4
   %erv = load i32, ptr %err, align 4
   %k0 = icmp eq i32 %rc, %exp_rc
@@ -696,21 +860,25 @@ entry:
   %k2 = icmp eq i32 %erv, %exp_err
   %k01 = and i1 %k0, %k1
   %k02 = and i1 %k01, %k2
-  %has_eb = icmp ne ptr %exp_body, null
-  br i1 %has_eb, label %chk_body, label %done
-chk_body:
+  %lp = getelementptr %struct.LmlByteBuf, ptr %buf, i64 0, i32 1
+  %len = load i32, ptr %lp, align 4
+  %size = icmp eq i32 %len, %exp_len
+  %valid = and i1 %size, %k02
+  br i1 %valid, label %check, label %done
+check:
+  %empty = icmp eq i32 %exp_len, 0
+  br i1 %empty, label %done, label %body
+body:
   %dp = load ptr, ptr %buf, align 8
-  %nn = icmp ne ptr %dp, null
-  br i1 %nn, label %cmp_body, label %body_fail
+  %have = icmp ne ptr %dp, null
+  br i1 %have, label %cmp_body, label %done
 cmp_body:
-  %eq = call i32 @lml_str_eq(ptr %dp, ptr %exp_body)
-  %eq_b = icmp ne i32 %eq, 0
-  %ok_b = and i1 %k02, %eq_b
-  br label %done
-body_fail:
+  %n = zext i32 %exp_len to i64
+  %eq = call i32 @memcmp(ptr %dp, ptr %exp_body, i64 %n)
+  %ok = icmp eq i32 %eq, 0
   br label %done
 done:
-  %res = phi i1 [ %k02, %entry ], [ %ok_b, %cmp_body ], [ false, %body_fail ]
+  %res = phi i1 [ false, %entry ], [ true, %check ], [ false, %body ], [ %ok, %cmp_body ]
   call void @lml_buf_free(ptr %buf)
   ret i1 %res
 }
@@ -726,7 +894,6 @@ entry:
   %addr = alloca [16 x i8], align 4
   %alen = alloca i32, align 4
   %one = alloca i32, align 4
-  %wstat = alloca i32, align 4
   %long_w = alloca [1110 x i16], align 2
 
   call void @lml_http_session_init(ptr %sess)
@@ -789,7 +956,7 @@ entry:
   call void @lml_test_record(ptr @t_http_crlf, i32 %crlf_i)
 
   ; 2. Start ephemeral loopback TCP server on 127.0.0.1:0 via fork()
-  %srv = call i32 @socket(i32 2, i32 1, i32 0) ; AF_INET, SOCK_STREAM
+  %srv = call i32 @socket(i32 2, i32 2049, i32 0) ; AF_INET, SOCK_STREAM
   %srv_ok = icmp sge i32 %srv, 0
   br i1 %srv_ok, label %do_bind, label %fail_srv
 
@@ -809,7 +976,9 @@ do_listen:
   store i32 16, ptr %alen, align 4
   %gn_rc = call i32 @getsockname(i32 %srv, ptr %addr, ptr %alen)
   %li_rc = call i32 @listen(i32 %srv, i32 32)
-  %li_ok = icmp eq i32 %li_rc, 0
+  %li_ok_listen = icmp eq i32 %li_rc, 0
+  %li_ok_name = icmp eq i32 %gn_rc, 0
+  %li_ok = and i1 %li_ok_listen, %li_ok_name
   br i1 %li_ok, label %do_fork, label %fail_srv_cl
 
 do_fork:
@@ -836,16 +1005,16 @@ parent_chk:
   br i1 %fork_ok, label %run_client, label %fail_srv
 
 run_client:
-  %t0 = call i1 @run_u8_expect(ptr %sess, i16 %port, ptr @s_exp_hello, i32 1, i32 200, i32 0)
-  %t1 = call i1 @run_u8_expect(ptr %sess, i16 %port, ptr null, i32 0, i32 0, i32 12030)
-  %t2 = call i1 @run_u8_expect(ptr %sess, i16 %port, ptr null, i32 0, i32 0, i32 12030)
-  %t3 = call i1 @run_u8_expect(ptr %sess, i16 %port, ptr @s_exp_plain, i32 1, i32 200, i32 0)
-  %t4 = call i1 @run_u8_expect(ptr %sess, i16 %port, ptr @s_exp_ok, i32 1, i32 200, i32 0)
-  %t5 = call i1 @run_u8_expect(ptr %sess, i16 %port, ptr @s_exp_hw, i32 1, i32 200, i32 0)
-  %t6 = call i1 @run_u8_expect(ptr %sess, i16 %port, ptr null, i32 0, i32 0, i32 12030)
-  %t7 = call i1 @run_u8_expect(ptr %sess, i16 %port, ptr null, i32 0, i32 0, i32 12030)
-  %t8 = call i1 @run_u8_expect(ptr %sess, i16 %port, ptr null, i32 0, i32 0, i32 12030)
-  %t9 = call i1 @run_u8_expect(ptr %sess, i16 %port, ptr null, i32 0, i32 0, i32 12030)
+  %t0 = call i1 @run_u8_expect(ptr %sess, i16 %port, ptr @s_127, ptr @s_get, ptr @s_exp_hello, i32 5, i32 1, i32 200, i32 0)
+  %t1 = call i1 @run_u8_expect(ptr %sess, i16 %port, ptr @s_127, ptr @s_get, ptr null, i32 0, i32 0, i32 0, i32 12030)
+  %t2 = call i1 @run_u8_expect(ptr %sess, i16 %port, ptr @s_127, ptr @s_get, ptr null, i32 0, i32 0, i32 0, i32 12030)
+  %t3 = call i1 @run_u8_expect(ptr %sess, i16 %port, ptr @s_127, ptr @s_get, ptr @s_exp_plain, i32 5, i32 1, i32 200, i32 0)
+  %t4 = call i1 @run_u8_expect(ptr %sess, i16 %port, ptr @s_127, ptr @s_get, ptr @s_exp_ok, i32 2, i32 1, i32 200, i32 0)
+  %t5 = call i1 @run_u8_expect(ptr %sess, i16 %port, ptr @s_127, ptr @s_get, ptr @s_exp_hw, i32 11, i32 1, i32 200, i32 0)
+  %t6 = call i1 @run_u8_expect(ptr %sess, i16 %port, ptr @s_127, ptr @s_get, ptr null, i32 0, i32 0, i32 0, i32 12030)
+  %t7 = call i1 @run_u8_expect(ptr %sess, i16 %port, ptr @s_127, ptr @s_get, ptr null, i32 0, i32 0, i32 0, i32 12030)
+  %t8 = call i1 @run_u8_expect(ptr %sess, i16 %port, ptr @s_127, ptr @s_get, ptr null, i32 0, i32 0, i32 0, i32 12030)
+  %t9 = call i1 @run_u8_expect(ptr %sess, i16 %port, ptr @s_127, ptr @s_get, ptr null, i32 0, i32 0, i32 0, i32 12030)
 
   %p01 = and i1 %t0, %t1
   %p23 = and i1 %t2, %t3
@@ -882,7 +1051,18 @@ fin_w:
   %eq_u16 = call i32 @lml_str_eq(ptr %dp_u16, ptr @s_exp_long)
   call void @lml_buf_free(ptr %buf)
 
-  %wp_rc = call i32 @waitpid(i32 %pid, ptr %wstat, i32 0)
+  %head = call i1 @run_u8_expect(ptr %sess, i16 %port, ptr @s_127, ptr @head, ptr null, i32 0, i32 1, i32 200, i32 0)
+  %cached = call i1 @run_u8_expect(ptr %sess, i16 %port, ptr @s_127, ptr @s_get, ptr null, i32 0, i32 1, i32 304, i32 0)
+  %te10 = call i1 @run_std2_fail_rollback(i16 %port)
+  %upgrade = call i1 @run_std2_fail_rollback(i16 %port)
+  %eof = call i1 @run_u8_expect(ptr %sess, i16 %port, ptr @s_127, ptr @s_get, ptr @binary, i32 3, i32 1, i32 200, i32 0)
+  %framing_1 = and i1 %head, %cached
+  %framing_2 = and i1 %framing_1, %te10
+  %framing_3 = and i1 %framing_2, %upgrade
+  %framing_4 = and i1 %framing_3, %eof
+  %framing_i = zext i1 %framing_4 to i32
+  call void @lml_test_record(ptr @t_framing, i32 %framing_i)
+  %child_ok = call i1 @child_ok(i32 %pid)
 
   ; Initialize OpenSSL session & verify process-wide SIGPIPE disposition was NOT mutated
   %sctx = call ptr @lml_http_session_get(ptr %sess, ptr null)
@@ -899,7 +1079,8 @@ fin_w:
   %ua0 = and i1 %u0, %u1
   %ua1 = and i1 %u2, %u3
   %ua2 = and i1 %ua0, %ua1
-  %u_ok = and i1 %ua2, %u4
+  %u_tls = and i1 %ua2, %u4
+  %u_ok = and i1 %u_tls, %child_ok
   %u_i = zext i1 %u_ok to i32
   call void @lml_test_record(ptr @t_http_u16, i32 %u_i)
   ret void
@@ -921,6 +1102,7 @@ fail_srv:
 define internal void @run_std2_mock_child(i32 %srv_fd) nounwind {
 entry:
   %rbuf = alloca [4096 x i8], align 1
+  %timer = call i32 @alarm(i32 30)
   %tmp = alloca [16 x i8], align 1
   br label %loop
 loop:
@@ -928,13 +1110,20 @@ loop:
   %done = icmp sge i32 %idx, 16
   br i1 %done, label %exit_c, label %acc
 acc:
+  call void @mock_poll(i32 %srv_fd, i16 1)
   %cfd = call i32 @accept(i32 %srv_fd, ptr null, ptr null)
   %cok = icmp sge i32 %cfd, 0
-  br i1 %cok, label %serve, label %exit_c
+  br i1 %cok, label %serve, label %accept_failed
+accept_failed:
+  call void @_exit(i32 4)
+  unreachable
 serve:
   %z = call ptr @memset(ptr %rbuf, i32 0, i64 4096)
+  %tls = icmp eq i32 %idx, 15
+  br i1 %tls, label %s15_tls, label %http
+http:
   %rn = call i32 @mock_read_req(i32 %cfd, ptr %rbuf)
-  switch i32 %idx, label %s15_tls [
+  switch i32 %idx, label %accept_failed [
     i32 0,  label %s0
     i32 1,  label %s1
     i32 2,  label %s2
@@ -973,16 +1162,22 @@ s9:  call void @mock_send_all(i32 %cfd, ptr @r2_9_tr_bad, i64 73)
      br label %close_c
 s10_ka_cl:
   call void @mock_send_all(i32 %cfd, ptr @r2_10_ka_cl, i64 67)
-  %ka0 = call i64 @recv(i32 %cfd, ptr %tmp, i64 16, i32 0) ; Keep-Alive: waits until client closes!
-  br label %close_c
+  call void @mock_poll(i32 %cfd, i16 1)
+  %ka0 = call i64 @recv(i32 %cfd, ptr %tmp, i64 16, i32 64)
+  %closed0 = icmp eq i64 %ka0, 0
+  br i1 %closed0, label %close_c, label %accept_failed
 s11_ka_ch:
   call void @mock_send_all(i32 %cfd, ptr @r2_11_ka_ch, i64 86)
-  %ka1 = call i64 @recv(i32 %cfd, ptr %tmp, i64 16, i32 0)
-  br label %close_c
+  call void @mock_poll(i32 %cfd, i16 1)
+  %ka1 = call i64 @recv(i32 %cfd, ptr %tmp, i64 16, i32 64)
+  %closed1 = icmp eq i64 %ka1, 0
+  br i1 %closed1, label %close_c, label %accept_failed
 s12_ka_204:
   call void @mock_send_all(i32 %cfd, ptr @r2_12_ka_204, i64 51)
-  %ka2 = call i64 @recv(i32 %cfd, ptr %tmp, i64 16, i32 0)
-  br label %close_c
+  call void @mock_poll(i32 %cfd, i16 1)
+  %ka2 = call i64 @recv(i32 %cfd, ptr %tmp, i64 16, i32 64)
+  %closed2 = icmp eq i64 %ka2, 0
+  br i1 %closed2, label %close_c, label %accept_failed
 s13_drip:
   br label %drip_loop
 drip_loop:
@@ -991,7 +1186,8 @@ drip_loop:
   br i1 %ddone, label %close_c, label %drip_send
 drip_send:
   %dp = getelementptr [59 x i8], ptr @r2_13_drip, i64 0, i64 %di
-  %sn = call i64 @send(i32 %cfd, ptr %dp, i64 1, i32 16384)
+  call void @mock_poll(i32 %cfd, i16 4)
+  %sn = call i64 @send(i32 %cfd, ptr %dp, i64 1, i32 16448)
   %sok = icmp sgt i64 %sn, 0
   br i1 %sok, label %drip_step, label %close_c
 drip_step:
@@ -1009,7 +1205,36 @@ s14_bad:
   call void @mock_send_all(i32 %cfd, ptr @resp_10_bad, i64 42)
   br label %close_c
 s15_tls:
-  ; Plaintext HTTP response on TLS port triggers immediate SSL_connect error (tests ERR_clear_error)
+  ; Read the TLS record directly. A ClientHello has no HTTP terminator.
+  br label %hello_read
+hello_read:
+  %offset = phi i64 [ 0, %s15_tls ], [ %total, %hello_read ]
+  call void @mock_poll(i32 %cfd, i16 1)
+  %dst = getelementptr i8, ptr %rbuf, i64 %offset
+  %room = sub i64 4096, %offset
+  %got = call i64 @recv(i32 %cfd, ptr %dst, i64 %room, i32 64)
+  %positive = icmp sgt i64 %got, 0
+  %total = add i64 %offset, %got
+  ; The receive buffer was zeroed. Once the five-byte header is present,
+  ; drain the advertised record before closing to avoid an unread-data RST.
+  %lenp = getelementptr i8, ptr %rbuf, i64 3
+  %network = load i16, ptr %lenp, align 1
+  %host = call i16 @llvm.bswap.i16(i16 %network)
+  %length = zext i16 %host to i64
+  %target = add i64 %length, 5
+  %short = icmp ult i64 %total, %target
+  %more = and i1 %positive, %short
+  br i1 %more, label %hello_read, label %hello_check
+hello_check:
+  %record = load i8, ptr %rbuf, align 1
+  %hp = getelementptr i8, ptr %rbuf, i64 5
+  %type = load i8, ptr %hp, align 1
+  %handshake = icmp eq i8 %record, 22
+  %hello = icmp eq i8 %type, 1
+  %match = and i1 %hello, %handshake
+  %valid = and i1 %match, %positive
+  br i1 %valid, label %garbage, label %accept_failed
+garbage:
   call void @mock_send_all(i32 %cfd, ptr @resp_10_bad, i64 42)
   br label %close_c
 close_c:
@@ -1058,7 +1283,9 @@ entry:
   %addr6 = alloca [28 x i8], align 4
   %alen = alloca i32, align 4
   %one = alloca i32, align 4
-  %wstat = alloca i32, align 4
+  %prior = alloca [16 x i8], align 8
+  %post = alloca [16 x i8], align 8
+  %needle = alloca %struct.LmlByteBuf, align 8
   %rbuf6 = alloca [4096 x i8], align 1
 
   call void @lml_http_session_init(ptr %sess)
@@ -1083,6 +1310,21 @@ entry:
   %e7 = load i32, ptr %err, align 4
   %r8 = call i32 @lml_http_request_u8(ptr %sess, ptr @s_ua_ok, ptr @s_get, ptr @s_127, i16 80, i32 0, ptr @s2_p_nonorg, ptr null, ptr null, i32 0, i32 1000, ptr %buf, ptr %st, ptr %err)
   %e8 = load i32, ptr %err, align 4
+  %r9 = call i32 @lml_http_request_u8(ptr %sess, ptr @s_ua_ok, ptr @connect_verb, ptr @s_127, i16 80, i32 0, ptr @s_p_ok, ptr null, ptr null, i32 0, i32 1000, ptr %buf, ptr %st, ptr %err)
+  %e9 = load i32, ptr %err, align 4
+  %rc9 = icmp eq i32 %r9, 0
+  %ie9 = icmp eq i32 %e9, 87
+  %invalid9 = and i1 %rc9, %ie9
+  %r10 = call i32 @lml_http_request_u8(ptr %sess, ptr @s_ua_ok, ptr @trace, ptr @s_127, i16 80, i32 0, ptr @s_p_ok, ptr null, ptr @binary, i32 3, i32 1000, ptr %buf, ptr %st, ptr %err)
+  %e10 = load i32, ptr %err, align 4
+  %rc10 = icmp eq i32 %r10, 0
+  %ie10 = icmp eq i32 %e10, 87
+  %invalid10 = and i1 %rc10, %ie10
+  %r11 = call i32 @lml_http_request_u8(ptr %sess, ptr @s_ua_ok, ptr @s_get, ptr @s_127, i16 80, i32 0, ptr @fragment, ptr null, ptr null, i32 0, i32 1000, ptr %buf, ptr %st, ptr %err)
+  %e11 = load i32, ptr %err, align 4
+  %rc11 = icmp eq i32 %r11, 0
+  %ie11 = icmp eq i32 %e11, 87
+  %invalid11 = and i1 %rc11, %ie11
   call void @lml_buf_free(ptr %buf)
 
   %ro0 = or i32 %r0, %r1
@@ -1111,12 +1353,15 @@ entry:
   %ib0 = and i1 %ia0, %ia1
   %ib1 = and i1 %ia2, %ia3
   %ib2 = and i1 %ib0, %ib1
-  %in_ok = and i1 %ib2, %ia4
+  %basic = and i1 %ib2, %ia4
+  %methods = and i1 %invalid9, %invalid10
+  %extra = and i1 %methods, %invalid11
+  %in_ok = and i1 %basic, %extra
   %in_i = zext i1 %in_ok to i32
   call void @lml_test_record(ptr @t_http_std2_in, i32 %in_i)
 
   ; 2. STD2-H3, H4, M3, L1, L2 loopback server tests
-  %srv = call i32 @socket(i32 2, i32 1, i32 0)
+  %srv = call i32 @socket(i32 2, i32 2049, i32 0)
   %srv_ok = icmp sge i32 %srv, 0
   br i1 %srv_ok, label %s2_bind, label %s2_fail
 s2_bind:
@@ -1133,7 +1378,9 @@ s2_listen:
   store i32 16, ptr %alen, align 4
   %gn = call i32 @getsockname(i32 %srv, ptr %addr, ptr %alen)
   %lrc = call i32 @listen(i32 %srv, i32 32)
-  %lok = icmp eq i32 %lrc, 0
+  %lok_listen = icmp eq i32 %lrc, 0
+  %lok_name = icmp eq i32 %gn, 0
+  %lok = and i1 %lok_listen, %lok_name
   br i1 %lok, label %s2_fork, label %s2_fail_cl
 s2_fork:
   %ph_p = getelementptr [16 x i8], ptr %addr, i64 0, i64 2
@@ -1167,9 +1414,9 @@ s2_run:
   %k8 = call i1 @run_std2_fail_rollback(i16 %port)
   %k9 = call i1 @run_std2_fail_rollback(i16 %port)
   ; Cases 10..12: H4 Keep-Alive CL, chunked, 204
-  %k10 = call i1 @run_u8_expect(ptr null, i16 %port, ptr @s_exp_hello, i32 1, i32 200, i32 0)
-  %k11 = call i1 @run_u8_expect(ptr null, i16 %port, ptr @s_exp_hello, i32 1, i32 200, i32 0)
-  %k12 = call i1 @run_u8_expect(ptr null, i16 %port, ptr null, i32 1, i32 204, i32 0)
+  %k10 = call i1 @run_u8_expect(ptr null, i16 %port, ptr @s_127, ptr @s_get, ptr @s_exp_hello, i32 5, i32 1, i32 200, i32 0)
+  %k11 = call i1 @run_u8_expect(ptr null, i16 %port, ptr @s_127, ptr @s_get, ptr @s_exp_hello, i32 5, i32 1, i32 200, i32 0)
+  %k12 = call i1 @run_u8_expect(ptr null, i16 %port, ptr @s_127, ptr @s_get, ptr null, i32 0, i32 1, i32 204, i32 0)
   ; Case 13: H4 slow-drip 40ms/byte with 200ms timeout -> 12002
   call void @lml_buf_init(ptr %buf)
   %rc_dr = call i32 @lml_http_request_u8(ptr null, ptr @s_ua_ok, ptr @s_get, ptr @s_127, i16 %port, i32 0, ptr @s_p_ok, ptr null, ptr null, i32 0, i32 200, ptr %buf, ptr %st, ptr %err)
@@ -1192,11 +1439,23 @@ s2_run:
   %k14 = and i1 %k14ab, %k14c
   ; Case 15: L2 TLS failure leaves OpenSSL error queue empty (ERR_clear_error) & min_proto == 0x0303
   call void @lml_buf_init(ptr %buf)
+  %sig0 = call i1 @pipe_state(ptr %prior)
+  %begin = call i64 @monotonic_ns()
   %rc_tl = call i32 @lml_http_request_u8(ptr %sess, ptr @s_ua_ok, ptr @s_get, ptr @s_127, i16 %port, i32 1, ptr @s_p_ok, ptr null, ptr null, i32 0, i32 2000, ptr %buf, ptr %st, ptr %err)
+  %end = call i64 @monotonic_ns()
+  %elapsed = sub i64 %end, %begin
+  %fast = icmp ult i64 %elapsed, 1000000000
+  %clock_ok = icmp sge i64 %begin, 0
+  %quick = and i1 %fast, %clock_ok
+  %sig1 = call i1 @pipe_state(ptr %post)
+  %signals = and i1 %sig0, %sig1
+  %sigcmp = call i32 @memcmp(ptr %prior, ptr %post, i64 16)
+  %unchanged = icmp eq i32 %sigcmp, 0
+  %signal_ok = and i1 %signals, %unchanged
   %er_tl = load i32, ptr %err, align 4
   %ssl_q = call i64 @ERR_peek_error()
   call void @lml_buf_free(ptr %buf)
-  %wp_rc = call i32 @waitpid(i32 %pid, ptr %wstat, i32 0)
+  %child_ok = call i1 @child_ok(i32 %pid)
 
   %pa0 = and i1 %k0, %k1
   %pa1 = and i1 %k2, %k3
@@ -1211,12 +1470,20 @@ s2_run:
   %pb3 = and i1 %pa6, %k14
   %pc0 = and i1 %pb0, %pb1
   %pc1 = and i1 %pb2, %pb3
-  %io_ok = and i1 %pc0, %pc1
+  %responses = and i1 %pc0, %pc1
+  %io_ok = and i1 %responses, %child_ok
   %io_i = zext i1 %io_ok to i32
   call void @lml_test_record(ptr @t_http_std2_io, i32 %io_i)
 
   ; 3. STD2-L2 TLS min proto version == 0x0303 + ERR_peek_error == 0 + STD2-M1 IPv6 Host brackets
   %ctx = call ptr @lml_http_session_get(ptr %sess, ptr null)
+  %ctx_ok = icmp ne ptr %ctx, null
+  br i1 %ctx_ok, label %protocol, label %no_ctx
+no_ctx:
+  call void @lml_http_session_close(ptr %sess)
+  call void @lml_test_record(ptr @t_http_std2_v6, i32 0)
+  ret void
+protocol:
   %min_p = call i64 @SSL_CTX_ctrl(ptr %ctx, i32 130, i64 0, ptr null) ; SSL_CTRL_GET_MIN_PROTO_VERSION
   call void @lml_http_session_close(ptr %sess)
   %t_tl0 = icmp eq i32 %rc_tl, 0
@@ -1225,10 +1492,12 @@ s2_run:
   %t_tl3 = icmp eq i64 %min_p, 771 ; TLS1_2_VERSION = 0x0303
   %tl_01 = and i1 %t_tl0, %t_tl1
   %tl_23 = and i1 %t_tl2, %t_tl3
-  %tls_ok = and i1 %tl_01, %tl_23
+  %tls_error = and i1 %tl_01, %tl_23
+  %tls_io = and i1 %signal_ok, %quick
+  %tls_ok = and i1 %tls_error, %tls_io
 
   ; IPv6 loopback Host: [::1]:port test
-  %s6 = call i32 @socket(i32 10, i32 1, i32 0) ; AF_INET6 = 10
+  %s6 = call i32 @socket(i32 10, i32 2049, i32 0) ; AF_INET6 = 10
   %s6_ok = icmp sge i32 %s6, 0
   br i1 %s6_ok, label %v6_bind, label %v6_skip
 v6_bind:
@@ -1245,8 +1514,10 @@ v6_listen:
   store i32 28, ptr %alen, align 4
   %gn6 = call i32 @getsockname(i32 %s6, ptr %addr6, ptr %alen)
   %l6 = call i32 @listen(i32 %s6, i32 8)
-  %l6_ok = icmp eq i32 %l6, 0
-  br i1 %l6_ok, label %v6_fork, label %v6_close_skip
+  %l6_ok_listen = icmp eq i32 %l6, 0
+  %l6_ok_name = icmp eq i32 %gn6, 0
+  %l6_ok = and i1 %l6_ok_listen, %l6_ok_name
+  br i1 %l6_ok, label %v6_fork, label %v6_fail
 v6_fork:
   %p6h_p = getelementptr [28 x i8], ptr %addr6, i64 0, i64 2
   %p6l_p = getelementptr [28 x i8], ptr %addr6, i64 0, i64 3
@@ -1257,16 +1528,39 @@ v6_fork:
   %p6sh = shl i16 %p6h16, 8
   %port6 = or i16 %p6sh, %p6l16
   %pid6 = call i32 @fork()
+  %forked = icmp sge i32 %pid6, 0
+  br i1 %forked, label %v6_dispatch, label %v6_fail
+v6_fail:
+  %close6 = call i32 @close(i32 %s6)
+  br label %v6_done
+v6_dispatch:
   %ch6 = icmp eq i32 %pid6, 0
   br i1 %ch6, label %v6_child, label %v6_parent
 v6_child:
+  %timer = call i32 @alarm(i32 15)
+  call void @lml_buf_init(ptr %needle)
+  %port32 = zext i16 %port6 to i32
+  %prefix = call i32 @lml_buf_push_cstr(ptr %needle, ptr @s2_v6_ndl)
+  %digits = call i32 @lml_buf_push_u32_dec(ptr %needle, i32 %port32)
+  %suffix = call i32 @lml_buf_push_cstr(ptr %needle, ptr @s2_crlf)
+  %partial = and i32 %prefix, %digits
+  %full = and i32 %partial, %suffix
+  %built = icmp ne i32 %full, 0
+  br i1 %built, label %v6_accept, label %v6_bad
+v6_accept:
+  %second = phi i1 [ false, %v6_child ], [ true, %v6_cl_c ]
+  call void @mock_poll(i32 %s6, i16 1)
   %c6 = call i32 @accept(i32 %s6, ptr null, ptr null)
   %c6_ok = icmp sge i32 %c6, 0
-  br i1 %c6_ok, label %v6_serve, label %v6_ch_exit
+  br i1 %c6_ok, label %v6_serve, label %v6_bad
+v6_bad:
+  call void @_exit(i32 5)
+  unreachable
 v6_serve:
   %z6r = call ptr @memset(ptr %rbuf6, i32 0, i64 4096)
   %rn6 = call i32 @mock_read_req(i32 %c6, ptr %rbuf6)
-  %f6 = call i32 @lml_str_find(ptr %rbuf6, ptr @s2_v6_ndl)
+  %expected_host = load ptr, ptr %needle, align 8
+  %f6 = call i32 @lml_str_find(ptr %rbuf6, ptr %expected_host)
   %f6_ok = icmp sge i32 %f6, 0
   br i1 %f6_ok, label %v6_send_ok, label %v6_send_bad
 v6_send_ok:
@@ -1277,25 +1571,19 @@ v6_send_bad:
   br label %v6_cl_c
 v6_cl_c:
   %cl_c6 = call i32 @close(i32 %c6)
-  br label %v6_ch_exit
+  br i1 %second, label %v6_ch_exit, label %v6_accept
 v6_ch_exit:
+  call void @lml_buf_free(ptr %needle)
   %cl_s6c = call i32 @close(i32 %s6)
   call void @_exit(i32 0)
   unreachable
 v6_parent:
   %cl_s6p = call i32 @close(i32 %s6)
-  call void @lml_buf_init(ptr %buf)
-  %rc_v6 = call i32 @lml_http_request_u8(ptr null, ptr @s_ua_ok, ptr @s_get, ptr @s2_v6_host, i16 %port6, i32 0, ptr @s_p_ok, ptr null, ptr null, i32 0, i32 2000, ptr %buf, ptr %st, ptr %err)
-  %st_v6 = load i32, ptr %st, align 4
-  %dp_v6 = load ptr, ptr %buf, align 8
-  %eq_v6 = call i32 @lml_str_eq(ptr %dp_v6, ptr @s2_exp_v6)
-  call void @lml_buf_free(ptr %buf)
-  %wp6 = call i32 @waitpid(i32 %pid6, ptr %wstat, i32 0)
-  %v6a = icmp eq i32 %rc_v6, 1
-  %v6b = icmp eq i32 %st_v6, 200
-  %v6c = icmp ne i32 %eq_v6, 0
-  %v6ab = and i1 %v6a, %v6b
-  %v6_ok = and i1 %v6ab, %v6c
+  %bare = call i1 @run_u8_expect(ptr null, i16 %port6, ptr @s2_v6_host, ptr @s_get, ptr @s2_exp_v6, i32 2, i32 1, i32 200, i32 0)
+  %bracketed = call i1 @run_u8_expect(ptr null, i16 %port6, ptr @s2_bracketed, ptr @s_get, ptr @s2_exp_v6, i32 2, i32 1, i32 200, i32 0)
+  %wp6 = call i1 @child_ok(i32 %pid6)
+  %v6_body = and i1 %bare, %bracketed
+  %v6_ok = and i1 %v6_body, %wp6
   br label %v6_done
 v6_close_skip:
   %cl_s6k = call i32 @close(i32 %s6)
@@ -1303,7 +1591,7 @@ v6_close_skip:
 v6_skip:
   br label %v6_done
 v6_done:
-  %v6_res = phi i1 [ %v6_ok, %v6_parent ], [ true, %v6_skip ]
+  %v6_res = phi i1 [ %v6_ok, %v6_parent ], [ true, %v6_skip ], [ false, %v6_fail ]
   %all_v6_tls = and i1 %tls_ok, %v6_res
   %v6_i = zext i1 %all_v6_tls to i32
   call void @lml_test_record(ptr @t_http_std2_v6, i32 %v6_i)

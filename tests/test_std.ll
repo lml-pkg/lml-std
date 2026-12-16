@@ -148,8 +148,9 @@ declare void @test_math_compress_all()
 @d_j_ovf_i64 = private unnamed_addr constant [21 x i8] c"99999999999999999999\00", align 1
 @d_j_goodnum = private unnamed_addr constant [8 x i8] c"-0.5e+2\00", align 1
 
-@d_fs_base = private unnamed_addr constant [13 x i8] c"/lml_fs_test\00", align 1
-@d_fs_sub = private unnamed_addr constant [17 x i8] c"/lml_fs_test/sub\00", align 1
+@std_temp = global [1024 x i8] zeroinitializer, align 8
+@d_fs_base = private constant [10 x i8] c"/lml-std-\00"
+@d_fs_sub = private constant [5 x i8] c"/sub\00"
 @d_fs_fa = private unnamed_addr constant [7 x i8] c"/a.txt\00", align 1
 @d_fs_fb = private unnamed_addr constant [7 x i8] c"/b.txt\00", align 1
 @d_fs_fs = private unnamed_addr constant [7 x i8] c"/s.bin\00", align 1
@@ -377,7 +378,7 @@ fin_n1:
   call void @lml_arena_init(ptr %arena, i64 4096)
   %ar_bad = call ptr @lml_arena_alloc(ptr %arena, i64 32, i64 3)
   %ar_256 = call ptr @lml_arena_alloc(ptr %arena, i64 64, i64 256)
-  %ar_256_i = ptrtoint ptr %ar_256 to i64
+  %ar_256_i = ptrtoaddr ptr %ar_256 to i64
   %ar_rem = and i64 %ar_256_i, 255
   call void @lml_arena_free(ptr %arena)
   %h64 = call i64 @lml_murmur_hash64a(ptr @d_val, i64 3, i64 0)
@@ -432,8 +433,8 @@ fin_n1:
   %h1_lp = getelementptr %struct.LmlByteBuf, ptr %sbuf_h1, i64 0, i32 1
   br label %h1_dbl
 h1_dbl:
-  %h1_k = phi i32 [ 0, %fin_n1 ], [ %h1_k1, %h1_dbl_next ]
-  %h1_ok_acc = phi i32 [ %h1_p0, %fin_n1 ], [ %h1_ok_n, %h1_dbl_next ]
+  %h1_k = phi i32 [ 0, %fin_n1 ], [ %h1_k1, %h1_count ]
+  %h1_ok_acc = phi i32 [ %h1_p0, %fin_n1 ], [ %h1_ok_n, %h1_count ]
   %h1_cur = load ptr, ptr %h1_dp, align 8
   %h1_len = load i32, ptr %h1_lp, align 4
   %h1_odd = and i32 %h1_k, 1
@@ -449,27 +450,43 @@ h1_dbl_next:
   %h1_r = phi i32 [ %h1_rc, %h1_do_cstr ], [ %h1_rb, %h1_do_bytes ]
   %h1_ok_n = and i32 %h1_ok_acc, %h1_r
   %h1_k1 = add i32 %h1_k, 1
+  %h1_continue = icmp ne i32 %h1_ok_n, 0
+  br i1 %h1_continue, label %h1_count, label %h1_failed
+h1_failed:
+  call void @lml_buf_free(ptr %sbuf_h1)
+  call void @lml_test_record(ptr @t_core_self, i32 0)
+  br label %after_self
+h1_count:
   %h1_more = icmp slt i32 %h1_k1, 12
   br i1 %h1_more, label %h1_dbl, label %h1_interior
 h1_interior:
-  ; Length is now 4 * 2^12 = 16384 (mmap-backed). Append interior slice [data+2, +10000) triggering mremap.
+  ; Fill to 24576 before appending 10000 interior bytes across the 32768 boundary.
+  %prefix = load ptr, ptr %h1_dp, align 8
+  %padded = call i32 @lml_buf_push_bytes(ptr %sbuf_h1, ptr %prefix, i32 8192)
+  %pad_ok = icmp ne i32 %padded, 0
+  br i1 %pad_ok, label %h1_append, label %h1_failed
+h1_append:
+  %cap_ptr = getelementptr %struct.LmlByteBuf, ptr %sbuf_h1, i64 0, i32 2
+  %old_cap = load i32, ptr %cap_ptr, align 4
   %h1_base1 = load ptr, ptr %h1_dp, align 8
   %h1_slice = getelementptr i8, ptr %h1_base1, i64 2
   %h1_ri = call i32 @lml_buf_push_bytes(ptr %sbuf_h1, ptr %h1_slice, i32 10000)
   %h1_fin_data = load ptr, ptr %h1_dp, align 8
   %h1_fin_len = load i32, ptr %h1_lp, align 4
-  %h1_len_ok = icmp eq i32 %h1_fin_len, 26384
+  %full = icmp eq i32 %h1_fin_len, 34576
+  %grew = icmp uge i32 %h1_fin_len, %old_cap
+  %h1_len_ok = and i1 %full, %grew
   br i1 %h1_len_ok, label %h1_chk_loop, label %h1_rec
 h1_chk_loop:
-  %h1_idx = phi i32 [ 0, %h1_interior ], [ %h1_idx1, %h1_chk_step ]
-  %h1_bad = phi i32 [ 0, %h1_interior ], [ %h1_bad1, %h1_chk_step ]
-  %h1_done = icmp sge i32 %h1_idx, 26384
+  %h1_idx = phi i32 [ 0, %h1_append ], [ %h1_idx1, %h1_chk_step ]
+  %h1_bad = phi i32 [ 0, %h1_append ], [ %h1_bad1, %h1_chk_step ]
+  %h1_done = icmp sge i32 %h1_idx, 34576
   br i1 %h1_done, label %h1_rec, label %h1_chk_step
 h1_chk_step:
   %h1_i64 = zext i32 %h1_idx to i64
   %h1_cp = getelementptr i8, ptr %h1_fin_data, i64 %h1_i64
   %h1_got = load i8, ptr %h1_cp, align 1
-  %h1_in_tail = icmp sge i32 %h1_idx, 16384
+  %h1_in_tail = icmp sge i32 %h1_idx, 24576
   %h1_sh = select i1 %h1_in_tail, i32 2, i32 0
   %h1_adj = add i32 %h1_idx, %h1_sh
   %h1_mod = and i32 %h1_adj, 3
@@ -481,7 +498,7 @@ h1_chk_step:
   %h1_idx1 = add i32 %h1_idx, 1
   br label %h1_chk_loop
 h1_rec:
-  %h1_mism = phi i32 [ 1, %h1_interior ], [ %h1_bad, %h1_chk_loop ]
+  %h1_mism = phi i32 [ 1, %h1_append ], [ %h1_bad, %h1_chk_loop ]
   call void @lml_buf_free(ptr %sbuf_h1)
   %h1_c1 = icmp ne i32 %h1_ok_n, 0
   %h1_c2 = icmp ne i32 %h1_ri, 0
@@ -490,6 +507,8 @@ h1_rec:
   %h1_ok = and i1 %h1_ca, %h1_c3
   %h1_oki = zext i1 %h1_ok to i32
   call void @lml_test_record(ptr @t_core_self, i32 %h1_oki)
+  br label %after_self
+after_self:
 
   ; STD1-M1 + STD1-M5 + STD1-L3 regressions: null-pointer safe returns, wstr_from_u32(cap=1), fmt_f64 [1e12, 2^64)
   %g_u8w = call i32 @lml_utf8_to_utf16_buf(ptr @d_val, i32 3, ptr null, i32 16)
@@ -678,11 +697,11 @@ entry:
   %exe = alloca [1024 x i8], align 1
   %exe_sm = alloca [16 x i8], align 1
   %exe_ex = alloca [1024 x i8], align 1
-  %base = alloca [1024 x i8], align 1
   %dir = alloca [1024 x i8], align 1
   %fa = alloca [1024 x i8], align 1
   %fb = alloca [1024 x i8], align 1
   %fs = alloca [1024 x i8], align 1
+  %saved_len = alloca i64, align 8
   %sbuf = alloca [16 x i8], align 8
   %rbuf = alloca %struct.LmlByteBuf, align 8
   %rbuf2 = alloca %struct.LmlByteBuf, align 8
@@ -692,6 +711,12 @@ entry:
   %rc = call i32 @lml_fs_user_config_dir(ptr %cfg, i32 1024)
   %rr = call i32 @lml_fs_user_runtime_dir(ptr %run, i32 1024)
   %re = call i32 @lml_fs_exe_path(ptr %exe, i32 1024)
+  %got_exe = icmp ne i32 %re, 0
+  br i1 %got_exe, label %dirs, label %invalid
+invalid:
+  call void @lml_test_record(ptr @t_fs_dirs, i32 0)
+  ret void
+dirs:
   %ex_e = call i32 @lml_fs_exists(ptr %exe)
   %d1 = icmp ne i32 %rc, 0
   %d2 = icmp ne i32 %rr, 0
@@ -734,11 +759,16 @@ entry:
   %m2oki = zext i1 %m2ok to i32
   call void @lml_test_record(ptr @t_fs_exe, i32 %m2oki)
 
-  %b0 = call i32 @lml_str_copy(ptr %base, i32 1024, ptr %run)
-  %b1 = call i32 @lml_str_append(ptr %base, i32 1024, ptr @d_fs_base)
-  %c1 = call i32 @lml_str_copy(ptr %dir, i32 1024, ptr %run)
+  ; Setup limits the root to 924 bytes, leaving room for every suffix.
+  %c1 = call i32 @lml_str_copy(ptr %dir, i32 1024, ptr @std_temp)
   %c2 = call i32 @lml_str_append(ptr %dir, i32 1024, ptr @d_fs_sub)
   %mk = call i32 @lml_fs_mkdir_p(ptr %dir, i32 448)
+  %created = icmp ne i32 %mk, 0
+  br i1 %created, label %ready, label %fail
+fail:
+  call void @lml_test_record(ptr @t_fs_io, i32 0)
+  ret void
+ready:
   %isd = call i32 @lml_fs_is_dir(ptr %dir)
 
   %ca1 = call i32 @lml_str_copy(ptr %fa, i32 1024, ptr %dir)
@@ -779,7 +809,9 @@ entry:
   %eq2 = call i32 @lml_str_eq(ptr %rs3, ptr @d_fs_p2)
   call void @lml_buf_free(ptr %rbuf3)
 
-  %rm = call i32 @lml_fs_remove(ptr %fb)
+  %renamed = icmp ne i32 %rn, 0
+  %owned = select i1 %renamed, ptr %fb, ptr %fa
+  %rm = call i32 @lml_fs_remove(ptr %owned)
   %exb2 = call i32 @lml_fs_exists(ptr %fb)
 
   %k1 = icmp ne i32 %mk, 0
@@ -834,11 +866,13 @@ entry:
   ; Failed atomic write (null data with len > 0) must fail & keep existing file intact
   %w_bad = call i32 @lml_fs_write_file_atomic(ptr %fs, ptr null, i32 10, i32 384, ptr %err)
   %e_bad = load i32, ptr %err, align 4
-  %still_ex = call i32 @lml_fs_exists(ptr %fs)
+  %saved = call ptr @lml_fs_read_file_alloc(ptr %fs, ptr %saved_len)
+  %bytes = load i64, ptr %saved_len, align 8
+  %same_size = icmp eq i64 %bytes, 10
+  %same = call i32 @lml_str_eq(ptr %saved, ptr @d_fs_digits)
+  call void @lml_free(ptr %saved)
   %rm_s = call i32 @lml_fs_remove(ptr %fs)
-  ; L1 cleanup: remove temp directories lml_fs_test/sub and lml_fs_test
   %rm_sub = call i32 @lml_fs_remove(ptr %dir)
-  %rm_base = call i32 @lml_fs_remove(ptr %base)
   %sb0 = load i8, ptr %sbuf, align 1
   %sp5 = getelementptr [16 x i8], ptr %sbuf, i64 0, i64 5
   %sb5 = load i8, ptr %sp5, align 1
@@ -855,10 +889,9 @@ entry:
   %st11 = icmp eq i8 %sb5, 57 ; '9'
   %st12 = icmp eq i32 %w_bad, 0
   %st13 = icmp ne i32 %e_bad, 0
-  %st14 = icmp ne i32 %still_ex, 0
+  %st14 = icmp ne i32 %same, 0
   %st15 = icmp ne i32 %rm_s, 0
   %st16 = icmp ne i32 %rm_sub, 0
-  %st17 = icmp ne i32 %rm_base, 0
   %sa1 = and i1 %st1, %st2
   %sa2 = and i1 %st3, %st4
   %sa3 = and i1 %st5, %st6
@@ -874,9 +907,427 @@ entry:
   %sc_1 = and i1 %sb_1, %sb_2
   %sc_2 = and i1 %sb_3, %sb_4
   %sc_3 = and i1 %sc_1, %sc_2
-  %stok = and i1 %sc_3, %st17
+  %stok = and i1 %sc_3, %same_size
   %stoki = zext i1 %stok to i32
   call void @lml_test_record(ptr @t_fs_stream, i32 %stoki)
+  ret void
+}
+
+
+declare i64 @std_temp_seed()
+declare i1 @std_mkdir_exclusive(ptr)
+declare i32 @lml_cli_match_flag(ptr, ptr, ptr)
+declare i32 @lml_cli_arg_str(i32, ptr, ptr, ptr, ptr)
+declare i32 @lml_cli_arg_i32(i32, ptr, ptr, ptr, ptr)
+declare i32 @lml_cli_arg_f32(i32, ptr, ptr, ptr, ptr)
+declare i32 @lml_cli_arg_bool(i32, ptr, ptr, ptr, ptr)
+declare i32 @lml_cli_parse_csv_ints(ptr, ptr, i32)
+declare i32 @lml_cli_parse_csv_f32s(ptr, ptr, i32)
+declare ptr @lml_path_dirname(ptr)
+declare ptr @lml_path_join(ptr, ptr)
+declare ptr @lml_fs_read_file_alloc(ptr, ptr)
+declare i32 @lml_fs_write_file_raw(ptr, ptr, i64)
+declare i32 @lml_fs_list_dir(ptr, ptr, ptr)
+declare i32 @lml_fs_get_env(ptr, ptr, i32)
+declare void @lml_free(ptr)
+declare i32 @lml_parse_f32(ptr, ptr, ptr)
+declare void @lml_fmt_f32(ptr, float, i32)
+declare void @lml_buf_clear(ptr)
+declare i32 @lml_wstr_eq_icase(ptr, ptr)
+
+@t_temp = private constant [21 x i8] c"fs/private_directory\00"
+@t_cli = private constant [14 x i8] c"cli/flags_csv\00"
+@t_path = private constant [8 x i8] c"fs/path\00"
+@t_ext = private constant [18 x i8] c"fs/raw_alloc_list\00"
+@t_num = private constant [19 x i8] c"core/exact_decimal\00"
+@t_utf = private constant [19 x i8] c"core/truncate_fold\00"
+@t_alias = private constant [24 x i8] c"json/overlapping_buffer\00"
+@flag = private constant [4 x i8] c"--N\00"
+@name = private constant [2 x i8] c"n\00"
+@number = private constant [4 x i8] c"-42\00"
+@frac = private constant [7 x i8] c"-n=1.5\00"
+@boolean = private constant [10 x i8] c"--n=false\00"
+@over = private constant [11 x i8] c"2147483648\00"
+@ints = private constant [6 x i8] c"-42,7\00"
+@floats = private constant [7 x i8] c"1.5,-2\00"
+@badcsv = private constant [3 x i8] c"1,\00"
+@root = private constant [4 x i8] c"C:/\00"
+@leaf = private constant [2 x i8] c"x\00"
+@joined = private constant [5 x i8] c"C:/x\00"
+@env = private constant [5 x i8] c"PATH\00"
+@maxdbl = private constant [23 x i8] c"1.7976931348623158e308\00"
+@tiny = private constant [24 x i8] c"2.4703282292062328e-324\00"
+@midpoint = private constant [19 x i8] c"1.0000000596046448\00"
+@fmt64 = private constant [4 x i8] c"0.1\00"
+@fmt32 = private constant [19 x i8] c"1.845563692376e+19\00"
+@utf = private constant [6 x i8] c"a\F0\9F\98\80\00"
+@payload = private constant [63 x i8] c"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\00"
+
+; Reserve enough room for a 9-byte prefix, 16 hex digits and all fixture names.
+define internal i1 @setup_temp() nounwind {
+entry:
+  %run = alloca [900 x i8], align 1
+  %buf = alloca %struct.LmlByteBuf, align 8
+  %seed = call i64 @std_temp_seed()
+  %rc = call i32 @lml_fs_user_runtime_dir(ptr %run, i32 900)
+  %valid = icmp ne i32 %rc, 0
+  br i1 %valid, label %attempt, label %fail
+attempt:
+  %i = phi i64 [ 0, %entry ], [ %next, %retry ]
+  call void @lml_buf_init(ptr %buf)
+  %suffix = add i64 %seed, %i
+  %a = call i32 @lml_buf_push_cstr(ptr %buf, ptr %run)
+  %b = call i32 @lml_buf_push_cstr(ptr %buf, ptr @d_fs_base)
+  %c = call i32 @lml_buf_push_u64_hex16(ptr %buf, i64 %suffix)
+  %ab = and i32 %a, %b
+  %abc = and i32 %ab, %c
+  %built = icmp ne i32 %abc, 0
+  br i1 %built, label %create, label %oom
+create:
+  %path = load ptr, ptr %buf, align 8
+  %length = getelementptr %struct.LmlByteBuf, ptr %buf, i64 0, i32 1
+  %expected = load i32, ptr %length, align 4
+  %len = call i32 @lml_str_copy(ptr @std_temp, i32 1024, ptr %path)
+  %whole = icmp eq i32 %len, %expected
+  call void @lml_buf_free(ptr %buf)
+  br i1 %whole, label %mkdir, label %fail
+mkdir:
+  %owned = call i1 @std_mkdir_exclusive(ptr @std_temp)
+  br i1 %owned, label %done, label %retry
+retry:
+  %next = add i64 %i, 1
+  %more = icmp ult i64 %next, 64
+  br i1 %more, label %attempt, label %fail
+oom:
+  call void @lml_buf_free(ptr %buf)
+  br label %fail
+fail:
+  ret i1 false
+done:
+  ret i1 true
+}
+
+@args = private constant [6 x ptr] [ptr @flag, ptr @number, ptr @frac, ptr @boolean, ptr @flag, ptr @over]
+
+define internal void @test_cli() nounwind {
+entry:
+  %idx = alloca i32, align 4
+  %out = alloca ptr, align 8
+  %arr = alloca [2 x i32], align 4
+  store [2 x i32] zeroinitializer, ptr %arr, align 4
+  %second = getelementptr i32, ptr %arr, i64 1
+  store ptr null, ptr %out, align 8
+  %match = call i32 @lml_cli_match_flag(ptr @frac, ptr @name, ptr %out)
+  %value = load ptr, ptr %out, align 8
+  %expected = getelementptr i8, ptr @frac, i64 3
+  %inline = call i32 @lml_str_eq(ptr %value, ptr %expected)
+  store i32 0, ptr %idx, align 4
+  %str_rc = call i32 @lml_cli_arg_str(i32 6, ptr @args, ptr %idx, ptr @name, ptr %out)
+  %arg = load ptr, ptr %out, align 8
+  %text = call i32 @lml_str_eq(ptr %arg, ptr @number)
+  store i32 0, ptr %idx, align 4
+  %i32_rc = call i32 @lml_cli_arg_i32(i32 6, ptr @args, ptr %idx, ptr @name, ptr %out)
+  %num = load i32, ptr %out, align 4
+  %consumed = load i32, ptr %idx, align 4
+  store i32 2, ptr %idx, align 4
+  %f32_rc = call i32 @lml_cli_arg_f32(i32 6, ptr @args, ptr %idx, ptr @name, ptr %out)
+  %real = load float, ptr %out, align 4
+  store i32 3, ptr %idx, align 4
+  %bool_rc = call i32 @lml_cli_arg_bool(i32 6, ptr @args, ptr %idx, ptr @name, ptr %out)
+  %bit = load i32, ptr %out, align 4
+  store i32 4, ptr %idx, align 4
+  %invalid_rc = call i32 @lml_cli_arg_i32(i32 6, ptr @args, ptr %idx, ptr @name, ptr %out)
+  %unchanged = load i32, ptr %idx, align 4
+  %ci = call i32 @lml_cli_parse_csv_ints(ptr @ints, ptr %arr, i32 2)
+  %i0 = load i32, ptr %arr, align 4
+  %i1 = load i32, ptr %second, align 4
+  %cf = call i32 @lml_cli_parse_csv_f32s(ptr @floats, ptr %arr, i32 2)
+  %f0 = load float, ptr %arr, align 4
+  %f1 = load float, ptr %second, align 4
+  %extra = call i32 @lml_cli_parse_csv_ints(ptr @ints, ptr %arr, i32 1)
+  %short = call i32 @lml_cli_parse_csv_f32s(ptr @badcsv, ptr %arr, i32 2)
+  %check0 = icmp eq i32 %match, 2
+  %check1 = icmp eq i32 %inline, 1
+  %pass1 = and i1 %check0, %check1
+  %check2 = icmp eq i32 %str_rc, 1
+  %pass2 = and i1 %pass1, %check2
+  %check3 = icmp eq i32 %text, 1
+  %pass3 = and i1 %pass2, %check3
+  %check4 = icmp eq i32 %i32_rc, 1
+  %pass4 = and i1 %pass3, %check4
+  %check5 = icmp eq i32 %num, -42
+  %pass5 = and i1 %pass4, %check5
+  %check6 = icmp eq i32 %consumed, 1
+  %pass6 = and i1 %pass5, %check6
+  %check7 = icmp eq i32 %f32_rc, 1
+  %pass7 = and i1 %pass6, %check7
+  %check8 = fcmp oeq float %real, 1.5
+  %pass8 = and i1 %pass7, %check8
+  %check9 = icmp eq i32 %bool_rc, 1
+  %pass9 = and i1 %pass8, %check9
+  %check10 = icmp eq i32 %bit, 0
+  %pass10 = and i1 %pass9, %check10
+  %check11 = icmp eq i32 %invalid_rc, -1
+  %pass11 = and i1 %pass10, %check11
+  %check12 = icmp eq i32 %unchanged, 4
+  %pass12 = and i1 %pass11, %check12
+  %check13 = icmp eq i32 %ci, 1
+  %pass13 = and i1 %pass12, %check13
+  %check14 = icmp eq i32 %i0, -42
+  %pass14 = and i1 %pass13, %check14
+  %check15 = icmp eq i32 %i1, 7
+  %pass15 = and i1 %pass14, %check15
+  %check16 = icmp eq i32 %cf, 1
+  %pass16 = and i1 %pass15, %check16
+  %check17 = fcmp oeq float %f0, 1.5
+  %pass17 = and i1 %pass16, %check17
+  %check18 = fcmp oeq float %f1, -2.0
+  %pass18 = and i1 %pass17, %check18
+  %check19 = icmp eq i32 %extra, 0
+  %pass19 = and i1 %pass18, %check19
+  %check20 = icmp eq i32 %short, 0
+  %pass20 = and i1 %pass19, %check20
+  %ok = zext i1 %pass20 to i32
+  call void @lml_test_record(ptr @t_cli, i32 %ok)
+  ret void
+}
+
+define internal void @test_path() nounwind {
+entry:
+  %p = call ptr @lml_path_join(ptr @root, ptr @leaf)
+  %d = call ptr @lml_path_dirname(ptr @joined)
+  %absolute = call ptr @lml_path_join(ptr @leaf, ptr @joined)
+  %a = call i32 @lml_str_eq(ptr %p, ptr @joined)
+  %b = call i32 @lml_str_eq(ptr %d, ptr @root)
+  %c = call i32 @lml_str_eq(ptr %absolute, ptr @joined)
+  call void @lml_free(ptr %absolute)
+  call void @lml_free(ptr %d)
+  call void @lml_free(ptr %p)
+  %check0 = icmp eq i32 %a, 1
+  %check1 = icmp eq i32 %b, 1
+  %pass1 = and i1 %check0, %check1
+  %check2 = icmp eq i32 %c, 1
+  %pass2 = and i1 %pass1, %check2
+  %ok = zext i1 %pass2 to i32
+  call void @lml_test_record(ptr @t_path, i32 %ok)
+  ret void
+}
+
+define internal i32 @stop_first(ptr %name, i32 %dir, ptr captures(none) %ctx) nounwind memory(argmem: readwrite) {
+entry:
+  %n = load i32, ptr %ctx, align 4
+  %next = add i32 %n, 1
+  %file = icmp eq i32 %dir, 0
+  %count = select i1 %file, i32 %next, i32 -1
+  store i32 %count, ptr %ctx, align 4
+  ret i32 1
+}
+
+define internal void @test_fs_extended() nounwind {
+entry:
+  %len = alloca i64, align 8
+  %count = alloca i32, align 4
+  %tiny = alloca i8, align 1
+  store i8 88, ptr %tiny, align 1
+  %env = call i32 @lml_fs_get_env(ptr @env, ptr %tiny, i32 1)
+  %first = load i8, ptr %tiny, align 1
+  %cleared = zext i8 %first to i32
+  %a = call ptr @lml_path_join(ptr @std_temp, ptr @leaf)
+  %b = call ptr @lml_path_join(ptr @std_temp, ptr @name)
+  %av = icmp ne ptr %a, null
+  %bv = icmp ne ptr %b, null
+  %ready = and i1 %av, %bv
+  br i1 %ready, label %run, label %fail
+run:
+  store i32 0, ptr %count, align 4
+  %missing = call i32 @lml_fs_list_dir(ptr %a, ptr @stop_first, ptr %count)
+  %negative = icmp slt i32 %missing, 0
+  %error = zext i1 %negative to i32
+  %w = call i32 @lml_fs_write_file_raw(ptr %a, ptr @d_fs_digits, i64 10)
+  %empty = call i32 @lml_fs_write_file_raw(ptr %b, ptr @leaf, i64 0)
+  %data = call ptr @lml_fs_read_file_alloc(ptr %a, ptr %len)
+  %n = load i64, ptr %len, align 8
+  %size = icmp eq i64 %n, 10
+  %full = zext i1 %size to i32
+  %same = call i32 @lml_str_eq(ptr %data, ptr @d_fs_digits)
+  call void @lml_free(ptr %data)
+  %zero = call ptr @lml_fs_read_file_alloc(ptr %b, ptr %len)
+  %z = load i64, ptr %len, align 8
+  %iszero = icmp eq i64 %z, 0
+  %zlen = zext i1 %iszero to i32
+  %nul = getelementptr i8, ptr @leaf, i64 1
+  %blank = call i32 @lml_str_eq(ptr %zero, ptr %nul)
+  call void @lml_free(ptr %zero)
+  %list = call i32 @lml_fs_list_dir(ptr @std_temp, ptr @stop_first, ptr %count)
+  %calls = load i32, ptr %count, align 4
+  %rb = call i32 @lml_fs_remove(ptr %b)
+  %ra = call i32 @lml_fs_remove(ptr %a)
+  %check0 = icmp eq i32 %env, 0
+  %check1 = icmp eq i32 %cleared, 0
+  %pass1 = and i1 %check0, %check1
+  %check2 = icmp eq i32 %error, 1
+  %pass2 = and i1 %pass1, %check2
+  %check3 = icmp eq i32 %w, 0
+  %pass3 = and i1 %pass2, %check3
+  %check4 = icmp eq i32 %empty, 0
+  %pass4 = and i1 %pass3, %check4
+  %check5 = icmp eq i32 %full, 1
+  %pass5 = and i1 %pass4, %check5
+  %check6 = icmp eq i32 %same, 1
+  %pass6 = and i1 %pass5, %check6
+  %check7 = icmp eq i32 %zlen, 1
+  %pass7 = and i1 %pass6, %check7
+  %check8 = icmp eq i32 %blank, 1
+  %pass8 = and i1 %pass7, %check8
+  %check9 = icmp eq i32 %list, 0
+  %pass9 = and i1 %pass8, %check9
+  %check10 = icmp eq i32 %calls, 1
+  %pass10 = and i1 %pass9, %check10
+  %check11 = icmp eq i32 %ra, 1
+  %pass11 = and i1 %pass10, %check11
+  %check12 = icmp eq i32 %rb, 1
+  %pass12 = and i1 %pass11, %check12
+  %ok = zext i1 %pass12 to i32
+  call void @lml_test_record(ptr @t_ext, i32 %ok)
+  br label %free
+fail:
+  call void @lml_test_record(ptr @t_ext, i32 0)
+  br label %free
+free:
+  call void @lml_free(ptr %b)
+  call void @lml_free(ptr %a)
+  ret void
+}
+
+define internal void @test_decimal() nounwind {
+entry:
+  %out = alloca i64, align 8
+  %buf = alloca %struct.LmlByteBuf, align 8
+  %p1 = call i32 @lml_parse_f64(ptr @maxdbl, ptr null, ptr %out)
+  %d1 = load i64, ptr %out, align 8
+  %max = icmp eq i64 %d1, 9218868437227405311
+  %a = zext i1 %max to i32
+  %p2 = call i32 @lml_parse_f64(ptr @tiny, ptr null, ptr %out)
+  %d2 = load i64, ptr %out, align 8
+  %sub = icmp eq i64 %d2, 1
+  %b = zext i1 %sub to i32
+  %p3 = call i32 @lml_parse_f32(ptr @midpoint, ptr null, ptr %out)
+  %single = load i32, ptr %out, align 4
+  call void @lml_buf_init(ptr %buf)
+  call void @lml_fmt_f64(ptr %buf, double 1.5e-1, i32 1)
+  %s1 = load ptr, ptr %buf, align 8
+  %f1 = call i32 @lml_str_eq(ptr %s1, ptr @fmt64)
+  call void @lml_buf_clear(ptr %buf)
+  %x = bitcast i32 1602228172 to float
+  call void @lml_fmt_f32(ptr %buf, float %x, i32 12)
+  %s2 = load ptr, ptr %buf, align 8
+  %f2 = call i32 @lml_str_eq(ptr %s2, ptr @fmt32)
+  call void @lml_buf_free(ptr %buf)
+  %check0 = icmp eq i32 %p1, 1
+  %check1 = icmp eq i32 %a, 1
+  %pass1 = and i1 %check0, %check1
+  %check2 = icmp eq i32 %p2, 1
+  %pass2 = and i1 %pass1, %check2
+  %check3 = icmp eq i32 %b, 1
+  %pass3 = and i1 %pass2, %check3
+  %check4 = icmp eq i32 %p3, 1
+  %pass4 = and i1 %pass3, %check4
+  %check5 = icmp eq i32 %single, 1065353217
+  %pass5 = and i1 %pass4, %check5
+  %check6 = icmp eq i32 %f1, 1
+  %pass6 = and i1 %pass5, %check6
+  %check7 = icmp eq i32 %f2, 1
+  %pass7 = and i1 %pass6, %check7
+  %ok = zext i1 %pass7 to i32
+  call void @lml_test_record(ptr @t_num, i32 %ok)
+  ret void
+}
+
+@pair = private constant [4 x i16] [i16 97, i16 55357, i16 56832, i16 0]
+@upper = private constant [2 x i16] [i16 937, i16 0]
+@lower = private constant [2 x i16] [i16 969, i16 0]
+
+define internal void @test_unicode() nounwind {
+entry:
+  %out = alloca [4 x i16], align 2
+  %n = call i32 @lml_str_copy(ptr %out, i32 5, ptr @utf)
+  %terminator = getelementptr i8, ptr %out, i64 1
+  %tail = load i8, ptr %terminator, align 1
+  %t = zext i8 %tail to i32
+  %m = call i32 @lml_wstr_copy(ptr %out, i32 3, ptr @pair)
+  %wide_end = getelementptr i16, ptr %out, i64 1
+  %end = load i16, ptr %wide_end, align 2
+  %w = zext i16 %end to i32
+  %to8 = call i32 @lml_utf16_to_utf8_buf(ptr @pair, i32 3, ptr %out, i32 5)
+  %to16 = call i32 @lml_utf8_to_utf16_buf(ptr @utf, i32 5, ptr %out, i32 3)
+  %cut8 = icmp eq i32 %to8, 1
+  %cut16 = icmp eq i32 %to16, 1
+  %codec = and i1 %cut8, %cut16
+  %eq = call i32 @lml_wstr_eq_icase(ptr @upper, ptr @lower)
+  %find = call i32 @lml_wstr_find_icase(ptr @upper, ptr @lower)
+  %len = call i32 @lml_wstr_tolower_buf(ptr @upper, i32 1, ptr %out, i32 1)
+  %ch = load i16, ptr %out, align 2
+  %omega = zext i16 %ch to i32
+  %check0 = icmp eq i32 %n, 1
+  %check1 = icmp eq i32 %t, 0
+  %pass1 = and i1 %check0, %check1
+  %check2 = icmp eq i32 %m, 1
+  %pass2 = and i1 %pass1, %check2
+  %check3 = icmp eq i32 %w, 0
+  %pass3 = and i1 %pass2, %check3
+  %check4 = icmp eq i32 %eq, 1
+  %pass4 = and i1 %pass3, %check4
+  %check5 = icmp eq i32 %find, 0
+  %pass5 = and i1 %pass4, %check5
+  %check6 = icmp eq i32 %len, 1
+  %pass6 = and i1 %pass5, %check6
+  %check7 = icmp eq i32 %omega, 969
+  %pass7 = and i1 %pass6, %check7
+  %valid = and i1 %pass7, %codec
+  %ok = zext i1 %valid to i32
+  call void @lml_test_record(ptr @t_utf, i32 %ok)
+  ret void
+}
+
+; 62 -> 126 -> 188 bytes, crossing both 64 and 128 byte capacities.
+define internal void @test_json_alias() nounwind {
+entry:
+  %buf = alloca %struct.LmlByteBuf, align 8
+  %cur = alloca %struct.LmlJsonCursor, align 8
+  call void @lml_buf_init(ptr %buf)
+  %push = call i32 @lml_buf_push_cstr(ptr %buf, ptr @payload)
+  %filled = icmp ne i32 %push, 0
+  br i1 %filled, label %encode, label %fail
+encode:
+  %data = load ptr, ptr %buf, align 8
+  %escape = call i32 @lml_json_append_escaped_string(ptr %buf, ptr %data, i32 62)
+  %escaped = icmp ne i32 %escape, 0
+  br i1 %escaped, label %parse, label %fail
+parse:
+  %base = load ptr, ptr %buf, align 8
+  %quoted = getelementptr i8, ptr %base, i64 62
+  call void @lml_json_init(ptr %cur, ptr %quoted, i32 64)
+  %rc = call i32 @lml_json_parse_string(ptr %cur, ptr %buf)
+  %final = load ptr, ptr %buf, align 8
+  %expected = getelementptr i8, ptr %final, i64 62
+  %actual = load ptr, ptr %cur, align 8
+  %rebased = icmp eq ptr %actual, %expected
+  %lenp = getelementptr %struct.LmlByteBuf, ptr %buf, i64 0, i32 1
+  %len = load i32, ptr %lenp, align 4
+  %full = icmp eq i32 %len, 188
+  %valid = and i1 %rebased, %full
+  br i1 %valid, label %compare, label %fail
+compare:
+  %tail = getelementptr i8, ptr %final, i64 126
+  %eq = call i32 @lml_str_eq(ptr %tail, ptr @payload)
+  %good = and i32 %eq, %rc
+  br label %done
+fail:
+  br label %done
+done:
+  %ok = phi i32 [ 0, %fail ], [ %good, %compare ]
+  call void @lml_buf_free(ptr %buf)
+  call void @lml_test_record(ptr @t_alias, i32 %ok)
   ret void
 }
 
@@ -884,10 +1335,24 @@ define dso_local i32 @std_test_run() nounwind {
 entry:
   call void @lml_test_reset()
   call void @test_core()
+  call void @test_decimal()
+  call void @test_unicode()
   call void @test_json()
-  call void @test_fs()
+  call void @test_json_alias()
+  call void @test_cli()
+  call void @test_path()
   call void @test_math_compress_all()
+  %created = call i1 @setup_temp()
+  br i1 %created, label %run, label %finish
+run:
+  call void @test_fs()
+  call void @test_fs_extended()
   call void @test_std_platform_extra()
+  %removed = call i32 @lml_fs_remove(ptr @std_temp)
+  br label %finish
+finish:
+  %ok = phi i32 [ 0, %entry ], [ %removed, %run ]
+  call void @lml_test_record(ptr @t_temp, i32 %ok)
   %rc = call i32 @lml_test_finish()
   ret i32 %rc
 }

@@ -126,26 +126,66 @@ declare i32 @lml_json_skip_value(ptr, i32)
 @j_pre = private unnamed_addr constant [5 x i8] c"PRE:\00", align 1
 @j_abc = private unnamed_addr constant [4 x i8] c"abc\00", align 1
 
-define internal i1 @mc_ulp64_le(double %got, i64 %exp_bits, i64 %max_ulp) nounwind {
+define internal i1 @mc_ulp64_le(double %got, i64 %exp_bits, i64 %max_ulp) nounwind memory(none) {
 entry:
-  %is_nan = fcmp uno double %got, %got
-  br i1 %is_nan, label %ret_f, label %cmp
-cmp:
-  %gb = bitcast double %got to i64
-  %gn = icmp slt i64 %gb, 0
-  %en = icmp slt i64 %exp_bits, 0
-  %g_flip = sub i64 -9223372036854775808, %gb
-  %e_flip = sub i64 -9223372036854775808, %exp_bits
-  %go = select i1 %gn, i64 %g_flip, i64 %gb
-  %eo = select i1 %en, i64 %e_flip, i64 %exp_bits
-  %d1 = sub i64 %go, %eo
-  %d2 = sub i64 %eo, %go
-  %ge = icmp sge i64 %go, %eo
-  %dist = select i1 %ge, i64 %d1, i64 %d2
-  %ok = icmp ule i64 %dist, %max_ulp
+  %bits = bitcast double %got to i64
+  %g = and i64 %bits, 9223372036854775807
+  %e = and i64 %exp_bits, 9223372036854775807
+  %gnan = icmp ugt i64 %g, 9218868437227405312
+  %enan = icmp ugt i64 %e, 9218868437227405312
+  %both_nan = and i1 %gnan, %enan
+  %equal = icmp eq i64 %bits, %exp_bits
+  %exact = or i1 %equal, %both_nan
+  ; Only nonzero finite values of the same sign admit a ULP tolerance.
+  %gm = sub i64 %g, 1
+  %em = sub i64 %e, 1
+  %gf = icmp ult i64 %gm, 9218868437227405311
+  %ef = icmp ult i64 %em, 9218868437227405311
+  %finite = and i1 %gf, %ef
+  %xor = xor i64 %bits, %exp_bits
+  %same_sign = icmp sge i64 %xor, 0
+  %compare = and i1 %finite, %same_sign
+  br i1 %compare, label %distance, label %special
+special:
+  ret i1 %exact
+distance:
+  %ge = icmp uge i64 %g, %e
+  %a = sub i64 %g, %e
+  %b = sub i64 %e, %g
+  %diff = select i1 %ge, i64 %a, i64 %b
+  %ok = icmp ule i64 %diff, %max_ulp
   ret i1 %ok
-ret_f:
-  ret i1 false
+}
+
+define internal i1 @mc_ulp32_le(float %got, i32 %exp_bits, i32 %max_ulp) nounwind memory(none) {
+entry:
+  %bits = bitcast float %got to i32
+  %g = and i32 %bits, 2147483647
+  %e = and i32 %exp_bits, 2147483647
+  %gnan = icmp ugt i32 %g, 2139095040
+  %enan = icmp ugt i32 %e, 2139095040
+  %both_nan = and i1 %gnan, %enan
+  %equal = icmp eq i32 %bits, %exp_bits
+  %exact = or i1 %equal, %both_nan
+  ; Only nonzero finite values of the same sign admit a ULP tolerance.
+  %gm = sub i32 %g, 1
+  %em = sub i32 %e, 1
+  %gf = icmp ult i32 %gm, 2139095039
+  %ef = icmp ult i32 %em, 2139095039
+  %finite = and i1 %gf, %ef
+  %xor = xor i32 %bits, %exp_bits
+  %same_sign = icmp sge i32 %xor, 0
+  %compare = and i1 %finite, %same_sign
+  br i1 %compare, label %distance, label %special
+special:
+  ret i1 %exact
+distance:
+  %ge = icmp uge i32 %g, %e
+  %a = sub i32 %g, %e
+  %b = sub i32 %e, %g
+  %diff = select i1 %ge, i32 %a, i32 %b
+  %ok = icmp ule i32 %diff, %max_ulp
+  ret i1 %ok
 }
 
 define internal i1 @near_d(double %a, double %b, double %tol) nounwind {
@@ -217,11 +257,13 @@ entry:
   call void @lml_arena_init(ptr %ar, i64 4096)
   %p1 = call ptr @lml_arena_alloc_zero(ptr %ar, i64 33, i64 64)
   %p2 = call ptr @lml_arena_alloc(ptr %ar, i64 128, i64 64)
-  %i1 = ptrtoint ptr %p1 to i64
-  %i2 = ptrtoint ptr %p2 to i64
+  %i1 = ptrtoaddr ptr %p1 to i64
+  %i2 = ptrtoaddr ptr %p2 to i64
   %m1 = and i64 %i1, 63
   %m2 = and i64 %i2, 63
-  %ok_a1 = icmp ne ptr %p1, null
+  %first = icmp ne ptr %p1, null
+  %second = icmp ne ptr %p2, null
+  %ok_a1 = and i1 %first, %second
   %ok_a2 = icmp eq i64 %m1, 0
   %ok_a3 = icmp eq i64 %m2, 0
   call void @lml_arena_reset(ptr %ar)
@@ -293,10 +335,10 @@ entry:
   %sr_lin = call float @lml_srgb_to_linear(float 0.5)
   %sr_rt = call float @lml_linear_to_srgb(float %sr_lin)
 
-  %f0 = call i1 @near_f(float %sf, float 1.0, float 0x3EE4F8B580000000)
-  %f1 = call i1 @near_f(float %cf, float 1.0, float 0x3EB0C6F7A0000000)
-  %f2 = call i1 @near_f(float %ef, float 0x4005BF0A80000000, float 0x3EE4F8B580000000)
-  %f3 = call i1 @near_f(float %lf, float 1.0, float 0x3EE4F8B580000000)
+  %f0 = call i1 @mc_ulp32_le(float %sf, i32 1065353216, i32 1)
+  %f1 = call i1 @mc_ulp32_le(float %cf, i32 1065353216, i32 1)
+  %f2 = call i1 @mc_ulp32_le(float %ef, i32 1076754516, i32 1)
+  %f3 = call i1 @mc_ulp32_le(float %lf, i32 1065353216, i32 1)
   %f4 = fcmp oeq float %fe_neg, 0.0
   %f5 = fcmp oeq float %fe_pos, 0x7FF0000000000000
   %f6 = fcmp uno float %fe_nan, %fe_nan
@@ -338,6 +380,12 @@ entry:
   %gz_len = alloca i64, align 8
 
   %cok = call i32 @lml_zlib_compress(ptr @s_payload, i64 64, ptr %zbuf, i64 256, ptr %zlen)
+  %compressed = icmp ne i32 %cok, 0
+  br i1 %compressed, label %inflate, label %failed
+failed:
+  call void @lml_test_record(ptr @t_comp_z, i32 0)
+  ret void
+inflate:
   %zl = load i64, ptr %zlen, align 8
   %dok = call i32 @lml_zlib_decompress(ptr %zbuf, i64 %zl, ptr %obuf, i64 256, ptr %olen)
   %ol = load i64, ptr %olen, align 8
@@ -366,7 +414,7 @@ chk_gz:
   call void @lml_free(ptr %gp)
   br label %gz_done
 gz_done:
-  %gz_pass = phi i1 [ false, %entry ], [ %gh_ok, %chk_gz ]
+  %gz_pass = phi i1 [ false, %inflate ], [ %gh_ok, %chk_gz ]
   ; Capped gzip with max_out=3 must reject 5-byte "hello"
   %gcap_rej = call i32 @lml_gzip_decompress_capped(ptr @g_gz_hello, i64 25, i64 3, ptr %gz_ptr, ptr %gz_len)
 
@@ -406,7 +454,8 @@ entry:
   %m1 = fcmp oeq double %l2_sub, -1074.0
   %m2 = fcmp oeq double %l2_min, -1022.0
   %m3 = fcmp oeq double %l2_max, 1023.0
-  ; expm1, log1p, cbrt, sinh, cosh, tanh ULP bounds
+  ; MPFR reference procedure: import exact binary64 inputs, evaluate with
+  ; MPFR_RNDN at 256 bits, round to binary64 and reinterpret as signed i64.
   %em_n = call double @lml_expm1(double 0xBFD62E42FEFA39EF)
   %em_p = call double @lml_expm1(double 0x3FD62E42FEFA39EF)
   %lp_n = call double @lml_log1p(double 0xBFD47AE147AE147B)
@@ -420,9 +469,9 @@ entry:
   %m6 = call i1 @mc_ulp64_le(double %lp_n, i64 -4622752939317367347, i64 2)
   %m7 = call i1 @mc_ulp64_le(double %lp_p, i64 4599988492543233813, i64 2)
   %m8 = call i1 @mc_ulp64_le(double %cb_x, i64 5093275358999595409, i64 1)
-  %m9 = call i1 @mc_ulp64_le(double %th_x, i64 4597459041311750880, i64 2)
-  %m10 = call i1 @mc_ulp64_le(double %sh_x, i64 4588907334190029691, i64 2)
-  %m11 = call i1 @mc_ulp64_le(double %ch_x, i64 9217315931308993971, i64 2)
+  %m9 = call i1 @mc_ulp64_le(double %th_x, i64 4597459041311750879, i64 2)
+  %m10 = call i1 @mc_ulp64_le(double %sh_x, i64 4588907334190029692, i64 2)
+  %m11 = call i1 @mc_ulp64_le(double %ch_x, i64 9217315931308993972, i64 2)
   ; L5: srgb_to_linear(1.0f) == 1.0f exact & tanh(NaN) == NaN
   %sr1 = call float @lml_srgb_to_linear(float 1.0)
   %m12 = fcmp oeq float %sr1, 1.0
@@ -674,8 +723,168 @@ define dso_local void @test_math_compress_all() nounwind {
 entry:
   call void @test_core_ext()
   call void @test_math()
+  call void @test_math_edges()
+  call void @test_stream_edges()
   call void @test_compress()
   call void @test_std2_math_comp_json()
   call void @test_inflate_11bit_subtbl()
+  ret void
+}
+
+declare double @lml_hypot(double, double)
+declare float @lml_lerpf(float, float, float)
+declare float @lml_erfinvf(float)
+declare float @lml_atan2f(float, float)
+declare <4 x float> @lml_fast_log4f(<4 x float>)
+declare float @lml_diff_of_products(float, float, float, float)
+declare float @lml_sum_of_products(float, float, float, float)
+declare i32 @lml_quadratic(float, float, float, ptr, ptr)
+
+@t_limits = private constant [22 x i8] c"math/hypot_pow_limits\00"
+@t_mono = private constant [21 x i8] c"math/adjacent_inputs\00"
+@t_scalar = private constant [17 x i8] c"math/float_edges\00"
+@t_simd = private constant [22 x i8] c"math/fast_mixed_lanes\00"
+@t_streams = private constant [30 x i8] c"compress/distance_and_overlap\00"
+
+define internal void @test_math_edges() nounwind {
+entry:
+  %lo = alloca float, align 4
+  %hi = alloca float, align 4
+  %h0 = call double @lml_hypot(double 0x7FEFFFFFFFFFFFFF, double 0x7E50000000000000)
+  %h1 = call double @lml_hypot(double 0x7FE6A09E667F3BCC, double 0x7FE6A09E667F3BCC)
+  %p0 = call double @lml_pow(double 0x3FF57E53701166F2, double 0x40A2C97A3BD74F5B)
+  %p1 = call double @lml_pow(double 0x3FF789B475A1F974, double 0xC09E291DB33005C3)
+  %oh0 = call i1 @mc_ulp64_le(double %h0, i64 9218868437227405312, i64 1)
+  %oh1 = call i1 @mc_ulp64_le(double %h1, i64 9218868437227405311, i64 0)
+  %op0 = call i1 @mc_ulp64_le(double %p0, i64 9218868437227405311, i64 0)
+  %op1 = call i1 @mc_ulp64_le(double %p1, i64 1, i64 0)
+  %limits_1 = and i1 %oh0, %oh1
+  %limits_2 = and i1 %limits_1, %op0
+  %limits_3 = and i1 %limits_2, %op1
+  %limits_i = zext i1 %limits_3 to i32
+  call void @lml_test_record(ptr @t_limits, i32 %limits_i)
+  %cbrt0 = call double @lml_cbrt(double 0x0018B9542E8CC39E)
+  %cbrt1 = call double @lml_cbrt(double 0x0018B9542E8CC39F)
+  %cbrt = fcmp ole double %cbrt0, %cbrt1
+  %log1p0 = call double @lml_log1p(double 0x3FE66782B456B001)
+  %log1p1 = call double @lml_log1p(double 0x3FE66782B456B002)
+  %log1p = fcmp ole double %log1p0, %log1p1
+  %tanh0 = call double @lml_tanh(double 0x3FE66EA700A94CEA)
+  %tanh1 = call double @lml_tanh(double 0x3FE66EA700A94CEB)
+  %tanh = fcmp ole double %tanh0, %tanh1
+  %mono_1 = and i1 %cbrt, %log1p
+  %mono_2 = and i1 %mono_1, %tanh
+  %mono_i = zext i1 %mono_2 to i32
+  call void @lml_test_record(ptr @t_mono, i32 %mono_i)
+
+  %lerp = call float @lml_lerpf(float 0.25390625, float 0x47EFFFFFE0000000, float 0x47EFFFFFE0000000)
+  %erf = call float @lml_erfinvf(float 0x3FEFFE94C0000000)
+  %atan = call float @lml_atan2f(float 176.0, float 171.0)
+  ; The exact product (31 * 2^50) * (1082401 * 2^53) is the overflow midpoint.
+  %diff = call float @lml_diff_of_products(float 0x435F000000000000, float 0x4480842100000000, float 1.0, float 1.0)
+  %sum = call float @lml_sum_of_products(float 0x435F000000000000, float 0x4480842100000000, float -1.0, float 1.0)
+  store float 2.0, ptr %lo, align 4
+  store float 3.0, ptr %hi, align 4
+  %rc = call i32 @lml_quadratic(float 1.0, float 0x7FF0000000000000, float 1.0, ptr %lo, ptr %hi)
+  %l = load float, ptr %lo, align 4
+  %h = load float, ptr %hi, align 4
+  %reject = icmp eq i32 %rc, 0
+  %same_l = fcmp oeq float %l, 2.0
+  %same_h = fcmp oeq float %h, 3.0
+  %ok_lerp = call i1 @mc_ulp32_le(float %lerp, i32 2139095039, i32 0)
+  %ok_erf = call i1 @mc_ulp32_le(float %erf, i32 1076490432, i32 1)
+  %ok_atan = call i1 @mc_ulp32_le(float %atan, i32 1061994525, i32 1)
+  %ok_diff = call i1 @mc_ulp32_le(float %diff, i32 2139095039, i32 0)
+  %ok_sum = call i1 @mc_ulp32_le(float %sum, i32 2139095039, i32 0)
+  %scalar_1 = and i1 %reject, %same_l
+  %scalar_2 = and i1 %scalar_1, %same_h
+  %scalar_3 = and i1 %scalar_2, %ok_lerp
+  %scalar_4 = and i1 %scalar_3, %ok_erf
+  %scalar_5 = and i1 %scalar_4, %ok_atan
+  %scalar_6 = and i1 %scalar_5, %ok_diff
+  %scalar_7 = and i1 %scalar_6, %ok_sum
+  %scalar_i = zext i1 %scalar_7 to i32
+  call void @lml_test_record(ptr @t_scalar, i32 %scalar_i)
+
+  %logv = call <4 x float> @lml_fast_log4f(<4 x float> <float 0x36A0000000000000, float 0x0000000000000000, float 0x7FF0000000000000, float 0xBFF0000000000000>)
+  %log0_v = extractelement <4 x float> %logv, i32 0
+  %log0_ok = call i1 @mc_ulp32_le(float %log0_v, i32 -1026650416, i32 0)
+  %log1_v = extractelement <4 x float> %logv, i32 1
+  %log1_ok = call i1 @mc_ulp32_le(float %log1_v, i32 -8388608, i32 0)
+  %log2_v = extractelement <4 x float> %logv, i32 2
+  %log2_ok = call i1 @mc_ulp32_le(float %log2_v, i32 2139095040, i32 0)
+  %log3_v = extractelement <4 x float> %logv, i32 3
+  %log3_ok = call i1 @mc_ulp32_le(float %log3_v, i32 2143289344, i32 0)
+
+  %expv = call <4 x float> @lml_fast_exp4f(<4 x float> <float 0x40562E42E0000000, float 0xC056800000000000, float 0xFFF0000000000000, float 0x7FF8000000000000>)
+  %exp0_v = extractelement <4 x float> %expv, i32 0
+  %exp0_ok = call i1 @mc_ulp32_le(float %exp0_v, i32 2139094916, i32 64)
+  %exp1_v = extractelement <4 x float> %expv, i32 1
+  %exp1_ok = call i1 @mc_ulp32_le(float %exp1_v, i32 584744, i32 2)
+  %exp2_v = extractelement <4 x float> %expv, i32 2
+  %exp2_ok = call i1 @mc_ulp32_le(float %exp2_v, i32 0, i32 0)
+  %exp3_v = extractelement <4 x float> %expv, i32 3
+  %exp3_ok = call i1 @mc_ulp32_le(float %exp3_v, i32 2143289344, i32 0)
+  %simd_1 = and i1 %log0_ok, %log1_ok
+  %simd_2 = and i1 %simd_1, %log2_ok
+  %simd_3 = and i1 %simd_2, %log3_ok
+  %simd_4 = and i1 %simd_3, %exp0_ok
+  %simd_5 = and i1 %simd_4, %exp1_ok
+  %simd_6 = and i1 %simd_5, %exp2_ok
+  %simd_7 = and i1 %simd_6, %exp3_ok
+  %simd_i = zext i1 %simd_7 to i32
+  call void @lml_test_record(ptr @t_simd, i32 %simd_i)
+  ret void
+}
+
+; Member two starts with length 3, distance 1. Its CRC and size describe AAA.
+@cross_member = private constant [42 x i8] c"\1F\8B\08\00\00\00\00\00\00\FFs\04\00\8B\9E\D9\D3\01\00\00\00\1F\8B\08\00\00\00\00\00\00\03\03\02\00\A71\A0f\03\00\00\00"
+; A literal and a distance-1 run produce 259 bytes, then distance 257.
+@window512 = private constant [13 x i8] c"\18\19s\1C\05\C0\00\00\00.\D9B\87"
+; HDIST=32, only distance 0 has a code. Literal A followed by EOB.
+@dist32 = private constant [46 x i8] c"\05\DF\01\04\00\00\00\00\10\00\00\00\00\00\00\00\00\01\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\80\01\00\00\00\02"
+
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
+define internal void @test_stream_edges() nounwind {
+entry:
+  %buf = alloca [512 x i8], align 8
+  %src = alloca [13 x i8], align 1
+  %out = alloca ptr, align 8
+  %len = alloca i64, align 8
+  %g = call i32 @lml_gzip_decompress(ptr @cross_member, i64 42, ptr %out, ptr %len)
+  %gp = load ptr, ptr %out, align 8
+  call void @lml_free(ptr %gp)
+  %bad_ref = icmp eq i32 %g, 0
+  %large = call i32 @lml_zlib_decompress(ptr @window512, i64 13, ptr %buf, i64 512, ptr %len)
+  %n = load i64, ptr %len, align 8
+  %accepted = icmp eq i32 %large, 1
+  %complete = icmp eq i64 %n, 262
+  call void @llvm.memcpy.p0.p0.i64(ptr %src, ptr @window512, i64 13, i1 false)
+  ; Change only CMF and FCHECK to advertise 256 bytes (08 1D).
+  store i8 8, ptr %src, align 1
+  %flg = getelementptr i8, ptr %src, i64 1
+  store i8 29, ptr %flg, align 1
+  %small = call i32 @lml_zlib_decompress(ptr %src, i64 13, ptr %buf, i64 512, ptr %len)
+  %limited = icmp eq i32 %small, 0
+  %hd = call i32 @lml_inflate_raw(ptr @dist32, i64 46, ptr %buf, i64 512, ptr %len)
+  %count = load i64, ptr %len, align 8
+  %byte = load i8, ptr %buf, align 1
+  %valid = icmp eq i32 %hd, 1
+  %one = icmp eq i64 %count, 1
+  %literal = icmp eq i8 %byte, 65
+  %alias = call i32 @lml_zlib_compress(ptr %buf, i64 1, ptr %buf, i64 512, ptr %len)
+  %first = load i8, ptr %buf, align 1
+  %reject = icmp eq i32 %alias, 0
+  %preserved = icmp eq i8 %first, 65
+  %streams_1 = and i1 %bad_ref, %accepted
+  %streams_2 = and i1 %streams_1, %complete
+  %streams_3 = and i1 %streams_2, %limited
+  %streams_4 = and i1 %streams_3, %valid
+  %streams_5 = and i1 %streams_4, %one
+  %streams_6 = and i1 %streams_5, %literal
+  %streams_7 = and i1 %streams_6, %reject
+  %streams_8 = and i1 %streams_7, %preserved
+  %streams_i = zext i1 %streams_8 to i32
+  call void @lml_test_record(ptr @t_streams, i32 %streams_i)
   ret void
 }

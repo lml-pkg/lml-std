@@ -46,3 +46,20 @@ entry:
   call void @lml_exit(i32 %rc)
   unreachable
 }
+
+declare i32 @getpid()
+declare i32 @mkdir(ptr, i16 zeroext)
+
+define i64 @std_temp_seed() nounwind {
+entry:
+  %pid = call i32 @getpid()
+  %seed = zext i32 %pid to i64
+  ret i64 %seed
+}
+
+define i1 @std_mkdir_exclusive(ptr %path) nounwind {
+entry:
+  %rc = call i32 @mkdir(ptr %path, i16 zeroext 448)
+  %ok = icmp eq i32 %rc, 0
+  ret i1 %ok
+}

@@ -1,6 +1,6 @@
 ; lml/core (macOS arch-independent backend) -- libSystem runtime:
 ; startup argc/argv/envp storage, calloc/realloc/free heap allocators,
-; stdout/stderr write (EINTR-safe), _exit, and ASCII/Latin-1 UTF-16 case folding.
+; stdout/stderr write (EINTR-safe) and _exit.
 
 declare ptr @malloc(i64)
 declare ptr @calloc(i64, i64)
@@ -136,51 +136,4 @@ define dso_local void @lml_exit(i32 %code) nounwind {
 entry:
   call void @_exit(i32 %code)
   unreachable
-}
-
-; ============================================================================
-; UTF-16 Case Folding (ASCII + Latin-1 Supplement)
-; ============================================================================
-
-define dso_local i32 @lml_wstr_tolower_buf(ptr %src, i32 %len, ptr %dst, i32 %cap) nounwind {
-entry:
-  %bad1 = icmp sle i32 %len, 0
-  %bad2 = icmp sle i32 %cap, 0
-  %bad3 = icmp eq ptr %src, null
-  %bad4 = icmp eq ptr %dst, null
-  %ba = or i1 %bad1, %bad2
-  %bb = or i1 %bad3, %bad4
-  %bad = or i1 %ba, %bb
-  br i1 %bad, label %ret0, label %calc
-calc:
-  %lt = icmp slt i32 %len, %cap
-  %cnt = select i1 %lt, i32 %len, i32 %cap
-  br label %loop
-loop:
-  %i = phi i32 [ 0, %calc ], [ %i1, %store_u ]
-  %i64 = zext i32 %i to i64
-  %sp = getelementptr i16, ptr %src, i64 %i64
-  %u = load i16, ptr %sp, align 2
-  %a1 = icmp uge i16 %u, 65
-  %a2 = icmp ule i16 %u, 90
-  %is_ascii = and i1 %a1, %a2
-  %l1 = icmp uge i16 %u, 192
-  %l2 = icmp ule i16 %u, 222
-  %l3 = icmp ne i16 %u, 215
-  %la = and i1 %l1, %l2
-  %is_lat = and i1 %la, %l3
-  %fold = or i1 %is_ascii, %is_lat
-  %lo = add i16 %u, 32
-  %out_u = select i1 %fold, i16 %lo, i16 %u
-  br label %store_u
-store_u:
-  %dp = getelementptr i16, ptr %dst, i64 %i64
-  store i16 %out_u, ptr %dp, align 2
-  %i1 = add i32 %i, 1
-  %more = icmp slt i32 %i1, %cnt
-  br i1 %more, label %loop, label %done
-done:
-  ret i32 %cnt
-ret0:
-  ret i32 0
 }
