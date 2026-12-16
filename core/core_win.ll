@@ -71,7 +71,7 @@ done:
 ; Standard Output / Error & Process Exit
 ; ============================================================================
 
-define internal void @lml_win_write_std(i32 %std_id, ptr %buf, i32 %len) minsize optsize nounwind {
+define internal void @lml_win_write_std(i32 %std_id, ptr %buf, i32 %len) nounwind {
 entry:
   %wr = alloca i32, align 4
   %bad1 = icmp sle i32 %len, 0
@@ -107,19 +107,19 @@ done:
   ret void
 }
 
-define dso_local void @lml_stdout_write(ptr %buf, i32 %len) minsize optsize nounwind {
+define dso_local void @lml_stdout_write(ptr %buf, i32 %len) nounwind {
 entry:
   call void @lml_win_write_std(i32 -11, ptr %buf, i32 %len)
   ret void
 }
 
-define dso_local void @lml_stderr_write(ptr %buf, i32 %len) minsize optsize nounwind {
+define dso_local void @lml_stderr_write(ptr %buf, i32 %len) nounwind {
 entry:
   call void @lml_win_write_std(i32 -12, ptr %buf, i32 %len)
   ret void
 }
 
-define dso_local void @lml_exit(i32 %code) minsize optsize nounwind {
+define dso_local void @lml_exit(i32 %code) nounwind {
 entry:
   call void @ExitProcess(i32 %code)
   unreachable
@@ -129,7 +129,7 @@ entry:
 ; Unicode Case Folding (LCMapStringW)
 ; ============================================================================
 
-define dso_local i32 @lml_wstr_tolower_buf(ptr %src, i32 %len, ptr %dst, i32 %cap) minsize optsize nounwind {
+define dso_local i32 @lml_wstr_tolower_buf(ptr %src, i32 %len, ptr %dst, i32 %cap) nounwind {
 entry:
   %bad1 = icmp sle i32 %len, 0
   %bad2 = icmp sle i32 %cap, 0

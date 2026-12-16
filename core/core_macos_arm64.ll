@@ -8,18 +8,18 @@ declare ptr @readdir(ptr)
 @s_arch_name = private unnamed_addr constant [8 x i8] c"aarch64\00", align 1
 @s_macos_triple = private unnamed_addr constant [20 x i8] c"arm64-apple-macos11\00", align 1
 
-define dso_local ptr @lml_arch_name() minsize optsize nounwind memory(none) {
+define dso_local ptr @lml_arch_name() nounwind memory(none) {
 entry:
   ret ptr @s_arch_name
 }
 
-define dso_local ptr @lml_arch_macos_triple() minsize optsize nounwind memory(none) {
+define dso_local ptr @lml_arch_macos_triple() nounwind memory(none) {
 entry:
   ret ptr @s_macos_triple
 }
 
 ; Arch-uniform 64-bit inode stat/fstat (st_mode u16 @ 4, st_size i64 @ 96).
-define dso_local i32 @lml_macos_stat(ptr %path, ptr %st64) minsize optsize nounwind {
+define dso_local i32 @lml_macos_stat(ptr %path, ptr %st64) nounwind {
 entry:
   %r = call i32 @stat(ptr %path, ptr %st64)
   ret i32 %r

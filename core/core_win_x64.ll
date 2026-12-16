@@ -26,12 +26,12 @@ module asm "  popq %rax"
 module asm "  popq %rcx"
 module asm "  retq"
 
-define dso_local ptr @lml_arch_name() minsize optsize nounwind memory(none) {
+define dso_local ptr @lml_arch_name() nounwind memory(none) {
 entry:
   ret ptr @s_arch_name
 }
 
-define dso_local ptr @lml_arch_win_triple() minsize optsize nounwind memory(none) {
+define dso_local ptr @lml_arch_win_triple() nounwind memory(none) {
 entry:
   ret ptr @s_win_triple
 }

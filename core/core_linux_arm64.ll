@@ -21,17 +21,17 @@
   i64 113, i64 101
 ], align 8
 
-define dso_local ptr @lml_arch_name() minsize optsize nounwind memory(none) {
+define dso_local ptr @lml_arch_name() nounwind memory(none) {
 entry:
   ret ptr @s_arch_arm64
 }
 
-define dso_local ptr @lml_arch_linux_triple() minsize optsize nounwind memory(none) {
+define dso_local ptr @lml_arch_linux_triple() nounwind memory(none) {
 entry:
   ret ptr @s_triple_larm64
 }
 
-define dso_local i32 @lml_sys_o_directory() minsize optsize nounwind memory(none) {
+define dso_local i32 @lml_sys_o_directory() nounwind memory(none) {
 entry:
   ret i32 16384 ; 040000 on aarch64
 }
@@ -42,7 +42,7 @@ entry:
   ret void
 }
 
-define dso_local i64 @lml_sys1(i32 %id, i64 %a1) minsize optsize nounwind {
+define dso_local i64 @lml_sys1(i32 %id, i64 %a1) nounwind {
 entry:
   %ok = icmp ult i32 %id, 30
   br i1 %ok, label %do_sys, label %enosys
@@ -56,7 +56,7 @@ enosys:
   ret i64 -38
 }
 
-define dso_local i64 @lml_sys2(i32 %id, i64 %a1, i64 %a2) minsize optsize nounwind {
+define dso_local i64 @lml_sys2(i32 %id, i64 %a1, i64 %a2) nounwind {
 entry:
   %ok = icmp ult i32 %id, 30
   br i1 %ok, label %do_sys, label %enosys
@@ -70,7 +70,7 @@ enosys:
   ret i64 -38
 }
 
-define dso_local i64 @lml_sys3(i32 %id, i64 %a1, i64 %a2, i64 %a3) minsize optsize nounwind {
+define dso_local i64 @lml_sys3(i32 %id, i64 %a1, i64 %a2, i64 %a3) nounwind {
 entry:
   %ok = icmp ult i32 %id, 30
   br i1 %ok, label %do_sys, label %enosys
@@ -84,7 +84,7 @@ enosys:
   ret i64 -38
 }
 
-define dso_local i64 @lml_sys4(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4) minsize optsize nounwind {
+define dso_local i64 @lml_sys4(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4) nounwind {
 entry:
   %ok = icmp ult i32 %id, 30
   br i1 %ok, label %do_sys, label %enosys
@@ -98,7 +98,7 @@ enosys:
   ret i64 -38
 }
 
-define dso_local i64 @lml_sys5(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5) minsize optsize nounwind {
+define dso_local i64 @lml_sys5(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5) nounwind {
 entry:
   %ok = icmp ult i32 %id, 30
   br i1 %ok, label %do_sys, label %enosys
@@ -112,7 +112,7 @@ enosys:
   ret i64 -38
 }
 
-define dso_local i64 @lml_sys6(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5, i64 %a6) minsize optsize nounwind {
+define dso_local i64 @lml_sys6(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5, i64 %a6) nounwind {
 entry:
   %ok = icmp ult i32 %id, 30
   br i1 %ok, label %do_sys, label %enosys

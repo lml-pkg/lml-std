@@ -1399,7 +1399,7 @@ done:
 ; UTF-16 String Helpers (NUL-terminated i16*, surrogate-safe copy)
 ; ============================================================================
 
-define dso_local i32 @lml_wstr_len(ptr captures(address_is_null) %s) minsize optsize nounwind memory(read) {
+define dso_local i32 @lml_wstr_len(ptr captures(address_is_null) %s) nounwind memory(read) {
 entry:
   %is_null = icmp eq ptr %s, null
   br i1 %is_null, label %zero, label %loop
@@ -1417,7 +1417,7 @@ done:
   ret i32 %i
 }
 
-define dso_local i32 @lml_wstr_eq(ptr captures(address_is_null) %a, ptr captures(address_is_null) %b) minsize optsize nounwind memory(read) {
+define dso_local i32 @lml_wstr_eq(ptr captures(address_is_null) %a, ptr captures(address_is_null) %b) nounwind memory(read) {
 entry:
   %an = icmp eq ptr %a, null
   %bn = icmp eq ptr %b, null
@@ -1446,7 +1446,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i16 @lml_wch_upper_ascii(i16 %c) minsize optsize nounwind memory(none) {
+define dso_local i16 @lml_wch_upper_ascii(i16 %c) nounwind memory(none) {
   %ge = icmp uge i16 %c, 97
   %le = icmp ule i16 %c, 122
   %is_lo = and i1 %ge, %le
@@ -1455,7 +1455,7 @@ define dso_local i16 @lml_wch_upper_ascii(i16 %c) minsize optsize nounwind memor
   ret i16 %r
 }
 
-define dso_local i32 @lml_wstr_eq_icase(ptr captures(address_is_null) %a, ptr captures(address_is_null) %b) minsize optsize nounwind memory(read) {
+define dso_local i32 @lml_wstr_eq_icase(ptr captures(address_is_null) %a, ptr captures(address_is_null) %b) nounwind memory(read) {
 entry:
   %an = icmp eq ptr %a, null
   %bn = icmp eq ptr %b, null
@@ -1486,7 +1486,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_wstr_cmp(ptr captures(none) %a, ptr captures(none) %b) minsize optsize nounwind memory(read) {
+define dso_local i32 @lml_wstr_cmp(ptr captures(none) %a, ptr captures(none) %b) nounwind memory(read) {
 entry:
   br label %loop
 loop:
@@ -1512,7 +1512,7 @@ ret_eq:
 }
 
 ; Surrogate-safe UTF-16 copy (never leaves an unpaired high surrogate if truncated)
-define dso_local i32 @lml_wstr_copy(ptr captures(none) %dst, i32 %cap, ptr captures(address_is_null) %src) minsize optsize nounwind memory(argmem: readwrite) {
+define dso_local i32 @lml_wstr_copy(ptr captures(none) %dst, i32 %cap, ptr captures(address_is_null) %src) nounwind memory(argmem: readwrite) {
 entry:
   %bad = icmp sle i32 %cap, 0
   br i1 %bad, label %ret0, label %chk_src
@@ -1569,7 +1569,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_wstr_append(ptr captures(address_is_null) %dst, i32 %cap, ptr captures(address_is_null) %src) minsize optsize nounwind memory(argmem: readwrite) {
+define dso_local i32 @lml_wstr_append(ptr captures(address_is_null) %dst, i32 %cap, ptr captures(address_is_null) %src) nounwind memory(argmem: readwrite) {
 entry:
   %dst_null = icmp eq ptr %dst, null
   br i1 %dst_null, label %ret0, label %go
@@ -1590,7 +1590,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_wstr_append_ch(ptr captures(address_is_null) %dst, i32 %cap, i16 %ch) minsize optsize nounwind memory(argmem: readwrite) {
+define dso_local i32 @lml_wstr_append_ch(ptr captures(address_is_null) %dst, i32 %cap, i16 %ch) nounwind memory(argmem: readwrite) {
 entry:
   %dst_null = icmp eq ptr %dst, null
   br i1 %dst_null, label %ret0, label %go
@@ -1617,7 +1617,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_wstr_from_u32(ptr captures(address_is_null) %dst, i32 %cap, i32 %v) minsize optsize nounwind memory(argmem: write) {
+define dso_local i32 @lml_wstr_from_u32(ptr captures(address_is_null) %dst, i32 %cap, i32 %v) nounwind memory(argmem: write) {
 entry:
   %tmp = alloca [16 x i16], align 2
   %dst_null = icmp eq ptr %dst, null
@@ -1680,7 +1680,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local void @lml_wstr_trim_inplace(ptr %s) minsize optsize nounwind memory(argmem: readwrite) {
+define dso_local void @lml_wstr_trim_inplace(ptr %s) nounwind memory(argmem: readwrite) {
 entry:
   %len = call i32 @lml_wstr_len(ptr %s)
   %empty = icmp sle i32 %len, 0
@@ -1733,7 +1733,7 @@ done:
   ret void
 }
 
-define dso_local i32 @lml_wstr_is_blank(ptr captures(address_is_null) %s) minsize optsize nounwind memory(read) {
+define dso_local i32 @lml_wstr_is_blank(ptr captures(address_is_null) %s) nounwind memory(read) {
 entry:
   %is_null = icmp eq ptr %s, null
   br i1 %is_null, label %blank, label %loop
@@ -1765,7 +1765,7 @@ non_blank:
   ret i32 0
 }
 
-define dso_local i32 @lml_wstr_find_icase(ptr %haystack, ptr %needle) minsize optsize nounwind {
+define dso_local i32 @lml_wstr_find_icase(ptr %haystack, ptr %needle) nounwind {
 entry:
   %hstk = alloca [128 x i16], align 2
   %nstk = alloca [128 x i16], align 2
@@ -1870,7 +1870,7 @@ ret_res:
 ; Internal UTF-8 -> UTF-16 converter.
 ; When out_w == null, returns exact UTF-16 unit count needed (does not write).
 ; When out_w != null, writes up to out_max units (never splitting a surrogate pair).
-define internal i32 @lml_utf8_to_utf16_raw(ptr captures(none) %u8, i32 %u8_len, ptr captures(address_is_null) %out_w, i32 %out_max) minsize optsize nounwind memory(argmem: readwrite) {
+define internal i32 @lml_utf8_to_utf16_raw(ptr captures(none) %u8, i32 %u8_len, ptr captures(address_is_null) %out_w, i32 %out_max) nounwind memory(argmem: readwrite) {
 entry:
   %measuring = icmp eq ptr %out_w, null
   br label %loop
@@ -2034,7 +2034,7 @@ done:
   ret i32 %o
 }
 
-define dso_local i32 @lml_utf8_to_utf16_buf(ptr captures(address_is_null) %utf8, i32 %utf8_len, ptr captures(address_is_null) %out_w, i32 %out_cap) minsize optsize nounwind memory(argmem: readwrite) {
+define dso_local i32 @lml_utf8_to_utf16_buf(ptr captures(address_is_null) %utf8, i32 %utf8_len, ptr captures(address_is_null) %out_w, i32 %out_cap) nounwind memory(argmem: readwrite) {
 entry:
   %bad_cap = icmp sle i32 %out_cap, 0
   %bad_out = icmp eq ptr %out_w, null
@@ -2067,7 +2067,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local ptr @lml_utf8_to_utf16_alloc(ptr captures(address_is_null) %utf8, i32 %utf8_len) minsize optsize nounwind {
+define dso_local ptr @lml_utf8_to_utf16_alloc(ptr captures(address_is_null) %utf8, i32 %utf8_len) nounwind {
 entry:
   %is_null = icmp eq ptr %utf8, null
   br i1 %is_null, label %alloc_empty, label %get_len
@@ -2110,7 +2110,7 @@ ret_null:
 
 ; Internal UTF-16 -> UTF-8 converter.
 ; When out_u8 == null, returns exact UTF-8 byte count needed.
-define internal i32 @lml_utf16_to_utf8_raw(ptr captures(none) %wstr, i32 %wlen, ptr captures(address_is_null) %out_u8, i32 %out_max) minsize optsize nounwind memory(argmem: readwrite) {
+define internal i32 @lml_utf16_to_utf8_raw(ptr captures(none) %wstr, i32 %wlen, ptr captures(address_is_null) %out_u8, i32 %out_max) nounwind memory(argmem: readwrite) {
 entry:
   %measuring = icmp eq ptr %out_u8, null
   br label %loop
@@ -2245,7 +2245,7 @@ done:
   ret i32 %o
 }
 
-define dso_local i32 @lml_utf16_to_utf8_buf(ptr captures(address_is_null) %wstr, i32 %wlen, ptr captures(address_is_null) %out_u8, i32 %out_cap) minsize optsize nounwind memory(argmem: readwrite) {
+define dso_local i32 @lml_utf16_to_utf8_buf(ptr captures(address_is_null) %wstr, i32 %wlen, ptr captures(address_is_null) %out_u8, i32 %out_cap) nounwind memory(argmem: readwrite) {
 entry:
   %bad_cap = icmp sle i32 %out_cap, 0
   %bad_out = icmp eq ptr %out_u8, null
@@ -2278,7 +2278,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local ptr @lml_utf16_to_utf8_alloc(ptr captures(address_is_null) %wstr, ptr captures(address_is_null) %out_len) minsize optsize nounwind {
+define dso_local ptr @lml_utf16_to_utf8_alloc(ptr captures(address_is_null) %wstr, ptr captures(address_is_null) %out_len) nounwind {
 entry:
   %wlen = call i32 @lml_wstr_len(ptr %wstr)
   %is_z = icmp sle i32 %wlen, 0

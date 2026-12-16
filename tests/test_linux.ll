@@ -66,7 +66,7 @@ fail:
   ret void
 }
 
-define dso_local void @test_std_platform_extra() minsize optsize nounwind {
+define dso_local void @test_std_platform_extra() nounwind {
 entry:
   %p_sm = call ptr @lml_alloc_zero(i64 48)
   %sm_ok = icmp ne ptr %p_sm, null
@@ -102,7 +102,7 @@ after_mem:
   ret void
 }
 
-define dso_local void @std_linux_start(i64 %argc, ptr %argv, ptr %envp) minsize optsize nounwind {
+define dso_local void @std_linux_start(i64 %argc, ptr %argv, ptr %envp) nounwind {
 entry:
   call void @lml_linux_save_startup(i64 %argc, ptr %argv, ptr %envp)
   %rc = call i32 @std_test_run()

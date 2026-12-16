@@ -15,7 +15,7 @@ declare ptr @__error()
 @g_lml_argv = internal global ptr null, align 8
 @g_lml_envp = internal global ptr null, align 8
 
-define dso_local void @lml_macos_save_startup(i32 %argc, ptr %argv, ptr %envp) minsize optsize nounwind {
+define dso_local void @lml_macos_save_startup(i32 %argc, ptr %argv, ptr %envp) nounwind {
 entry:
   store i32 %argc, ptr @g_lml_argc, align 4
   store ptr %argv, ptr @g_lml_argv, align 8
@@ -23,19 +23,19 @@ entry:
   ret void
 }
 
-define dso_local i32 @lml_os_argc() minsize optsize nounwind memory(read) {
+define dso_local i32 @lml_os_argc() nounwind memory(read) {
 entry:
   %v = load i32, ptr @g_lml_argc, align 4
   ret i32 %v
 }
 
-define dso_local ptr @lml_os_argv() minsize optsize nounwind memory(read) {
+define dso_local ptr @lml_os_argv() nounwind memory(read) {
 entry:
   %v = load ptr, ptr @g_lml_argv, align 8
   ret ptr %v
 }
 
-define dso_local ptr @lml_os_envp() minsize optsize nounwind memory(read) {
+define dso_local ptr @lml_os_envp() nounwind memory(read) {
 entry:
   %v = load ptr, ptr @g_lml_envp, align 8
   ret ptr %v
@@ -90,7 +90,7 @@ done:
 ; Standard Output / Error & Process Exit
 ; ============================================================================
 
-define internal void @lml_macos_write_fd(i32 %fd, ptr %buf, i32 %len) minsize optsize nounwind {
+define internal void @lml_macos_write_fd(i32 %fd, ptr %buf, i32 %len) nounwind {
 entry:
   %bad = icmp sle i32 %len, 0
   br i1 %bad, label %done, label %loop
@@ -120,19 +120,19 @@ done:
   ret void
 }
 
-define dso_local void @lml_stdout_write(ptr %buf, i32 %len) minsize optsize nounwind {
+define dso_local void @lml_stdout_write(ptr %buf, i32 %len) nounwind {
 entry:
   call void @lml_macos_write_fd(i32 1, ptr %buf, i32 %len)
   ret void
 }
 
-define dso_local void @lml_stderr_write(ptr %buf, i32 %len) minsize optsize nounwind {
+define dso_local void @lml_stderr_write(ptr %buf, i32 %len) nounwind {
 entry:
   call void @lml_macos_write_fd(i32 2, ptr %buf, i32 %len)
   ret void
 }
 
-define dso_local void @lml_exit(i32 %code) minsize optsize nounwind {
+define dso_local void @lml_exit(i32 %code) nounwind {
 entry:
   call void @_exit(i32 %code)
   unreachable
@@ -142,7 +142,7 @@ entry:
 ; UTF-16 Case Folding (ASCII + Latin-1 Supplement)
 ; ============================================================================
 
-define dso_local i32 @lml_wstr_tolower_buf(ptr %src, i32 %len, ptr %dst, i32 %cap) minsize optsize nounwind {
+define dso_local i32 @lml_wstr_tolower_buf(ptr %src, i32 %len, ptr %dst, i32 %cap) nounwind {
 entry:
   %bad1 = icmp sle i32 %len, 0
   %bad2 = icmp sle i32 %cap, 0

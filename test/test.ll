@@ -19,7 +19,7 @@ declare void @lml_stdout_write(ptr, i32)
 @s_sum2 = private unnamed_addr constant [10 x i8] c" passed, \00", align 1
 @s_sum3 = private unnamed_addr constant [9 x i8] c" failed\0A\00", align 1
 
-define dso_local void @lml_test_print(ptr %s) minsize optsize nounwind {
+define dso_local void @lml_test_print(ptr %s) nounwind {
 entry:
   %n = call i32 @lml_str_len(ptr %s)
   %ok = icmp sgt i32 %n, 0
@@ -31,23 +31,23 @@ done:
   ret void
 }
 
-define dso_local void @lml_test_reset() minsize optsize nounwind {
+define dso_local void @lml_test_reset() nounwind {
   store atomic i32 0, ptr @g_lml_test_pass monotonic, align 4
   store atomic i32 0, ptr @g_lml_test_fail monotonic, align 4
   ret void
 }
 
-define dso_local i32 @lml_test_passed() minsize optsize nounwind {
+define dso_local i32 @lml_test_passed() nounwind {
   %v = load atomic i32, ptr @g_lml_test_pass monotonic, align 4
   ret i32 %v
 }
 
-define dso_local i32 @lml_test_failed() minsize optsize nounwind {
+define dso_local i32 @lml_test_failed() nounwind {
   %v = load atomic i32, ptr @g_lml_test_fail monotonic, align 4
   ret i32 %v
 }
 
-define dso_local void @lml_test_record(ptr %name, i32 %ok) minsize optsize nounwind {
+define dso_local void @lml_test_record(ptr %name, i32 %ok) nounwind {
 entry:
   %is_ok = icmp ne i32 %ok, 0
   br i1 %is_ok, label %pass, label %fail
@@ -66,7 +66,7 @@ fail:
 }
 
 ; Prints summary line and returns 0 if all tests passed, 1 otherwise.
-define dso_local i32 @lml_test_finish() minsize optsize nounwind {
+define dso_local i32 @lml_test_finish() nounwind {
 entry:
   %sb = alloca %struct.LmlByteBuf, align 8
   %p = load atomic i32, ptr @g_lml_test_pass monotonic, align 4

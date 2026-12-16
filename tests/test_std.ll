@@ -157,7 +157,7 @@ declare void @test_math_compress_all()
 @d_fs_p2 = private unnamed_addr constant [3 x i8] c"v2\00", align 1
 @d_fs_digits = private unnamed_addr constant [11 x i8] c"0123456789\00", align 1
 
-define internal void @test_core() minsize optsize nounwind {
+define internal void @test_core() nounwind {
 entry:
   %buf = alloca %struct.LmlByteBuf, align 8
   %fbuf = alloca %struct.LmlByteBuf, align 8
@@ -551,7 +551,7 @@ h1_rec:
   ret void
 }
 
-define internal void @test_json() minsize optsize nounwind {
+define internal void @test_json() nounwind {
 entry:
   %buf = alloca %struct.LmlByteBuf, align 8
   %jc = alloca %struct.LmlJsonCursor, align 8
@@ -671,7 +671,7 @@ entry:
   ret void
 }
 
-define internal void @test_fs() minsize optsize nounwind {
+define internal void @test_fs() nounwind {
 entry:
   %cfg = alloca [1024 x i8], align 1
   %run = alloca [1024 x i8], align 1
@@ -880,7 +880,7 @@ entry:
   ret void
 }
 
-define dso_local i32 @std_test_run() minsize optsize nounwind {
+define dso_local i32 @std_test_run() nounwind {
 entry:
   call void @lml_test_reset()
   call void @test_core()

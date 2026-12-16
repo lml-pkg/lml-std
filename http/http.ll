@@ -53,7 +53,7 @@ declare dllimport i32 @WinHttpCloseHandle(ptr)
 
 @g_win_http_lock = internal global i32 0, align 4
 
-define internal void @win_sess_lock() minsize optsize nounwind {
+define internal void @win_sess_lock() nounwind {
 entry:
   br label %spin
 spin:
@@ -67,13 +67,13 @@ done:
   ret void
 }
 
-define internal void @win_sess_unlock() minsize optsize nounwind {
+define internal void @win_sess_unlock() nounwind {
 entry:
   store atomic i32 0, ptr @g_win_http_lock release, align 4
   ret void
 }
 
-define internal void @win_ref_release(ptr %ref) minsize optsize nounwind {
+define internal void @win_ref_release(ptr %ref) nounwind {
 entry:
   %is_null = icmp eq ptr %ref, null
   br i1 %is_null, label %done, label %dec
@@ -97,7 +97,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_http_session_init(ptr captures(none) %sess) minsize optsize nounwind memory(argmem: write) {
+define dso_local void @lml_http_session_init(ptr captures(none) %sess) nounwind memory(argmem: write) {
 entry:
   %hp = getelementptr %struct.LmlHttpSession, ptr %sess, i64 0, i32 0
   store ptr null, ptr %hp, align 8
@@ -105,7 +105,7 @@ entry:
 }
 
 ; Opens an ephemeral WinHttpRef* (refcount = 1) for plain-HTTP requests with sess == null.
-define internal ptr @win_open_temp_session(ptr %user_agent_w, ptr captures(address_is_null) %out_h) minsize optsize nounwind {
+define internal ptr @win_open_temp_session(ptr %user_agent_w, ptr captures(address_is_null) %out_h) nounwind {
 entry:
   %ua_null = icmp eq ptr %user_agent_w, null
   %ua = select i1 %ua_null, ptr @w_lml_default_ua, ptr %user_agent_w
@@ -145,7 +145,7 @@ ret_null:
 ; Loads HINTERNET into *out_h (if non-null) BEFORE releasing @g_win_http_lock so
 ; @lml_http_session_get never dereferences WinHttpRef after unlock.
 ; When add_ref != 0, bumps the atomic refcount under the lock; caller releases via @win_ref_release().
-define internal ptr @win_session_acquire(ptr captures(address_is_null) %sess, ptr %user_agent_w, i32 %add_ref, ptr captures(address_is_null) %out_h) minsize optsize nounwind {
+define internal ptr @win_session_acquire(ptr captures(address_is_null) %sess, ptr %user_agent_w, i32 %add_ref, ptr captures(address_is_null) %out_h) nounwind {
 entry:
   %s_null = icmp eq ptr %sess, null
   br i1 %s_null, label %ret_null, label %lock_read
@@ -249,7 +249,7 @@ ret_null:
 
 ; Returns a borrowed HINTERNET session handle (NOT refcount-pinned; caller must not race
 ; external use of the returned handle against @lml_http_session_close).
-define dso_local ptr @lml_http_session_get(ptr captures(address_is_null) %sess, ptr %user_agent_w) minsize optsize nounwind {
+define dso_local ptr @lml_http_session_get(ptr captures(address_is_null) %sess, ptr %user_agent_w) nounwind {
 entry:
   %h_slot = alloca ptr, align 8
   store ptr null, ptr %h_slot, align 8
@@ -258,7 +258,7 @@ entry:
   ret ptr %h
 }
 
-define dso_local void @lml_http_session_close(ptr captures(address_is_null) %sess) minsize optsize nounwind {
+define dso_local void @lml_http_session_close(ptr captures(address_is_null) %sess) nounwind {
 entry:
   %s_null = icmp eq ptr %sess, null
   br i1 %s_null, label %done, label %lock_clear
@@ -281,7 +281,7 @@ done:
 ; UTF-16 Request Validation Helpers (matching Linux RFC 9110/9112 rules)
 ; ============================================================================
 
-define internal i1 @win_is_tchar_w(i16 %c) minsize optsize nounwind memory(read) {
+define internal i1 @win_is_tchar_w(i16 %c) nounwind memory(read) {
 entry:
   %ascii = icmp ult i16 %c, 128
   br i1 %ascii, label %lu, label %ret_f
@@ -295,7 +295,7 @@ ret_f:
   ret i1 false
 }
 
-define internal i32 @win_valid_token_w(ptr captures(address_is_null) %s) minsize optsize nounwind memory(read) {
+define internal i32 @win_valid_token_w(ptr captures(address_is_null) %s) nounwind memory(read) {
 entry:
   %is_null = icmp eq ptr %s, null
   br i1 %is_null, label %ret0, label %chk_first
@@ -322,7 +322,7 @@ ret0:
 }
 
 ; Validates origin-form UTF-16 path: non-null, starts with '/', all code units visible ASCII 0x21..0x7E.
-define internal i32 @win_valid_origin_path_w(ptr captures(address_is_null) %s) minsize optsize nounwind memory(read) {
+define internal i32 @win_valid_origin_path_w(ptr captures(address_is_null) %s) nounwind memory(read) {
 entry:
   %is_null = icmp eq ptr %s, null
   br i1 %is_null, label %ret0, label %chk_slash
@@ -351,7 +351,7 @@ ret0:
 }
 
 ; Validates UTF-16 hostname / IPv4 / IPv6 literal (blocks @, /, whitespace, CTL, single-colon host:port smuggling).
-define internal i32 @win_valid_host_w(ptr captures(address_is_null) %s) minsize optsize nounwind memory(read) {
+define internal i32 @win_valid_host_w(ptr captures(address_is_null) %s) nounwind memory(read) {
 entry:
   %is_null = icmp eq ptr %s, null
   br i1 %is_null, label %ret0, label %chk_first
@@ -462,7 +462,7 @@ ret0:
 }
 
 ; Validates optional single-line UTF-16 header value (blocks CR/LF and CTLs except HTAB).
-define internal i32 @win_valid_hdr_val_w(ptr captures(address_is_null) %s) minsize optsize nounwind memory(read) {
+define internal i32 @win_valid_hdr_val_w(ptr captures(address_is_null) %s) nounwind memory(read) {
 entry:
   %is_null = icmp eq ptr %s, null
   br i1 %is_null, label %ret1, label %loop
@@ -489,7 +489,7 @@ ret0:
 }
 
 ; Case-insensitive exact match of UTF-16 slice [wbuf, wbuf+wlen) against lowercase ASCII [ascii, ascii+alen).
-define internal i32 @win_wslice_eq_icase(ptr captures(none) %wbuf, i64 %wlen, ptr captures(none) %ascii, i64 %alen) minsize optsize nounwind memory(read) {
+define internal i32 @win_wslice_eq_icase(ptr captures(none) %wbuf, i64 %wlen, ptr captures(none) %ascii, i64 %alen) nounwind memory(read) {
 entry:
   %same_l = icmp eq i64 %wlen, %alen
   br i1 %same_l, label %loop, label %ret0
@@ -522,7 +522,7 @@ ret0:
 ; Validates optional CRLF-delimited UTF-16 request headers ("Name: Value\r\n...").
 ; Rejects empty lines, bare \r/\n, CTLs, non-tchar/empty names, and caller-supplied
 ; Host / Content-Length / Transfer-Encoding / Connection headers.
-define internal i32 @win_validate_headers_w(ptr captures(address_is_null) %hdrs) minsize optsize nounwind memory(read) {
+define internal i32 @win_validate_headers_w(ptr captures(address_is_null) %hdrs) nounwind memory(read) {
 entry:
   %is_null = icmp eq ptr %hdrs, null
   br i1 %is_null, label %ret1, label %line_start
@@ -611,7 +611,7 @@ ret0:
 ; - out_win_err: optional ptr to i32 Win32 error code on failure
 ; Automatic redirects are disabled (WINHTTP_OPTION_REDIRECT_POLICY_NEVER).
 ; Returns 1 if an HTTP response was received, 0 on transport/parameter error.
-define dso_local i32 @lml_http_request(ptr captures(address_is_null) %sess, ptr %user_agent_w, ptr %verb_w, ptr %host_w, i16 %port, i32 %secure, ptr %path_w, ptr %headers_w, ptr %req_body, i32 %req_len, i32 %recv_timeout_ms, ptr %out_body, ptr captures(address_is_null) %out_status, ptr captures(address_is_null) %out_win_err) minsize optsize nounwind {
+define dso_local i32 @lml_http_request(ptr captures(address_is_null) %sess, ptr %user_agent_w, ptr %verb_w, ptr %host_w, i16 %port, i32 %secure, ptr %path_w, ptr %headers_w, ptr %req_body, i32 %req_len, i32 %recv_timeout_ms, ptr %out_body, ptr captures(address_is_null) %out_status, ptr captures(address_is_null) %out_win_err) nounwind {
 entry:
   %st = alloca i32, align 4
   %st_sz = alloca i32, align 4

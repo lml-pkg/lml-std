@@ -51,7 +51,7 @@ declare i64 @lml_sys5(i32, i64, i64, i64, i64, i64)
 ; Internal Helpers
 ; ============================================================================
 
-define internal void @fs_store_err(ptr captures(address_is_null) %out_err, i32 %err) minsize optsize nounwind memory(argmem: write) {
+define internal void @fs_store_err(ptr captures(address_is_null) %out_err, i32 %err) nounwind memory(argmem: write) {
 entry:
   %has = icmp ne ptr %out_err, null
   br i1 %has, label %do_st, label %done
@@ -63,7 +63,7 @@ done:
 }
 
 ; Populate buf with decimal PID via readlink("/proc/self"), falling back to "0".
-define internal void @fs_pid_str(ptr %buf, i32 %cap) minsize optsize nounwind {
+define internal void @fs_pid_str(ptr %buf, i32 %cap) nounwind {
 entry:
   %pi = ptrtoint ptr @s_fs_proc_self to i64
   %bi = ptrtoint ptr %buf to i64
@@ -89,7 +89,7 @@ fallback:
 
 ; Matches NUL-terminated entry "KEY=VALUE" against key name_u8 of length nlen.
 ; Returns pointer to VALUE if matched and non-empty, else null.
-define internal ptr @fs_match_env_entry(ptr %entry_s, ptr captures(none) %name_u8, i32 %nlen) minsize optsize nounwind memory(read) {
+define internal ptr @fs_match_env_entry(ptr %entry_s, ptr captures(none) %name_u8, i32 %nlen) nounwind memory(read) {
 entry:
   br label %loop
 loop:
@@ -129,7 +129,7 @@ no:
 ; Metadata & Directory Operations
 ; ============================================================================
 
-define dso_local i32 @lml_fs_exists(ptr %path_u8) minsize optsize nounwind {
+define dso_local i32 @lml_fs_exists(ptr %path_u8) nounwind {
 entry:
   %stx = alloca [256 x i8], align 8
   %okp = icmp ne ptr %path_u8, null
@@ -147,7 +147,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_fs_is_dir(ptr %path_u8) minsize optsize nounwind {
+define dso_local i32 @lml_fs_is_dir(ptr %path_u8) nounwind {
 entry:
   %stx = alloca [256 x i8], align 8
   %okp = icmp ne ptr %path_u8, null
@@ -171,7 +171,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_fs_mkdir_p(ptr %dir_u8, i32 %mode) minsize optsize nounwind {
+define dso_local i32 @lml_fs_mkdir_p(ptr %dir_u8, i32 %mode) nounwind {
 entry:
   %stk = alloca [1024 x i8], align 1
   %okp = icmp ne ptr %dir_u8, null
@@ -243,7 +243,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_fs_remove(ptr %path_u8) minsize optsize nounwind {
+define dso_local i32 @lml_fs_remove(ptr %path_u8) nounwind {
 entry:
   %okp = icmp ne ptr %path_u8, null
   br i1 %okp, label %do_ul, label %ret0
@@ -268,7 +268,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_fs_rename(ptr %src_u8, ptr %dst_u8) minsize optsize nounwind {
+define dso_local i32 @lml_fs_rename(ptr %src_u8, ptr %dst_u8) nounwind {
 entry:
   %ok1 = icmp ne ptr %src_u8, null
   %ok2 = icmp ne ptr %dst_u8, null
@@ -624,7 +624,7 @@ ret1:
 ; Environment & Standard User Directories
 ; ============================================================================
 
-define dso_local i32 @lml_fs_get_env(ptr %name_u8, ptr %out_u8, i32 %cap) minsize optsize nounwind {
+define dso_local i32 @lml_fs_get_env(ptr %name_u8, ptr %out_u8, i32 %cap) nounwind {
 entry:
   %ebuf = alloca %struct.LmlByteBuf, align 8
   %ok1 = icmp ne ptr %name_u8, null
@@ -706,7 +706,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_fs_user_config_dir(ptr %out_u8, i32 %cap) minsize optsize nounwind {
+define dso_local i32 @lml_fs_user_config_dir(ptr %out_u8, i32 %cap) nounwind {
 entry:
   %ok1 = icmp ne ptr %out_u8, null
   %ok2 = icmp sgt i32 %cap, 0
@@ -729,7 +729,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_fs_user_runtime_dir(ptr %out_u8, i32 %cap) minsize optsize nounwind {
+define dso_local i32 @lml_fs_user_runtime_dir(ptr %out_u8, i32 %cap) nounwind {
 entry:
   %ok1 = icmp ne ptr %out_u8, null
   %ok2 = icmp sgt i32 %cap, 0
@@ -748,7 +748,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_fs_exe_path(ptr %out_u8, i32 %cap) minsize optsize nounwind {
+define dso_local i32 @lml_fs_exe_path(ptr %out_u8, i32 %cap) nounwind {
 entry:
   %ok1 = icmp ne ptr %out_u8, null
   %ok2 = icmp sgt i32 %cap, 1
