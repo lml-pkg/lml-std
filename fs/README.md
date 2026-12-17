@@ -3,7 +3,7 @@
 Cross-platform zero-CRT / zero-libc filesystem, atomic file I/O, environment variables, and standard user directories.
 
 - **Spec**: `github:lml-pkg/lml-std@main#fs`
-- **Platforms**: Windows (`x64`, `arm64`), Linux (`x86_64`, `aarch64`), macOS (`arm64`, `x86_64`)
+- **Platforms**: Windows (`x64`, `arm64`), Linux (`x86_64`, `aarch64`), macOS (`arm64`)
 - **Dependencies**: [`lml/core`](../core/README.md)
 - **System libraries**: `kernel32.lib` (Windows); none / direct kernel syscalls (Linux); `libSystem.B.dylib` (macOS)
 

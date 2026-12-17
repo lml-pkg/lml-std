@@ -29,9 +29,6 @@
     },
     "macos-aarch64": {
       "sources": ["core_macos_arm64.ll"]
-    },
-    "macos-x86_64": {
-      "sources": ["core_macos_x64.ll"]
     }
   }
 }

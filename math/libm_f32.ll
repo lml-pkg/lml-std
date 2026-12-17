@@ -1,6 +1,6 @@
 ; lml/math (libm_f32.ll) -- Zero-CRT IEEE-754 single-precision & <4 x float> SIMD math library.
 ; Scalar and SIMD kernels with widened intermediates where needed.
-; Zero CRT/libm/compiler-rt libcalls on all 6 targets.
+; Zero CRT/libm/compiler-rt libcalls on all 5 targets.
 
 declare double @lml_atan2(double, double) nounwind memory(none)
 declare double @lml_exp(double) nounwind memory(none)

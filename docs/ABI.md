@@ -13,12 +13,11 @@ Portable `.ll` modules omit hardcoded `target datalayout` and `target triple` he
 | `linux-x64` | `x86_64-unknown-linux-gnu` | `ld.lld -static` (or dynamic `clang` when `allowCrt: true` / `libs` is used) | Direct Linux kernel `syscall` (zero libc, zero dynamic loader); `lml/http` links OpenSSL dynamically (`allowCrt: true`) | `llvm-readobj --needed-libs` rejects `libc.`, `libstdc++`, `libgcc`, `ld-linux` |
 | `linux-arm64` | `aarch64-unknown-linux-gnu` | `ld.lld -static` (or dynamic `clang` when `allowCrt: true` / `libs` is used) | Direct Linux kernel `svc #0` (zero libc, zero dynamic loader); `lml/http` links OpenSSL dynamically (`allowCrt: true`) | `llvm-readobj --needed-libs` rejects `libc.`, `libstdc++`, `libgcc`, `ld-linux` |
 | `macos-arm64` | `arm64-apple-macos11` | `clang -nostdlib -lSystem` | `/usr/lib/libSystem.B.dylib` only (zero `libc++`) | `otool -L` rejects `libc++`, `libstdc++`, `libgcc`, `/opt/homebrew`, `/usr/local` |
-| `macos-x64` | `x86_64-apple-macos11` | `clang -nostdlib -lSystem` | `/usr/lib/libSystem.B.dylib` only (zero `libc++`) | `otool -L` rejects `libc++`, `libstdc++`, `libgcc`, `/opt/homebrew`, `/usr/local` |
 
 - **Runtime intrinsics**: `lml/core` provides `no-builtins` `@memset`, `@memcpy`, `@memmove` kept alive via `@llvm.compiler.used`, plus per-OS/arch backends:
   - Windows: `core_win.ll` (`@_fltused`, `Heap*`, partial-write-safe `WriteFile`, `LCMapStringW`) + `core_win_x64.ll` / `core_win_arm64.ll` (arch-specific `__chkstk` stack probe).
   - Linux: `core_linux.ll` (thread-safe TTAS+yield slab + `mmap` heap, startup `argc`/`argv`/`envp`) + `core_linux_x64.ll` / `core_linux_arm64.ll` (unified bounds-checked `@lml_sys1..6`, `@lml_sys_o_directory() -> i32`).
-  - macOS: `core_macos.ll` (`libSystem.B.dylib` `calloc`/`realloc`/`free`, `write`, `_exit`) + `core_macos_arm64.ll` / `core_macos_x64.ll` (`@lml_macos_stat` unifying `stat`/`stat$INODE64` 64-bit inode layout).
+  - macOS: `core_macos.ll` (`libSystem.B.dylib` `calloc`/`realloc`/`free`, `write`, `_exit`) + `core_macos_arm64.ll` (`@lml_macos_stat` / `@lml_macos_fstat` / `@lml_macos_opendir` / `@lml_macos_readdir`).
 - **Allocator contract**: `@lml_alloc_zero` always returns zero-initialized memory; `@lml_realloc` preserves existing bytes up to `min(old, new)` and leaves newly grown bytes uninitialized across Windows, Linux, and macOS.
 - **No CRT `libm` dependency**: Use `lml/math` pure-IR IEEE-754 f64/f32 `libm` (`@lml_sin`, `@lml_cos`, `@lml_tan`, `@lml_exp`, `@lml_log`, `@lml_pow`, `@lml_cbrt`, `@lml_hypot`, `@lml_atan`, `@lml_erf`, `@lml_fmod`, `@lml_sinf`, `@lml_cosf`, `@lml_expf`, `@lml_logf`, binary16 half-float & sRGB helpers), `lml/core` helpers (`@lml_floor_i32`, `@lml_ceil_i32`, `@lml_round_i32`, `@lml_fclamp`), and hardware-lowered LLVM intrinsics (`@llvm.sqrt.*`, `@llvm.fabs.*`).
 
@@ -48,7 +47,7 @@ Portable `.ll` modules omit hardcoded `target datalayout` and `target triple` he
    - Use `captures(none)` on strictly non-escaping, non-null-checked pointer parameters and `captures(address_is_null)` when only a null check affects behavior — never deprecated `nocapture`, and never `captures(none)` on pointers passed to `ptrtoint`, stored to memory/struct, or returned.
    - Use `ptrtoaddr` for pure non-escaping address arithmetic (alignment offsets, overlap checks, stack bounds); keep `ptrtoint` for Linux `@lml_sys*` kernel syscalls.
 
-## Shared Struct Layouts (LP64 / LLP64 — identical across all 6 targets)
+## Shared Struct Layouts (LP64 / LLP64 — identical across all 5 targets)
 
 | Package | Type | Definition | Size |
 |---|---|---|---|

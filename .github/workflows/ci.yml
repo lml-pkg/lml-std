@@ -287,7 +287,7 @@ jobs:
             exit 1
           fi
 
-      - name: Build, libSystem-only check & run stdlib tests (macOS arm64 & x86_64, -O0, -O1 and -O2)
+      - name: Build, libSystem-only check & run stdlib tests (macOS arm64, -O0, -O1 and -O2)
         run: |
           set -euo pipefail
           export SDKROOT="$(xcrun --show-sdk-path)"
@@ -296,7 +296,6 @@ jobs:
             local triple="$2"
             local core_arch="$3"
             local opt="$4"
-            local run_it="$5"
 
             local tag="macos-${arch}-${opt#-}"
             mkdir -p "build/obj-$tag"
@@ -322,13 +321,10 @@ jobs:
               echo "ERROR: unexpected dependency list for $tag: '$libs'" >&2
               exit 1
             fi
-            if [ "$run_it" = "1" ]; then
-              echo "=== Running stdlib tests ($tag) ==="
-              "./build/test_std_$tag"
-            fi
+            echo "=== Running stdlib tests ($tag) ==="
+            "./build/test_std_$tag"
           }
 
           for opt in -O0 -O1 -O2; do
-            run_macos arm64  arm64-apple-macos11  core/core_macos_arm64.ll "$opt" 1
-            run_macos x86_64 x86_64-apple-macos11 core/core_macos_x64.ll   "$opt" 0
+            run_macos arm64 arm64-apple-macos11 core/core_macos_arm64.ll "$opt"
           done

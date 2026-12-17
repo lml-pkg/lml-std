@@ -24,7 +24,7 @@ This repository holds the cross-platform Zero-CRT / zero-libc LLVM IR standard l
 
 - **Windows** (`x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`): `/NODEFAULTLIB`, Win32 system DLLs only (`kernel32.lib`, plus `winhttp.lib` for `lml/http`). Reject `ucrt*`, `vcruntime*`, `msvcrt*`, `api-ms-win-crt*`.
 - **Linux** (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`): static zero-libc ELF via `ld.lld -static -e _start` and direct syscalls (`NeededLibraries []`). Only `lml/http` links dynamically (`-lssl -lcrypto`, `allowCrt: true`).
-- **macOS** (`arm64-apple-macos11`, `x86_64-apple-macos11`): `-nostdlib -lSystem`, `/usr/lib/libSystem.B.dylib` only (reject `libc++`, `libstdc++`, `libgcc`, `/opt/homebrew`, `/usr/local`).
+- **macOS** (`arm64-apple-macos11`): `-nostdlib -lSystem`, `/usr/lib/libSystem.B.dylib` only (reject `libc++`, `libstdc++`, `libgcc`, `/opt/homebrew`, `/usr/local`).
 - **No CRT `libm` calls**: Avoid `@llvm.sin`/`cos`/`exp`/`log`/`pow`/`floor`/`ceil` calls that lower to `libm`; use `lml/math` pure-IR implementations and hardware-lowered intrinsics (`@llvm.sqrt.*`, `@llvm.fabs.*`, `@llvm.fmuladd.*`, `@llvm.copysign.*`).
 - **Public ABI compatibility**: Preserve all exported function signatures, parameter/return types, calling conventions, and struct layouts documented in [docs/ABI.md](docs/ABI.md) across `lml`, `lml-ext`, and downstream projects. Keep public signatures consistent across OS/arch backends.
 
@@ -34,6 +34,6 @@ With LLVM 23 (`clang`, `opt`, `ld.lld`, `llvm-readobj`) on `PATH`:
 
 1. Verify every `.ll` module with `opt -passes=verify -disable-output <file>` (0 warnings/errors).
 2. Run `lml lint` across all package and test directories and `lml test` (when `lml` is available).
-3. Cross-compile every `.ll` module with `clang -x ir -target <triple> -O0/-O2 -fno-stack-protector -Wno-override-module -c` across all applicable target triples (`x86_64`/`aarch64` Windows, Linux, macOS) with 0 warnings/errors.
+3. Cross-compile every `.ll` module with `clang -x ir -target <triple> -O0/-O2 -fno-stack-protector -Wno-override-module -c` across all applicable target triples (`x86_64`/`aarch64` Windows & Linux, `arm64` macOS) with 0 warnings/errors.
 4. Build and run static Zero-CRT `test_std` (`-O0` and `-O2`, verifying `NeededLibraries []`) and dynamic `tests/test_netmath_regress.ll` (`-O0` and `-O2`).
 5. Ensure no personal filesystem paths or temporary build/scratch artifacts are committed.

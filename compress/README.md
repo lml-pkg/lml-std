@@ -3,7 +3,7 @@
 Cross-platform zero-CRT / zero-libc checksums and RFC 1951 DEFLATE / zlib / gzip codecs in pure LLVM IR.
 
 - **Spec**: `github:lml-pkg/lml-std@main#compress`
-- **Platforms**: Windows (`x64`, `arm64`), Linux (`x86_64`, `aarch64`), macOS (`arm64`, `x86_64`)
+- **Platforms**: Windows (`x64`, `arm64`), Linux (`x86_64`, `aarch64`), macOS (`arm64`)
 - **Dependencies**: [`lml/core`](../core/README.md)
 
 ## Key APIs

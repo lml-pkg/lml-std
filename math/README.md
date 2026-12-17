@@ -3,7 +3,7 @@
 Cross-platform zero-CRT / zero-libc IEEE-754 math library in pure LLVM IR.
 
 - **Spec**: `github:lml-pkg/lml-std@main#math`
-- **Platforms**: Windows (`x64`, `arm64`), Linux (`x86_64`, `aarch64`), macOS (`arm64`, `x86_64`)
+- **Platforms**: Windows (`x64`, `arm64`), Linux (`x86_64`, `aarch64`), macOS (`arm64`)
 - **Dependencies**: none (pure portable IR; avoids `@llvm.sin`/`cos`/`exp`/`log`/`pow`/`floor`/`ceil` calls that lower to libc/libm)
 
 ## Key APIs

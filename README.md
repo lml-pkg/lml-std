@@ -23,7 +23,7 @@ Desktop, GUI, graphics, and platform-specific ecosystem packages live in [`lml-p
 
 - **Windows** (`x64`, `arm64`): `/NODEFAULTLIB`, Win32 system DLLs only
 - **Linux** (`x86_64`, `aarch64`): static zero-libc ELF via direct syscalls (`lml/http` links OpenSSL dynamically)
-- **macOS** (`arm64`, `x86_64`): `-nostdlib`, `/usr/lib/libSystem.B.dylib` only
+- **macOS** (`arm64`): `-nostdlib`, `/usr/lib/libSystem.B.dylib` only
 
 ## Usage
 

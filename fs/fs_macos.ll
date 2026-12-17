@@ -39,10 +39,7 @@ declare i64 @lseek(i32, i64, i32)
 declare i32 @close(i32)
 declare i32 @closedir(ptr)
 declare i32 @dirfd(ptr)
-declare ptr @lml_arch_name()
-declare ptr @dlsym(ptr, ptr)
-@s_fstatat_x64 = private unnamed_addr constant [16 x i8] c"fstatat$INODE64\00"
-@s_fstatat_arm = private unnamed_addr constant [8 x i8] c"fstatat\00"
+declare i32 @fstatat(i32, ptr, ptr, i32)
 declare i32 @mkdir(ptr, i16 zeroext)
 declare i32 @fchmod(i32, i16 zeroext)
 declare i32 @unlink(ptr)
@@ -100,7 +97,7 @@ do_stat:
   %ok = icmp eq i32 %r, 0
   br i1 %ok, label %chk_mode, label %ret0
 chk_mode:
-  ; st_dev(i32) @ 0, st_mode(u16) @ 4 on both x86_64 ($INODE64) and arm64
+  ; st_dev(i32) @ 0, st_mode(u16) @ 4 on arm64 macOS
   %mp = getelementptr i8, ptr %st, i64 4
   %mode = load i16, ptr %mp, align 2
   %ft = and i16 %mode, -4096 ; S_IFMT = 0xF000
@@ -646,7 +643,7 @@ ret0:
 }
 
 ; ============================================================================
-; Streaming file descriptor I/O (macOS x86_64 & arm64, parity with Linux)
+; Streaming file descriptor I/O (macOS arm64, parity with Linux)
 ; flags: 0=O_RDONLY, 1=O_WRONLY|O_CREAT|O_TRUNC, 2=O_RDWR|O_CREAT,
 ;        3=O_WRONLY|O_CREAT|O_APPEND (all opened with O_CLOEXEC)
 ; mode <= 0 defaults to 0644 (420). Returns fd >= 0 or negative -errno.
@@ -970,8 +967,6 @@ do_close:
 define dso_local i32 @lml_fs_list_dir(ptr %dir_path, ptr %cb, ptr %ctx) nounwind {
 entry:
   %st = alloca [160 x i8], align 8
-  %stat_fn = alloca ptr, align 8
-  store ptr null, ptr %stat_fn, align 8
   %p_null = icmp eq ptr %dir_path, null
   %c_null = icmp eq ptr %cb, null
   %bad = or i1 %p_null, %c_null
@@ -1021,26 +1016,11 @@ known_type:
   %isdir_k = zext i1 %is_d_k to i32
   br label %invoke_cb
 stat_unk:
-  %cached = load ptr, ptr %stat_fn, align 8
-  %need_fn = icmp eq ptr %cached, null
-  br i1 %need_fn, label %resolve, label %get_fd
-resolve:
-  ; Resolve the architecture-specific INODE64 entry point once per scan.
-  %arch = call ptr @lml_arch_name()
-  %first = load i8, ptr %arch, align 1
-  %intel = icmp eq i8 %first, 120
-  %symbol = select i1 %intel, ptr @s_fstatat_x64, ptr @s_fstatat_arm
-  %fn = call ptr @dlsym(ptr inttoptr (i64 -2 to ptr), ptr %symbol) ; RTLD_DEFAULT
-  store ptr %fn, ptr %stat_fn, align 8
-  %missing = icmp eq ptr %fn, null
-  br i1 %missing, label %done, label %get_fd
-get_fd:
-  %fstatat = phi ptr [ %cached, %stat_unk ], [ %fn, %resolve ]
   %dfd = call i32 @dirfd(ptr %dirp)
   %invalid = icmp slt i32 %dfd, 0
   br i1 %invalid, label %stat_error, label %stat_at
 stat_at:
-  %sr = call i32 %fstatat(i32 %dfd, ptr %dname, ptr %st, i32 32) ; AT_SYMLINK_NOFOLLOW
+  %sr = call i32 @fstatat(i32 %dfd, ptr %dname, ptr %st, i32 32) ; AT_SYMLINK_NOFOLLOW
   %failed = icmp ne i32 %sr, 0
   br i1 %failed, label %stat_error, label %stat_ok
 stat_ok:
@@ -1065,7 +1045,7 @@ stat_error:
   %stat_result = sub i32 0, %stat_errno
   br label %done
 done:
-  %result = phi i32 [ 0, %invoke_cb ], [ %read_result, %read_end ], [ %stat_result, %stat_error ], [ -78, %resolve ] ; -ENOSYS
+  %result = phi i32 [ 0, %invoke_cb ], [ %read_result, %read_end ], [ %stat_result, %stat_error ]
   %cl = call i32 @closedir(ptr %dirp)
   ret i32 %result
 }
