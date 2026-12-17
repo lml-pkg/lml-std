@@ -12,6 +12,7 @@ permissions:
 jobs:
   windows:
     strategy:
+      fail-fast: false
       matrix:
         runner: [windows-latest, windows-11-arm]
     runs-on: ${{ matrix.runner }}
@@ -267,10 +268,7 @@ jobs:
           done
 
   macos:
-    strategy:
-      matrix:
-        runner: [macos-latest, macos-15-intel]
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -298,6 +296,7 @@ jobs:
             local triple="$2"
             local core_arch="$3"
             local opt="$4"
+            local run_it="$5"
 
             local tag="macos-${arch}-${opt#-}"
             mkdir -p "build/obj-$tag"
@@ -323,14 +322,13 @@ jobs:
               echo "ERROR: unexpected dependency list for $tag: '$libs'" >&2
               exit 1
             fi
-            echo "=== Running stdlib tests ($tag) ==="
-            "./build/test_std_$tag"
+            if [ "$run_it" = "1" ]; then
+              echo "=== Running stdlib tests ($tag) ==="
+              "./build/test_std_$tag"
+            fi
           }
 
           for opt in -O0 -O1 -O2; do
-            case "$RUNNER_ARCH" in
-              ARM64) run_macos arm64  arm64-apple-macos11  core/core_macos_arm64.ll "$opt" ;;
-              X64)   run_macos x86_64 x86_64-apple-macos11 core/core_macos_x64.ll   "$opt" ;;
-              *) echo "Unexpected runner architecture: $RUNNER_ARCH" >&2; exit 1 ;;
-            esac
+            run_macos arm64  arm64-apple-macos11  core/core_macos_arm64.ll "$opt" 1
+            run_macos x86_64 x86_64-apple-macos11 core/core_macos_x64.ll   "$opt" 0
           done

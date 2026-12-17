@@ -288,7 +288,7 @@ ret_f:
   ret i1 false
 }
 
-define internal i32 @win_valid_token_w(ptr captures(address_is_null) %s) nounwind memory(read) {
+define internal i32 @win_valid_token_w(ptr captures(address_is_null) %s) #1 {
 entry:
   %is_null = icmp eq ptr %s, null
   br i1 %is_null, label %ret0, label %chk_first
@@ -320,7 +320,7 @@ ret0:
 @field_upgrade = private constant [8 x i8] c"upgrade\00"
 @field_te = private constant [3 x i8] c"te\00"
 
-define internal i1 @method_is(ptr captures(none) %s, ptr captures(none) %method) nounwind memory(read) {
+define internal i1 @method_is(ptr captures(none) %s, ptr captures(none) %method) #1 {
 entry:
   br label %loop
 loop:
@@ -354,7 +354,7 @@ entry:
 }
 
 ; Validates origin-form UTF-16 path: non-null, starts with '/', RFC 3986 pchar, slash and query.
-define internal i32 @win_valid_origin_path_w(ptr captures(address_is_null) %s) nounwind memory(read) {
+define internal i32 @win_valid_origin_path_w(ptr captures(address_is_null) %s) #1 {
 entry:
   %is_null = icmp eq ptr %s, null
   br i1 %is_null, label %ret0, label %chk_slash
@@ -425,7 +425,7 @@ ret0:
 ; Classify before resolution. Numeric labels (including legacy 0x forms)
 ; must pass strict IP parsing, never fall back to a DNS identity.
 ; 0 invalid, 1 DNS, 4 IPv4, 16 IPv6. Brackets are IPv6-only.
-define internal i32 @host_kind(ptr captures(address_is_null) %s) nounwind memory(read) {
+define internal i32 @host_kind(ptr captures(address_is_null) %s) #1 {
 entry:
   %null = icmp eq ptr %s, null
   br i1 %null, label %bad, label %first
@@ -507,7 +507,7 @@ v6:
 }
 
 ; Four decimal octets, no leading zeroes. The terminator may be ']'.
-define internal i1 @win_ipv4(ptr captures(none) %s, i16 %term) nounwind memory(read) {
+define internal i1 @win_ipv4(ptr captures(none) %s, i16 %term) #1 {
 entry:
   br label %group
 group:
@@ -553,7 +553,7 @@ bad:
 }
 
 ; Count 16-bit groups. A single '::' must elide at least one group.
-define internal i1 @win_ipv6(ptr captures(none) %s, i1 %bracket) nounwind memory(read) {
+define internal i1 @win_ipv6(ptr captures(none) %s, i1 %bracket) #1 {
 entry:
   %skip = zext i1 %bracket to i64
   %start = getelementptr i16, ptr %s, i64 %skip
@@ -635,7 +635,7 @@ bad:
 }
 
 ; Validates optional single-line UTF-16 header value (blocks CR/LF and CTLs except HTAB).
-define internal i32 @win_valid_hdr_val_w(ptr captures(address_is_null) %s) nounwind memory(read) {
+define internal i32 @win_valid_hdr_val_w(ptr captures(address_is_null) %s) #1 {
 entry:
   %is_null = icmp eq ptr %s, null
   br i1 %is_null, label %ret1, label %loop
@@ -663,7 +663,7 @@ ret0:
 }
 
 ; Case-insensitive exact match of UTF-16 slice [wbuf, wbuf+wlen) against lowercase ASCII [ascii, ascii+alen).
-define internal i32 @win_wslice_eq_icase(ptr captures(none) %wbuf, i64 %wlen, ptr captures(none) %ascii, i64 %alen) nounwind memory(read) {
+define internal i32 @win_wslice_eq_icase(ptr captures(none) %wbuf, i64 %wlen, ptr captures(none) %ascii, i64 %alen) #1 {
 entry:
   %same_l = icmp eq i64 %wlen, %alen
   br i1 %same_l, label %loop, label %ret0
@@ -696,7 +696,7 @@ ret0:
 ; Validates optional CRLF-delimited UTF-16 request headers ("Name: Value\r\n...").
 ; Rejects empty lines, bare \r/\n, CTLs, non-tchar/empty names, and caller-supplied
 ; framing, connection, upgrade and User-Agent fields.
-define internal i32 @win_validate_headers_w(ptr captures(address_is_null) %hdrs) nounwind memory(read) {
+define internal i32 @win_validate_headers_w(ptr captures(address_is_null) %hdrs) #1 {
 entry:
   %is_null = icmp eq ptr %hdrs, null
   br i1 %is_null, label %ret1, label %line_start
@@ -785,7 +785,7 @@ declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg)
 @w_agent_prefix = private constant [12 x i16] [i16 85, i16 115, i16 101, i16 114, i16 45, i16 65, i16 103, i16 101, i16 110, i16 116, i16 58, i16 32]
 
 ; Override even a cached session's agent. Only this singleton uses ADD | REPLACE.
-define internal i32 @win_add_agent(ptr %req, ptr captures(address_is_null) %user_agent) nounwind {
+define internal i32 @win_add_agent(ptr %req, ptr captures(address_is_null) %user_agent) #0 {
 entry:
   %null = icmp eq ptr %user_agent, null
   %ua = select i1 %null, ptr @w_lml_default_ua, ptr %user_agent
@@ -844,7 +844,7 @@ free:
 ; - out_win_err: optional ptr to i32 Win32 error code on failure
 ; Automatic redirects are disabled (WINHTTP_OPTION_REDIRECT_POLICY_NEVER).
 ; Returns 1 if an HTTP response was received, 0 on transport/parameter error.
-define dso_local i32 @lml_http_request(ptr captures(address_is_null) %sess, ptr %user_agent_w, ptr %verb_w, ptr %host_w, i16 %port, i32 %secure, ptr %path_w, ptr %headers_w, ptr %req_body, i32 %req_len, i32 %recv_timeout_ms, ptr %out_body, ptr captures(address_is_null) %out_status, ptr captures(address_is_null) %out_win_err) nounwind {
+define dso_local i32 @lml_http_request(ptr captures(address_is_null) %sess, ptr %user_agent_w, ptr %verb_w, ptr %host_w, i16 %port, i32 %secure, ptr %path_w, ptr %headers_w, ptr %req_body, i32 %req_len, i32 %recv_timeout_ms, ptr %out_body, ptr captures(address_is_null) %out_status, ptr captures(address_is_null) %out_win_err) #0 {
 entry:
   %st = alloca i32, align 4
   %st_sz = alloca i32, align 4
@@ -1080,3 +1080,6 @@ st_es:
 ret0:
   ret i32 0
 }
+
+attributes #0 = { nounwind "no-builtins" }
+attributes #1 = { nounwind memory(read) "no-builtins" }
