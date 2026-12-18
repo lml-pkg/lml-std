@@ -807,7 +807,7 @@ cleanup:
   call void @lml_parallel_for(i64 0, i64 100, i64 10, ptr @pf1d_cb, ptr %acc1)
   call void @lml_parallel_cleanup()
   %re_sum = load atomic i64, ptr %acc1 acquire, align 8
-  %sys_hi = call i64 @lml_sys1(i32 30, i64 0)
+  %sys_hi = call i64 @lml_sys1(i32 35, i64 0)
   %sys_neg = call i64 @lml_sys1(i32 -1, i64 0)
   %l1_1 = icmp eq i32 %nt2, 2
   %l1_2 = icmp eq i64 %re_sum, 4950

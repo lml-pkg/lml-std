@@ -725,6 +725,7 @@ entry:
   call void @test_math()
   call void @test_math_edges()
   call void @test_interval()
+  call void @test_dense_endpoint()
   call void @test_stream_edges()
   call void @test_compress()
   call void @test_std2_math_comp_json()
@@ -941,5 +942,45 @@ entry:
   %ok = and i1 %finite, %edge
   %r = zext i1 %ok to i32
   call void @lml_test_record(ptr @t_round, i32 %r)
+  ret void
+}
+
+@t_dense_ep = private unnamed_addr constant [20 x i8] c"core/dense_and_ipv4\00", align 1
+@server = private unnamed_addr constant [16 x i8] c"127.0.0.1:65535\00", align 1
+@bad_server = private unnamed_addr constant [13 x i8] c"256.1.2.3:42\00", align 1
+declare ptr @lml_alloc_dense(i64)
+declare i32 @lml_ipv4_parse_endpoint(ptr, ptr, ptr)
+
+define internal void @test_dense_endpoint() nounwind {
+entry:
+  %ip = alloca i32, align 4
+  %port = alloca i32, align 4
+  %buffer = call ptr @lml_alloc_dense(i64 2097153)
+  %null = icmp eq ptr %buffer, null
+  br i1 %null, label %fail, label %check
+check:
+  %last = getelementptr i8, ptr %buffer, i64 2097152
+  %zero = load i8, ptr %last, align 1
+  %z = icmp eq i8 %zero, 0
+  call void @lml_free(ptr %buffer)
+  store i32 0, ptr %ip, align 4
+  store i32 0, ptr %port, align 4
+  %a = call i32 @lml_ipv4_parse_endpoint(ptr @server, ptr %ip, ptr %port)
+  %b = call i32 @lml_ipv4_parse_endpoint(ptr @bad_server, ptr %ip, ptr %port)
+  %addr = load i32, ptr %ip, align 4
+  %num = load i32, ptr %port, align 4
+  %good = icmp eq i32 %a, 1
+  %bad = icmp eq i32 %b, 0
+  %x = icmp eq i32 %addr, 16777343
+  %y = icmp eq i32 %num, 65535
+  %xy = and i1 %x, %y
+  %ab = and i1 %good, %bad
+  %ep = and i1 %xy, %ab
+  %ok = and i1 %ep, %z
+  %v = zext i1 %ok to i32
+  call void @lml_test_record(ptr @t_dense_ep, i32 %v)
+  ret void
+fail:
+  call void @lml_test_record(ptr @t_dense_ep, i32 0)
   ret void
 }

@@ -2611,3 +2611,13 @@ ret_null:
 
 attributes #0 = { nounwind "no-builtins" }
 attributes #1 = { nounwind memory(read) "no-builtins" }
+
+; Dense, sequentially populated buffers. The hint cannot change ownership.
+declare void @lml_advise_hugepage(ptr, i64)
+
+define dso_local ptr @lml_alloc_dense(i64 %bytes) nounwind {
+entry:
+  %p = call ptr @lml_alloc_zero(i64 %bytes)
+  call void @lml_advise_hugepage(ptr %p, i64 %bytes)
+  ret ptr %p
+}

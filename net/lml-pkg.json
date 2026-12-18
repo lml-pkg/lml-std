@@ -1,0 +1,23 @@
+{
+  "name": "lml/net",
+  "version": "0.0.1",
+  "description": "IPv4 endpoint parsing and zero-libc Linux TCP client",
+  "platforms": [
+    "windows",
+    "linux",
+    "macos"
+  ],
+  "sources": [
+    "ipv4.ll"
+  ],
+  "targets": {
+    "linux": {
+      "sources": [
+        "tcp_linux.ll"
+      ],
+      "dependencies": {
+        "lml/core": "path:../core"
+      }
+    }
+  }
+}

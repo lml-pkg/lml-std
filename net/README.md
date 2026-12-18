@@ -1,0 +1,17 @@
+# lml/net
+
+`i32 @lml_ipv4_parse_endpoint(ptr str, ptr ip, ptr port)` accepts a NUL-terminated
+`a.b.c.d:port` (decimal octets) or `localhost:port`. No DNS. Returns 1 and
+writes two i32s (network-order address, host-order port 1–65535), or 0 and
+leaves both outputs untouched. Works on all LML targets (little-endian).
+
+Linux x86-64 and AArch64 only, no libc:
+
+* `i64 @lml_tcp_connect_ipv4(i32 ip, i32 port, i32 seconds)` opens a blocking
+  close-on-exec socket using that address convention. The positive timeout is
+  SO_SNDTIMEO per blocking operation, not a deadline for the whole transfer.
+  Returns a descriptor or -1 (no descriptor to release).
+* `i32 @lml_tcp_send_all(i64 fd, ptr bytes, i64 length)` returns 1 on success,
+  0 on failure (possibly after partial transmission). Retries EINTR, suppresses
+  SIGPIPE. No framing, encryption, or ownership transfer.
+* `i64 @lml_tcp_close(i64 fd)` releases the socket once (0 or negative errno).

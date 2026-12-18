@@ -89,9 +89,9 @@ declare i32 @lml_fs_close(i64 %fd)
 - Returns non-negative handle/fd or byte count on success, or negative `-errno` on failure. For a nonempty request, `@lml_fs_write` returns the bytes already written (`%off > 0`) if a subsequent write fails or makes no progress. Before any progress it returns negative errno on failure or `-5` (`-EIO`) on a zero-byte write.
 - On all three platforms, `@lml_fs_list_dir` classifies entries without following symbolic links. It reports links and Windows reparse points with `is_dir = 0` even when the target is a directory.
 
-## Linux Syscall Table (`lml/core`, Indices `0..29`)
+## Linux Syscall Table (`lml/core`, Indices `0..34`)
 
-`@lml_sys1..6(i32 %id, i64 ...)` bounds-checks `%id < 30` (unsigned) and returns `-38` (`-ENOSYS`) for out-of-range IDs. `@lml_sys_o_directory() -> i32` returns `65536` (`0200000`) on `x86_64` and `16384` (`040000`) on `aarch64` (`O_NOFOLLOW` is `O_DIRECTORY << 1` on both).
+`@lml_sys1..6(i32 %id, i64 ...)` bounds-checks `%id < 35` (unsigned) and returns `-38` (`-ENOSYS`) for out-of-range IDs. `@lml_sys_o_directory() -> i32` returns `65536` (`0200000`) on `x86_64` and `16384` (`040000`) on `aarch64` (`O_NOFOLLOW` is `O_DIRECTORY << 1` on both).
 
 `@lml_sys5` and `@lml_sys6` reject `clone` (ID 6) with a nonzero child stack (second syscall argument), returning `-22` (`-EINVAL`). Use an architecture-specific trampoline to enter the child on a new stack.
 
@@ -113,6 +113,10 @@ declare i32 @lml_fs_close(i64 %fd)
 | 13 | `openat` | 257 | 56 | 28 | `clock_gettime` | 228 | 113 |
 | 14 | `mkdirat` | 258 | 34 | 29 | `nanosleep` | 35 | 101 |
 
+Additional IDs (x86_64 / AArch64): 30 `madvise` (28 / 233), 31 `socket`
+(41 / 198), 32 `setsockopt` (54 / 208), 33 `connect` (42 / 203), 34 `sendto`
+(44 / 206). IDs 0–29 are unchanged.
+
 ## Thread Pool Concurrency Contract (`lml/thread`)
 
 - **Zero-libc / no-`CLONE_SETTLS` constraint**: `@lml_thread_spawn` invokes Linux `clone(2)` directly with `CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID` and **without `CLONE_SETTLS`** (`tls = 0`, no per-thread `%fs` base or glibc TCB). Spawned threads and thread-pool worker callbacks must execute zero-libc / pure-IR code only and must not call glibc/CRT/OpenSSL routines that access `%fs`-relative TLS (`errno`, `pthread_*`, thread-local `malloc`, `%fs:0x28` stack canary, `_Thread_local`).
@@ -126,3 +130,9 @@ declare i32 @lml_fs_close(i64 %fd)
 `lml_interval_from_error(float, float)` constructs it. `lml_interval_{add,sub,mul}`
 take two intervals and return one. Scalar `lml_{add,sub,mul,div}_round_{up,down}`
 take and return `float` (two operands). See [math](../math/README.md) for edge cases.
+
+`lml/core`: `ptr @lml_alloc_dense(i64)` returns `lml_free`-owned zeroed storage;
+`void @lml_advise_hugepage(ptr, i64)` is optional advice only.
+
+`lml/net`: see [network ABI](../net/README.md) for the portable IPv4 parser and
+Linux-only TCP functions. All use the existing 64-bit target ABI.

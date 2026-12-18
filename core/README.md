@@ -37,3 +37,10 @@ Run `lml decls` in your project to generate exact LLVM IR `declare` signatures.
 - `lml_str_len` and `lml_wstr_len` return `-1` above `INT32_MAX` code units. For oversized NUL-terminated inputs, searches return `-1`, suffix tests return false, and UTF conversion returns `-1` for buffer calls or null for allocating calls. Allocating conversions also reject output longer than `INT32_MAX`.
 - UTF-16 case-insensitive comparison and search share locale-independent single-unit BMP folding. Search offsets count original UTF-16 units. Lowercasing writes at most `cap` units without adding a terminator or splitting a surrogate pair. Multi-unit case expansions and supplementary case mappings are unsupported.
 - On Linux, `lml_sys5` and `lml_sys6` return `-EINVAL` for `clone` (ID 6) with a nonzero child stack. Use an architecture-specific trampoline for that case. Fork-like calls with a zero child stack are passed through.
+
+Use `lml_alloc_dense(i64 bytes)` for large buffers expected to be fully
+populated. It has exactly the zero-initialization and `lml_free`/`lml_realloc`
+contract of `lml_alloc_zero`. `lml_advise_hugepage(ptr, i64 bytes)` is a hint
+for a valid private range, not an alignment or allocation guarantee. Linux
+tries MADV_HUGEPAGE for at least 2 MiB. Null, small, Windows and macOS calls
+are no-ops. Failure of the hint never fails the allocation.

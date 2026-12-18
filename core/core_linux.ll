@@ -523,3 +523,26 @@ entry:
   %r = call i64 @lml_sys1(i32 12, i64 %c64) ; exit_group
   unreachable
 }
+
+; Best-effort transparent hugepage hint. Include a possible header in the
+; initial 4 KiB page. On kernels using larger pages, unaligned ranges simply
+; fail with EINVAL; never extend the advice into another allocation.
+define dso_local void @lml_advise_hugepage(ptr %p, i64 %bytes) nounwind {
+entry:
+  %null = icmp eq ptr %p, null
+  %small = icmp ult i64 %bytes, 2097152
+  %skip = or i1 %null, %small
+  br i1 %skip, label %done, label %hint
+hint:
+  %addr = ptrtoint ptr %p to i64
+  %base = and i64 %addr, -4096
+  %offset = and i64 %addr, 4095
+  %span = add i64 %bytes, %offset
+  %fits = icmp uge i64 %span, %bytes
+  br i1 %fits, label %advise, label %done
+advise:
+  %rc = call i64 @lml_sys3(i32 30, i64 %base, i64 %span, i64 14)
+  br label %done
+done:
+  ret void
+}

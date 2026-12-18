@@ -78,7 +78,7 @@ jobs:
             $srcs = @(
               "core\core.ll", "core\fmt.ll", "core\arena.ll", "core\hash.ll", "core\rng.ll",
               "core\core_win.ll", $CoreArch,
-              "math\libm_f64.ll", "math\libm_f32.ll", "math\float_bits.ll", "math\interval.ll",
+              "math\libm_f64.ll", "math\libm_f32.ll", "math\float_bits.ll", "math\interval.ll", "net\ipv4.ll",
               "compress\deflate.ll",
               "json\json.ll",
               "fs\path.ll", "fs\fs_win.ll",
@@ -188,7 +188,7 @@ jobs:
       - name: Verify all LLVM IR modules with opt -passes=verify
         run: |
           set -euo pipefail
-          for f in core/*.ll math/*.ll compress/*.ll json/*.ll fs/*.ll cli/*.ll http/*.ll thread/*.ll test/*.ll tests/*.ll; do
+          for f in core/*.ll math/*.ll net/*.ll compress/*.ll json/*.ll fs/*.ll cli/*.ll http/*.ll thread/*.ll test/*.ll tests/*.ll; do
             opt -passes=verify -disable-output "$f"
           done
 
@@ -217,7 +217,7 @@ jobs:
             mkdir -p "build/obj-$tag"
             local bcs=""
             local idx=0
-            for src in core/core.ll core/fmt.ll core/arena.ll core/hash.ll core/rng.ll core/core_linux.ll "$core_arch" math/libm_f64.ll math/libm_f32.ll math/float_bits.ll math/interval.ll compress/deflate.ll json/json.ll fs/path.ll fs/fs_linux.ll cli/cli.ll test/test.ll tests/test_std.ll tests/test_math_compress.ll tests/test_linux.ll "$test_arch" $extra_srcs; do
+            for src in core/core.ll core/fmt.ll core/arena.ll core/hash.ll core/rng.ll core/core_linux.ll "$core_arch" math/libm_f64.ll math/libm_f32.ll math/float_bits.ll math/interval.ll net/ipv4.ll net/tcp_linux.ll compress/deflate.ll json/json.ll fs/path.ll fs/fs_linux.ll cli/cli.ll test/test.ll tests/test_std.ll tests/test_math_compress.ll tests/test_linux.ll "$test_arch" $extra_srcs; do
               local bc="build/obj-$tag/${idx}_$(basename "$src" .ll).bc"
               clang -target "$triple" "$opt" -flto -fno-stack-protector -Wno-override-module -c "$src" -o "$bc"
               bcs="$bcs $bc"
@@ -260,9 +260,9 @@ jobs:
             clang -target x86_64-unknown-linux-gnu "$opt" -fno-stack-protector -Wno-override-module \
               core/core.ll core/fmt.ll core/arena.ll core/hash.ll core/rng.ll \
               core/core_linux.ll core/core_linux_x64.ll \
-              math/libm_f64.ll math/libm_f32.ll math/float_bits.ll math/interval.ll \
+              math/libm_f64.ll math/libm_f32.ll math/float_bits.ll math/interval.ll net/ipv4.ll \
               compress/deflate.ll json/json.ll fs/path.ll fs/fs_linux.ll cli/cli.ll \
-              http/http_linux.ll test/test.ll tests/test_netmath_regress.ll \
+              net/tcp_linux.ll http/http_linux.ll test/test.ll tests/test_netmath_regress.ll \
               -lssl -lcrypto -o "build/test_netmath_regress_${opt#-}"
             "./build/test_netmath_regress_${opt#-}"
           done
@@ -301,7 +301,7 @@ jobs:
             mkdir -p "build/obj-$tag"
             local bcs=""
             local idx=0
-            for src in core/core.ll core/fmt.ll core/arena.ll core/hash.ll core/rng.ll core/core_macos.ll "$core_arch" math/libm_f64.ll math/libm_f32.ll math/float_bits.ll math/interval.ll compress/deflate.ll json/json.ll fs/path.ll fs/fs_macos.ll cli/cli.ll test/test.ll tests/test_std.ll tests/test_math_compress.ll tests/test_macos.ll; do
+            for src in core/core.ll core/fmt.ll core/arena.ll core/hash.ll core/rng.ll core/core_macos.ll "$core_arch" math/libm_f64.ll math/libm_f32.ll math/float_bits.ll math/interval.ll net/ipv4.ll compress/deflate.ll json/json.ll fs/path.ll fs/fs_macos.ll cli/cli.ll test/test.ll tests/test_std.ll tests/test_math_compress.ll tests/test_macos.ll; do
               local bc="build/obj-$tag/${idx}_$(basename "$src" .ll).bc"
               clang -target "$triple" "$opt" -flto -fno-stack-protector -Wno-override-module -c "$src" -o "$bc"
               bcs="$bcs $bc"

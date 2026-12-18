@@ -123,3 +123,9 @@ entry:
   call void @ExitProcess(i32 %code)
   unreachable
 }
+
+; Transparent hugepage advice is optional.
+define dso_local void @lml_advise_hugepage(ptr captures(none) %p, i64 %bytes) nounwind memory(none) {
+entry:
+  ret void
+}

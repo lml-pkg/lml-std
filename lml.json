@@ -13,6 +13,7 @@
     "lml/json": "path:json",
     "lml/fs": "path:fs",
     "lml/cli": "path:cli",
+    "lml/net": "path:net",
     "lml/test": "path:test"
   },
   "targets": {

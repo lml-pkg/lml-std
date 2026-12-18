@@ -1612,8 +1612,57 @@ entry:
   call void @lml_test_reset()
   call void @test_compress_regress()
   call void @test_math_regress()
+  call void @test_tcp_loopback()
   call void @test_http_regress()
   call void @test_http_std2_regress()
   %rc = call i32 @lml_test_finish()
   ret i32 %rc
+}
+
+@t_raw_tcp = private unnamed_addr constant [17 x i8] c"net/tcp_loopback\00", align 1
+declare i64 @lml_tcp_connect_ipv4(i32, i32, i32)
+declare i32 @lml_tcp_send_all(i64, ptr, i64)
+declare i64 @lml_tcp_close(i64)
+
+define internal void @test_tcp_loopback() nounwind {
+entry:
+  %addr = alloca [16 x i8], align 8
+  %alen = alloca i32, align 4
+  %byte = alloca i8, align 1
+  %srv = call i32 @socket(i32 2, i32 2049, i32 0)
+  store [16 x i8] zeroinitializer, ptr %addr, align 8
+  store i16 2, ptr %addr, align 2
+  %ip = getelementptr i8, ptr %addr, i64 4
+  store i32 16777343, ptr %ip, align 4
+  store i32 16, ptr %alen, align 4
+  %b = call i32 @bind(i32 %srv, ptr %addr, i32 16)
+  %l = call i32 @listen(i32 %srv, i32 1)
+  %n = call i32 @getsockname(i32 %srv, ptr %addr, ptr %alen)
+  %bl = or i32 %b, %l
+  %all = or i32 %bl, %n
+  %ready = icmp eq i32 %all, 0
+  br i1 %ready, label %connect, label %done
+connect:
+  %p = getelementptr i8, ptr %addr, i64 2
+  %be = load i16, ptr %p, align 2
+  %port = call i16 @llvm.bswap.i16(i16 %be)
+  %num = zext i16 %port to i32
+  %fd = call i64 @lml_tcp_connect_ipv4(i32 16777343, i32 %num, i32 2)
+  %sent = call i32 @lml_tcp_send_all(i64 %fd, ptr @t_raw_tcp, i64 1)
+  %cl = call i64 @lml_tcp_close(i64 %fd)
+  %client = call i32 @accept(i32 %srv, ptr null, ptr null)
+  store i8 0, ptr %byte, align 1
+  %count = call i64 @recv(i32 %client, ptr %byte, i64 1, i32 64)
+  %rc = call i32 @close(i32 %client)
+  %v = load i8, ptr %byte, align 1
+  %byteok = icmp eq i8 %v, 110
+  %closed = icmp eq i64 %cl, 0
+  %pass = and i1 %byteok, %closed
+  %ok = select i1 %pass, i32 %sent, i32 0
+  br label %done
+done:
+  %result = phi i32 [0, %entry], [%ok, %connect]
+  %release = call i32 @close(i32 %srv)
+  call void @lml_test_record(ptr @t_raw_tcp, i32 %result)
+  ret void
 }
