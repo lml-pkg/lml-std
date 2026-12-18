@@ -1226,6 +1226,85 @@ entry:
   ret i32 1
 }
 
+declare i32 @lml_fs_is_file(ptr)
+declare i64 @lml_fs_open_regular(ptr)
+declare i32 @lml_fs_get_cwd(ptr, i32)
+declare i32 @lml_path_is_absolute(ptr)
+declare i32 @lml_path_resolve(ptr, ptr, ptr, i32)
+declare void @lml_path_basename_into(ptr, ptr, i32)
+declare void @lml_path_stem_into(ptr, ptr, i32)
+
+@t_native = private constant [15 x i8] c"fs/native_path\00"
+@t_regular = private constant [16 x i8] c"fs/regular_only\00"
+@relative = private constant [12 x i8] c"dir/../x.ll\00"
+@file_leaf = private constant [5 x i8] c"x.ll\00"
+
+define internal void @test_native_path() nounwind {
+entry:
+  %cwd = alloca [1024 x i8], align 1
+  %path = alloca [1024 x i8], align 1
+  %name = alloca [16 x i8], align 1
+  %short = alloca [2 x i8], align 1
+  %n = call i32 @lml_fs_get_cwd(ptr %cwd, i32 1024)
+  %len = call i32 @lml_str_len(ptr %cwd)
+  %size = icmp eq i32 %n, %len
+  %absolute = call i32 @lml_path_is_absolute(ptr %cwd)
+  %resolved = call i32 @lml_path_resolve(ptr %cwd, ptr @relative, ptr %path, i32 1024)
+  call void @lml_path_basename_into(ptr %path, ptr %name, i32 16)
+  %base = call i32 @lml_str_eq(ptr %name, ptr @file_leaf)
+  call void @lml_path_stem_into(ptr %path, ptr %name, i32 16)
+  %stem = call i32 @lml_str_eq(ptr %name, ptr @leaf)
+  store i8 88, ptr %short
+  %too_small = call i32 @lml_path_resolve(ptr %cwd, ptr @relative, ptr %short, i32 2)
+  %z = load i8, ptr %short
+  store i8 88, ptr %short
+  %no_cwd = call i32 @lml_fs_get_cwd(ptr %short, i32 1)
+  %z2 = load i8, ptr %short
+  %cleared = or i8 %z, %z2
+  %nul = icmp eq i8 %cleared, 0
+  %bad = or i32 %too_small, %no_cwd
+  %rejected = icmp eq i32 %bad, 0
+  %valid = and i1 %size, %nul
+  %checks = and i1 %valid, %rejected
+  %names = and i32 %base, %stem
+  %paths = and i32 %absolute, %resolved
+  %ok = and i32 %names, %paths
+  %result = select i1 %checks, i32 %ok, i32 0
+  call void @lml_test_record(ptr @t_native, i32 %result)
+  ret void
+}
+
+define internal void @test_regular(ptr %file, ptr %empty) nounwind {
+entry:
+  %byte = alloca i8
+  %dir = call i32 @lml_fs_is_file(ptr @std_temp)
+  %is_file = call i32 @lml_fs_is_file(ptr %file)
+  %bad = call i64 @lml_fs_open_regular(ptr @std_temp)
+  %rejected = icmp slt i64 %bad, 0
+  br i1 %rejected, label %read, label %unexpected
+unexpected:
+  %closed = call i32 @lml_fs_close(i64 %bad)
+  br label %read
+read:
+  %fd = call i64 @lml_fs_open_regular(ptr %file)
+  %got = call i64 @lml_fs_read(i64 %fd, ptr %byte, i64 1)
+  %close = call i32 @lml_fs_close(i64 %fd)
+  %zero = call i64 @lml_fs_open_regular(ptr %empty)
+  %eof = call i64 @lml_fs_read(i64 %zero, ptr %byte, i64 1)
+  %close2 = call i32 @lml_fs_close(i64 %zero)
+  %a = or i32 %dir, %close
+  %b = or i32 %a, %close2
+  %no_error = icmp eq i32 %b, 0
+  %pass = and i1 %no_error, %rejected
+  %full = icmp eq i64 %got, 1
+  %blank = icmp eq i64 %eof, 0
+  %data = and i1 %full, %blank
+  %ok = and i1 %pass, %data
+  %result = select i1 %ok, i32 %is_file, i32 0
+  call void @lml_test_record(ptr @t_regular, i32 %result)
+  ret void
+}
+
 define internal void @test_fs_extended() nounwind {
 entry:
   %len = alloca i64, align 8
@@ -1248,6 +1327,7 @@ run:
   %error = zext i1 %negative to i32
   %w = call i32 @lml_fs_write_file_raw(ptr %a, ptr @d_fs_digits, i64 10)
   %empty = call i32 @lml_fs_write_file_raw(ptr %b, ptr @leaf, i64 0)
+  call void @test_regular(ptr %a, ptr %b)
   %data = call ptr @lml_fs_read_file_alloc(ptr %a, ptr %len)
   %n = load i64, ptr %len, align 8
   %size = icmp eq i64 %n, 10
@@ -1446,6 +1526,7 @@ entry:
   call void @test_options()
   call void @test_quotes()
   call void @test_path()
+  call void @test_native_path()
   call void @test_math_compress_all()
   %created = call i1 @setup_temp()
   br i1 %created, label %run, label %finish

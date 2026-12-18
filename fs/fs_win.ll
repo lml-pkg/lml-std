@@ -35,6 +35,7 @@ declare dllimport i32 @DeleteFileW(ptr)
 declare dllimport i32 @RemoveDirectoryW(ptr)
 declare dllimport i32 @MoveFileExW(ptr, ptr, i32)
 declare dllimport ptr @CreateFileW(ptr, i32, i32, ptr, i32, i32, ptr)
+declare dllimport i32 @GetFileType(ptr)
 declare dllimport i32 @GetFileSizeEx(ptr, ptr)
 declare dllimport i32 @ReadFile(ptr, ptr, i32, ptr, ptr)
 declare dllimport i32 @WriteFile(ptr, ptr, i32, ptr, ptr)
@@ -135,7 +136,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_fs_is_dir(ptr %path_u8) nounwind {
+define internal i32 @fs_is_kind(ptr %path_u8, i1 %directory) nounwind {
 entry:
   %okp = icmp ne ptr %path_u8, null
   br i1 %okp, label %do_chk, label %ret0
@@ -148,12 +149,25 @@ stat:
   call void @lml_free(ptr %pw)
   %ok1 = icmp ne i32 %attr, -1
   %db = and i32 %attr, 16
-  %ok2 = icmp ne i32 %db, 0
+  %dir = icmp ne i32 %db, 0
+  %ok2 = icmp eq i1 %dir, %directory
   %ok = and i1 %ok1, %ok2
   %res = zext i1 %ok to i32
   ret i32 %res
 ret0:
   ret i32 0
+}
+
+define dso_local i32 @lml_fs_is_dir(ptr %path) nounwind {
+entry:
+  %r = call i32 @fs_is_kind(ptr %path, i1 true)
+  ret i32 %r
+}
+
+define dso_local i32 @lml_fs_is_file(ptr %path) nounwind {
+entry:
+  %r = call i32 @fs_is_kind(ptr %path, i1 false)
+  ret i32 %r
 }
 
 define dso_local i32 @lml_fs_mkdir_p(ptr %dir_u8, i32 %mode) nounwind {
@@ -189,17 +203,22 @@ walk:
   %buf = phi ptr [ %stk, %use_stk ], [ %hbuf, %copy_heap ]
   %is_heap = phi i1 [ false, %use_stk ], [ true, %copy_heap ]
   call void @fs_norm_slashes(ptr %buf)
-  ; Only skip index <= 2 when a drive prefix ("X:") is present.
+  ; Do not try to create a bare drive prefix or the leading slash of a UNC path.
   %ge2 = icmp sge i32 %len, 2
   br i1 %ge2, label %chk_drive, label %set_min
 chk_drive:
   %p1 = getelementptr i8, ptr %buf, i64 1
   %c1 = load i8, ptr %p1, align 1
   %is_colon = icmp eq i8 %c1, 58 ; ':'
+  %first = load i8, ptr %buf, align 1
+  %slash0 = icmp eq i8 %first, 92
+  %slash1 = icmp eq i8 %c1, 92
+  %unc = and i1 %slash0, %slash1
+  %prefix = or i1 %is_colon, %unc
   br label %set_min
 set_min:
-  %has_drive = phi i1 [ false, %walk ], [ %is_colon, %chk_drive ]
-  %start_i = select i1 %has_drive, i32 3, i32 1
+  %has_prefix = phi i1 [ false, %walk ], [ %prefix, %chk_drive ]
+  %start_i = select i1 %has_prefix, i32 3, i32 1
   br label %loop
 loop:
   %i = phi i32 [ %start_i, %set_min ], [ %i1, %next ]
@@ -736,6 +755,42 @@ ret_primary:
   ret i32 %a
 }
 
+declare dllimport i32 @GetCurrentDirectoryW(i32, ptr)
+declare dllimport i32 @WideCharToMultiByte(i32, i32, ptr, i32, ptr, i32, ptr, ptr)
+
+; Return UTF-8 byte count excluding NUL; clear writable output on failure.
+define dso_local i32 @lml_fs_get_cwd(ptr %out_u8, i32 %cap) nounwind {
+entry:
+  %cw = alloca [32768 x i16], align 2
+  %present = icmp ne ptr %out_u8, null
+  br i1 %present, label %query, label %ret0
+query:
+  %r = call i32 @GetCurrentDirectoryW(i32 32768, ptr %cw)
+  %ok1 = icmp ugt i32 %r, 0
+  %ok2 = icmp ult i32 %r, 32768
+  %ok = and i1 %ok1, %ok2
+  br i1 %ok, label %conv, label %fail
+conv:
+  %room = icmp sgt i32 %cap, 0
+  br i1 %room, label %convert, label %fail
+convert:
+  ; Include the terminator in the conversion. Insufficient space is an error.
+  %bytes = call i32 @WideCharToMultiByte(i32 65001, i32 128, ptr %cw, i32 -1, ptr %out_u8, i32 %cap, ptr null, ptr null)
+  %converted = icmp sgt i32 %bytes, 0
+  br i1 %converted, label %done, label %fail
+done:
+  %n = sub i32 %bytes, 1
+  ret i32 %n
+fail:
+  %has_c = icmp sgt i32 %cap, 0
+  br i1 %has_c, label %z0, label %ret0
+z0:
+  store i8 0, ptr %out_u8, align 1
+  br label %ret0
+ret0:
+  ret i32 0
+}
+
 define dso_local i32 @lml_fs_exe_path(ptr %out_u8, i32 %cap) nounwind {
 entry:
   %valid = icmp ne ptr %out_u8, null
@@ -805,6 +860,25 @@ ret_err:
 ret_ok:
   %hi = ptrtoint ptr %h to i64
   ret i64 %hi
+}
+
+; CreateFileW without FILE_FLAG_BACKUP_SEMANTICS excludes directories.
+; Check the handle as well: devices and pipes are not disk files.
+define dso_local i64 @lml_fs_open_regular(ptr %path) nounwind {
+entry:
+  %fd = call i64 @lml_fs_open(ptr %path, i32 0, i32 0)
+  %bad = icmp slt i64 %fd, 0
+  br i1 %bad, label %done, label %check
+check:
+  %h = inttoptr i64 %fd to ptr
+  %kind = call i32 @GetFileType(ptr %h)
+  %disk = icmp eq i32 %kind, 1
+  br i1 %disk, label %done, label %reject
+reject:
+  %closed = call i32 @lml_fs_close(i64 %fd)
+  ret i64 -22
+done:
+  ret i64 %fd
 }
 
 define dso_local i64 @lml_fs_read(i64 %fd, ptr %buf, i64 %len) nounwind {

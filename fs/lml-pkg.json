@@ -9,14 +9,14 @@
   "sources": ["path.ll"],
   "targets": {
     "windows": {
-      "sources": ["fs_win.ll"],
+      "sources": ["fs_win.ll", "path_win.ll"],
       "winLibs": ["kernel32.lib"]
     },
     "linux": {
-      "sources": ["fs_linux.ll"]
+      "sources": ["fs_linux.ll", "path_posix.ll"]
     },
     "macos": {
-      "sources": ["fs_macos.ll"]
+      "sources": ["fs_macos.ll", "path_posix.ll"]
     }
   }
 }

@@ -86,7 +86,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_fs_is_dir(ptr %path_u8) nounwind {
+define internal i32 @fs_is_kind(ptr %path_u8, i1 %directory) nounwind {
 entry:
   ; __DARWIN_STRUCT_STAT64 is 144 bytes; allocate 160 bytes aligned to 8.
   %st = alloca [160 x i8], align 8
@@ -101,11 +101,24 @@ chk_mode:
   %mp = getelementptr i8, ptr %st, i64 4
   %mode = load i16, ptr %mp, align 2
   %ft = and i16 %mode, -4096 ; S_IFMT = 0xF000
-  %is_d = icmp eq i16 %ft, 16384 ; S_IFDIR = 0x4000
+  %want = select i1 %directory, i16 16384, i16 -32768 ; S_IFDIR or S_IFREG
+  %is_d = icmp eq i16 %ft, %want
   %res = zext i1 %is_d to i32
   ret i32 %res
 ret0:
   ret i32 0
+}
+
+define dso_local i32 @lml_fs_is_dir(ptr %path) nounwind {
+entry:
+  %r = call i32 @fs_is_kind(ptr %path, i1 true)
+  ret i32 %r
+}
+
+define dso_local i32 @lml_fs_is_file(ptr %path) nounwind {
+entry:
+  %r = call i32 @fs_is_kind(ptr %path, i1 false)
+  ret i32 %r
 }
 
 define dso_local i32 @lml_fs_mkdir_p(ptr %dir_u8, i32 %mode) nounwind {
@@ -219,6 +232,8 @@ ret0:
   ret i32 0
 }
 
+; Negative: not known to be a regular file. Zero: regular, no size hint.
+; Generic readers accept both and stream until EOF.
 define internal i64 @fs_size_hint(i32 %fd) nounwind {
 entry:
   %st = alloca [160 x i8], align 8
@@ -237,9 +252,10 @@ chk_reg:
   %pos_sz = icmp sgt i64 %fsz, 0
   %use_reg = and i1 %is_reg, %pos_sz
   %hint = select i1 %use_reg, i64 %fsz, i64 0
-  ret i64 %hint
+  %result = select i1 %is_reg, i64 %hint, i64 -1
+  ret i64 %result
 unknown:
-  ret i64 0
+  ret i64 -1
 }
 
 define dso_local i32 @lml_fs_read_file(ptr %path_u8, ptr %out_buf, i32 %max_bytes, ptr captures(address_is_null) %out_err) nounwind {
@@ -624,6 +640,34 @@ entry:
   ret i32 %r
 }
 
+declare ptr @getcwd(ptr, i64)
+
+; Return UTF-8 byte count excluding NUL; clear writable output on failure.
+define dso_local i32 @lml_fs_get_cwd(ptr %out_u8, i32 %cap) nounwind {
+entry:
+  %present = icmp ne ptr %out_u8, null
+  br i1 %present, label %query, label %ret0
+query:
+  %bad = icmp sle i32 %cap, 1
+  br i1 %bad, label %fail, label %do_call
+do_call:
+  %c64 = zext i32 %cap to i64
+  %r = call ptr @getcwd(ptr %out_u8, i64 %c64)
+  %ok = icmp ne ptr %r, null
+  br i1 %ok, label %good, label %fail
+good:
+  %n = call i32 @lml_str_len(ptr %out_u8)
+  ret i32 %n
+fail:
+  %has_c = icmp sgt i32 %cap, 0
+  br i1 %has_c, label %z0, label %ret0
+z0:
+  store i8 0, ptr %out_u8, align 1
+  br label %ret0
+ret0:
+  ret i32 0
+}
+
 define dso_local i32 @lml_fs_exe_path(ptr %out_u8, i32 %cap) nounwind {
 entry:
   %sz = alloca i32, align 4
@@ -649,7 +693,7 @@ ret0:
 ; mode <= 0 defaults to 0644 (420). Returns fd >= 0 or negative -errno.
 ; ============================================================================
 
-define dso_local i64 @lml_fs_open(ptr %path, i32 %flags, i32 %mode) nounwind {
+define internal i64 @fs_open(ptr %path, i32 %flags, i32 %mode, i1 %regular) nounwind {
 entry:
   %null_p = icmp eq ptr %path, null
   %bad_f = icmp ugt i32 %flags, 3
@@ -664,7 +708,8 @@ sel_flags:
   ; Darwin: O_CLOEXEC=16777216, O_CREAT=512, O_TRUNC=1024, O_APPEND=8
   %f0 = select i1 %is_w, i32 16778753, i32 16777216 ; O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC vs O_RDONLY|O_CLOEXEC
   %f1 = select i1 %is_rw, i32 16777730, i32 %f0     ; O_RDWR|O_CREAT|O_CLOEXEC
-  %of = select i1 %is_ap, i32 16777737, i32 %f1     ; O_WRONLY|O_CREAT|O_APPEND|O_CLOEXEC
+  %flags0 = select i1 %is_ap, i32 16777737, i32 %f1     ; O_WRONLY|O_CREAT|O_APPEND|O_CLOEXEC
+  %of = select i1 %regular, i32 16777220, i32 %flags0 ; O_RDONLY | O_NONBLOCK | O_CLOEXEC
   %def_m = icmp sle i32 %mode, 0
   %m32 = select i1 %def_m, i32 420, i32 %mode ; 0644
   br label %retry
@@ -683,6 +728,30 @@ ret_err:
 ret_ok:
   %fd64 = zext i32 %fd to i64
   ret i64 %fd64
+}
+
+define dso_local i64 @lml_fs_open(ptr %path, i32 %flags, i32 %mode) nounwind {
+entry:
+  %fd = call i64 @fs_open(ptr %path, i32 %flags, i32 %mode, i1 false)
+  ret i64 %fd
+}
+
+; Never wait for a FIFO writer. Check the open descriptor, not the path.
+define dso_local i64 @lml_fs_open_regular(ptr %path) nounwind {
+entry:
+  %fd = call i64 @fs_open(ptr %path, i32 0, i32 0, i1 true)
+  %bad = icmp slt i64 %fd, 0
+  br i1 %bad, label %done, label %check
+check:
+  %fd32 = trunc i64 %fd to i32
+  %hint = call i64 @fs_size_hint(i32 %fd32)
+  %regular = icmp sge i64 %hint, 0
+  br i1 %regular, label %done, label %reject
+reject:
+  %closed = call i32 @lml_fs_close(i64 %fd)
+  ret i64 -22
+done:
+  ret i64 %fd
 }
 
 define dso_local i64 @lml_fs_read(i64 %fd, ptr %buf, i64 %len) nounwind {

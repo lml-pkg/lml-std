@@ -101,6 +101,57 @@ fail:
   ret void
 }
 
+@t_posix = private constant [20 x i8] c"linux/native_limits\00"
+@dev_null = private constant [10 x i8] c"/dev/null\00"
+@literal_leaf = private constant [9 x i8] c"a\5Cb/../c\00"
+@literal_base = private constant [6 x i8] c"/a\5Cb/\00"
+@literal_result = private constant [7 x i8] c"/a\5Cb/c\00"
+declare i64 @lml_fs_open_regular(ptr)
+declare i32 @lml_path_resolve(ptr, ptr, ptr, i32)
+declare i32 @lml_str_eq(ptr, ptr)
+
+define internal void @test_native_limits() nounwind {
+entry:
+  %deep = alloca [260 x i8], align 1
+  %out = alloca [260 x i8], align 1
+  %fd = call i64 @lml_fs_open_regular(ptr @dev_null)
+  %reject = icmp slt i64 %fd, 0
+  br i1 %reject, label %path, label %close
+close:
+  %r = call i32 @lml_fs_close(i64 %fd)
+  br label %path
+path:
+  %literal = call i32 @lml_path_resolve(ptr @literal_base, ptr @literal_leaf, ptr %out, i32 7)
+  %same = call i32 @lml_str_eq(ptr %out, ptr @literal_result)
+  br label %loop
+loop:
+  %i = phi i32 [ 0, %path ], [ %next, %loop ]
+  %slot = getelementptr i8, ptr %deep, i32 %i
+  store i16 30767, ptr %slot, align 1 ; "/x" on all supported targets
+  %next = add i32 %i, 2
+  %more = icmp ult i32 %next, 258
+  br i1 %more, label %loop, label %limits
+limits:
+  %end = getelementptr i8, ptr %deep, i32 258
+  store i8 0, ptr %end
+  %over = call i32 @lml_path_resolve(ptr null, ptr %deep, ptr %out, i32 260)
+  %first = load i8, ptr %out
+  %nul = icmp eq i8 %first, 0
+  %cut = getelementptr i8, ptr %deep, i32 256
+  store i8 0, ptr %cut
+  %exact = call i32 @lml_path_resolve(ptr null, ptr %deep, ptr %out, i32 257)
+  %identical = call i32 @lml_str_eq(ptr %out, ptr %deep)
+  %ok = icmp eq i32 %over, 0
+  %test = and i1 %ok, %nul
+  %safe = and i1 %test, %reject
+  %a = and i32 %literal, %same
+  %b = and i32 %exact, %identical
+  %c = and i32 %a, %b
+  %result = select i1 %safe, i32 %c, i32 0
+  call void @lml_test_record(ptr @t_posix, i32 %result)
+  ret void
+}
+
 define dso_local void @test_std_platform_extra() nounwind {
 entry:
   %p_sm = call ptr @lml_alloc_zero(i64 48)
@@ -132,6 +183,7 @@ fail:
   call void @lml_test_record(ptr @t_lin_mem, i32 0)
   br label %after_mem
 after_mem:
+  call void @test_native_limits()
   call void @test_linux_fs_stream()
   call void @test_linux_arch_extra()
   ret void

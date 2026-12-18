@@ -260,5 +260,101 @@ finish:
   ret ptr %buf
 }
 
+declare i32 @lml_str_len(ptr captures(address_is_null)) nounwind memory(argmem: read)
+
+; Display helpers for either path syntax. A short buffer receives a terminated
+; prefix. The input must not overlap the output. Do not use for confinement.
+define dso_local void @lml_path_basename_into(ptr captures(address_is_null) %path, ptr captures(address_is_null) %out, i32 %cap) nounwind memory(argmem: readwrite) {
+entry:
+  %invalid = icmp sle i32 %cap, 0
+  %missing = icmp eq ptr %out, null
+  %bad_cap = or i1 %invalid, %missing
+  br i1 %bad_cap, label %done, label %init
+init:
+  store i8 0, ptr %out, align 1
+  %len = call i32 @lml_str_len(ptr %path)
+  %is_emp = icmp sle i32 %len, 0
+  br i1 %is_emp, label %done, label %trim_loop
+trim_loop:
+  %end = phi i32 [ %len, %init ], [ %em1, %trim_chk ]
+  %e_gt0 = icmp sgt i32 %end, 0
+  br i1 %e_gt0, label %trim_chk, label %all_sep
+trim_chk:
+  %em1 = sub i32 %end, 1
+  %e64 = zext i32 %em1 to i64
+  %ep = getelementptr i8, ptr %path, i64 %e64
+  %ec = load i8, ptr %ep, align 1
+  %esep = call i1 @path_separator(i8 %ec)
+  br i1 %esep, label %trim_loop, label %scan
+all_sep:
+  %has2 = icmp sge i32 %cap, 2
+  br i1 %has2, label %put_root, label %done
+put_root:
+  %r0 = load i8, ptr %path, align 1
+  store i8 %r0, ptr %out, align 1
+  %op1 = getelementptr i8, ptr %out, i64 1
+  store i8 0, ptr %op1, align 1
+  ret void
+scan:
+  %i = phi i32 [ %end, %trim_chk ], [ %im1, %chk ]
+  %gt0 = icmp sgt i32 %i, 0
+  br i1 %gt0, label %chk, label %copy_from
+chk:
+  %im1 = sub i32 %i, 1
+  %i64 = zext i32 %im1 to i64
+  %cp = getelementptr i8, ptr %path, i64 %i64
+  %c = load i8, ptr %cp, align 1
+  %sep = call i1 @path_separator(i8 %c)
+  br i1 %sep, label %copy_from, label %scan
+copy_from:
+  %start = phi i32 [ 0, %scan ], [ %i, %chk ]
+  %raw_n = sub i32 %end, %start
+  %lim = sub i32 %cap, 1
+  %fits = icmp sle i32 %raw_n, %lim
+  %cpy_n = select i1 %fits, i32 %raw_n, i32 %lim
+  %has_n = icmp sgt i32 %cpy_n, 0
+  br i1 %has_n, label %do_cpy, label %done
+do_cpy:
+  %s64 = zext i32 %start to i64
+  %cn64 = zext i32 %cpy_n to i64
+  %sp = getelementptr i8, ptr %path, i64 %s64
+  call void @llvm.memcpy.p0.p0.i64(ptr %out, ptr %sp, i64 %cn64, i1 false)
+  %zp = getelementptr i8, ptr %out, i64 %cn64
+  store i8 0, ptr %zp, align 1
+  br label %done
+done:
+  ret void
+}
+
+define dso_local void @lml_path_stem_into(ptr captures(address_is_null) %path, ptr captures(address_is_null) %out, i32 %cap) nounwind memory(argmem: readwrite) {
+entry:
+  %valid = icmp sgt i32 %cap, 0
+  %present = icmp ne ptr %out, null
+  %positive = and i1 %valid, %present
+  br i1 %positive, label %start, label %no_space
+no_space:
+  ret void
+start:
+  call void @lml_path_basename_into(ptr %path, ptr %out, i32 %cap)
+  %len = call i32 @lml_str_len(ptr %out)
+  br label %scan
+scan:
+  %i = phi i32 [ %len, %start ], [ %im1, %chk ]
+  %gt0 = icmp sgt i32 %i, 0
+  br i1 %gt0, label %chk, label %done
+chk:
+  %im1 = sub i32 %i, 1
+  %i64 = zext i32 %im1 to i64
+  %cp = getelementptr i8, ptr %out, i64 %i64
+  %c = load i8, ptr %cp, align 1
+  %is_dot = icmp eq i8 %c, 46
+  br i1 %is_dot, label %cut, label %scan
+cut:
+  store i8 0, ptr %cp, align 1
+  br label %done
+done:
+  ret void
+}
+
 attributes #0 = { nounwind memory(read) "no-builtins" }
 attributes #1 = { nounwind "no-builtins" }

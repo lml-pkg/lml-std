@@ -84,6 +84,21 @@ declare i32 @lml_cli_split_windows(ptr %line, ptr %emit, ptr %ctx)
 
 The option index is an `i32` cursor. Only a positive result advances it. The optional output borrows from `argv`. `emit` has signature `i32 (ptr ctx, ptr token)` and must copy a token before returning if it needs to keep it. See [lml/cli](../cli/README.md) for value modes and errors.
 
+## Native path and file helpers (`lml/fs`)
+
+```llvm
+declare i32 @lml_fs_get_cwd(ptr %out, i32 %cap)
+declare i32 @lml_path_resolve(ptr %base, ptr %rel, ptr %out, i32 %cap)
+declare i32 @lml_path_is_absolute(ptr %path)
+declare void @lml_path_normalize_separators(ptr %path)
+declare void @lml_path_basename_into(ptr %path, ptr %out, i32 %cap)
+declare void @lml_path_stem_into(ptr %path, ptr %out, i32 %cap)
+declare i32 @lml_fs_is_file(ptr %path)
+declare i64 @lml_fs_open_regular(ptr %path)
+```
+
+`get_cwd` returns a byte count, `resolve` a success flag, `open_regular` a caller-owned read descriptor or negative errno. Unlike the allocating, portable path helpers, native resolution uses host separators. See [limits and semantics](../fs/README.md#native-paths-and-regular-files).
+
 ## Cross-Platform Streaming File Descriptor API (`lml/fs`)
 
 Available identically on Windows (`fs_win.ll`), Linux (`fs_linux.ll`), and macOS (`fs_macos.ll`):
