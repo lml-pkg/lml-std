@@ -724,6 +724,7 @@ entry:
   call void @test_core_ext()
   call void @test_math()
   call void @test_math_edges()
+  call void @test_interval()
   call void @test_stream_edges()
   call void @test_compress()
   call void @test_std2_math_comp_json()
@@ -886,5 +887,59 @@ entry:
   %streams_8 = and i1 %streams_7, %preserved
   %streams_i = zext i1 %streams_8 to i32
   call void @lml_test_record(ptr @t_streams, i32 %streams_i)
+  ret void
+}
+
+%struct.LmlInterval = type { float, float }
+@t_round = private unnamed_addr constant [22 x i8] c"math/outward_interval\00", align 1
+
+declare float @lml_add_round_up(float, float)
+declare float @lml_sub_round_down(float, float)
+declare float @lml_div_round_up(float, float)
+declare float @lml_div_round_down(float, float)
+declare %struct.LmlInterval @lml_interval_from_error(float, float)
+declare %struct.LmlInterval @lml_interval_mul(%struct.LmlInterval, %struct.LmlInterval)
+declare %struct.LmlInterval @lml_interval_add(%struct.LmlInterval, %struct.LmlInterval)
+declare %struct.LmlInterval @lml_interval_sub(%struct.LmlInterval, %struct.LmlInterval)
+
+define internal void @test_interval() nounwind {
+entry:
+  %z = call %struct.LmlInterval @lml_interval_from_error(float -0.0, float 0.0)
+  %zl = extractvalue %struct.LmlInterval %z, 0
+  %zb = bitcast float %zl to i32
+  %exact = icmp eq i32 %zb, -2147483648
+  %up = call float @lml_add_round_up(float -0.0, float -0.0)
+  %down = call float @lml_sub_round_down(float 0.0, float 0.0)
+  %ui = bitcast float %up to i32
+  %di = bitcast float %down to i32
+  %a = icmp eq i32 %ui, 1
+  %b = icmp eq i32 %di, -2147483647
+  %ab = and i1 %a, %b
+  %zeros = and i1 %ab, %exact
+  %inf = call float @lml_div_round_up(float 1.0, float 0.0)
+  %nan = call float @lml_div_round_down(float 0.0, float 0.0)
+  %c = fcmp oeq float %inf, 0x7FF0000000000000
+  %d = fcmp uno float %nan, %nan
+  %cd = and i1 %c, %d
+  %edge = and i1 %cd, %zeros
+  %x = call %struct.LmlInterval @lml_interval_from_error(float 1.0, float 3.0)
+  %y = call %struct.LmlInterval @lml_interval_from_error(float -1.0, float 0.5)
+  %prod = call %struct.LmlInterval @lml_interval_mul(%struct.LmlInterval %x, %struct.LmlInterval %y)
+  %l = extractvalue %struct.LmlInterval %prod, 0
+  %h = extractvalue %struct.LmlInterval %prod, 1
+  %lo = fcmp olt float %l, -6.0
+  %hi = fcmp ogt float %h, 3.0
+  %both = and i1 %lo, %hi
+  %sum = call %struct.LmlInterval @lml_interval_add(%struct.LmlInterval %x, %struct.LmlInterval %y)
+  %diff = call %struct.LmlInterval @lml_interval_sub(%struct.LmlInterval %x, %struct.LmlInterval %y)
+  %s = extractvalue %struct.LmlInterval %sum, 0
+  %t = extractvalue %struct.LmlInterval %diff, 1
+  %e = fcmp olt float %s, -3.5
+  %f = fcmp ogt float %t, 5.5
+  %ef = and i1 %e, %f
+  %finite = and i1 %both, %ef
+  %ok = and i1 %finite, %edge
+  %r = zext i1 %ok to i32
+  call void @lml_test_record(ptr @t_round, i32 %r)
   ret void
 }

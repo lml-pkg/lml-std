@@ -119,3 +119,10 @@ declare i32 @lml_fs_close(i64 %fd)
 - `@lml_parallel_for` / `@lml_parallel_for_2d` use unsigned offset arithmetic (`total = (u64)end - (u64)start`) and `i64` 2D tile coordinates to prevent signed overflow near `INT64_MAX` / `INT32_MAX`.
 - External calls to `@lml_parallel_init`, `@lml_parallel_cleanup`, `@lml_parallel_for` and `@lml_parallel_for_2d` serialize on the pool mutex. Cleanup waits for active work to finish before reclaiming workers. Only one external caller participates as ID 0 at a time.
 - Within a callback, nested parallel calls execute inline and preserve the caller's ID (0 or worker ID 1 through N−1). Initialization and cleanup from callbacks are ignored, including on ID 0. Avoid waiting inside a callback for another external call that needs the pool mutex.
+
+### Outward rounding (`lml/math`)
+
+`%struct.LmlInterval = type { float, float }` (low, high), passed/returned by value.
+`lml_interval_from_error(float, float)` constructs it. `lml_interval_{add,sub,mul}`
+take two intervals and return one. Scalar `lml_{add,sub,mul,div}_round_{up,down}`
+take and return `float` (two operands). See [math](../math/README.md) for edge cases.

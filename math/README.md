@@ -24,3 +24,18 @@ The kernels assume round-to-nearest, ties-to-even and gradual underflow.
 - `quadratic` returns zero and leaves both outputs untouched for non-finite coefficients or roots that are non-finite after conversion to binary32.
 
 Run `lml decls` in your project to generate exact LLVM IR `declare` signatures.
+
+### Conservative binary32 bounds
+
+`lml_{add,sub,mul,div}_round_{up,down}(float, float)` evaluates in binary32
+then steps **one representable value** outward, even for exact results. This is
+not a change to the hardware rounding mode. NaNs propagate, outward infinities
+stay infinite, inward infinities step to the largest finite magnitude, and
+either signed zero steps to the appropriate signed minimum subnormal.
+
+`lml_interval_from_error(v, error)` requires nonnegative absolute error;
+zero error preserves both copies of `v` exactly, including negative zero.
+`lml_interval_add`, `lml_interval_sub`, `lml_interval_mul` operate on ordered
+closed pairs `{float low, float high}`. Multiplication considers all four
+corners. Undefined operations (e.g. zero times infinity) produce NaN bounds,
+not a validated enclosure. Use IEEE arithmetic without fast-math or FTZ.

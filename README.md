@@ -44,3 +44,6 @@ See [docs/ABI.md](docs/ABI.md) for ABI and struct layout conventions.
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+The modified pbrt-ports sources identified by SPDX headers (including
+`math/interval.ll`) retain [Apache-2.0](LICENSES/Apache-2.0.txt).
