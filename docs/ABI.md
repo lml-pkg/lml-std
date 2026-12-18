@@ -29,6 +29,7 @@ Portable `.ll` modules omit hardcoded `target datalayout` and `target triple` he
 | `lml/math` | `windows`, `linux`, `macos` | Pure-IR IEEE-754 f64/f32 `libm`, binary16 half-float, sRGB helpers |
 | `lml/compress` | `windows`, `linux`, `macos` | CRC32 (`.rodata` table), Adler-32, RFC 1951 DEFLATE inflate/deflate, zlib, capped gzip |
 | `lml/json` | `windows`, `linux`, `macos` | Streaming RFC 8259 JSON parser & escaper |
+| `lml/cli` | `windows`, `linux`, `macos` | [Argv and option parsing](../cli/README.md), only `lml/core` required |
 | `lml/fs` | `windows`, `linux`, `macos` | Filesystem, atomic write (`.tmp.<pid>.<seq>`, `O_EXCL|O_NOFOLLOW`), streaming FD I/O, env vars, standard dirs |
 | `lml/thread` | `linux-x86_64` | Zero-libc `clone` threads, futex wait/wake, monotonic clock, CPU count, `ParallelFor` / `ParallelFor2D` pool |
 | `lml/http` | `windows`, `linux` | Thread-safe refcount-pinned HTTP/HTTPS client (`winhttp.lib` on Windows; dynamic OpenSSL 3 + POSIX sockets on Linux) |
@@ -71,6 +72,17 @@ declare i32 @lml_parse_f64_n(ptr %s, i64 %len, ptr %out_end, ptr %out_val)
 - Skips leading ASCII whitespace (` `, `\t`, `\n`, `\r`) strictly within `[%s, %s + %len)`.
 - `@lml_parse_i64` / `@lml_parse_i64_n`: strict signed 64-bit overflow check (`INT64_MIN..INT64_MAX`, returns `0` on overflow).
 - `@lml_parse_f64` / `@lml_parse_f64_n`: preserves IEEE-754 subnormals down to `5e-324` (`0x0000000000000001`), and accepts case-insensitive `NaN`, `Inf`, and `Infinity` with optional `+`/`-` sign.
+
+## Option tables and command lines (`lml/cli`)
+
+```llvm
+%struct.LmlCliOption = type { ptr, i32, i32 } ; literal spelling, positive ID, value mode
+declare i32 @lml_cli_next_option(i32 %argc, ptr %argv, ptr %index, ptr %table, i32 %count, ptr %out_value)
+declare i32 @lml_cli_quote_windows(i32 %argc, ptr %argv, ptr %out_buf)
+declare i32 @lml_cli_split_windows(ptr %line, ptr %emit, ptr %ctx)
+```
+
+The option index is an `i32` cursor. Only a positive result advances it. The optional output borrows from `argv`. `emit` has signature `i32 (ptr ctx, ptr token)` and must copy a token before returning if it needs to keep it. See [lml/cli](../cli/README.md) for value modes and errors.
 
 ## Cross-Platform Streaming File Descriptor API (`lml/fs`)
 

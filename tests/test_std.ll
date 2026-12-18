@@ -1009,6 +1009,109 @@ done:
 
 @args = private constant [6 x ptr] [ptr @flag, ptr @number, ptr @frac, ptr @boolean, ptr @flag, ptr @over]
 
+%struct.LmlCliOption = type { ptr, i32, i32 }
+declare i32 @lml_cli_next_option(i32, ptr, ptr, ptr, i32, ptr)
+declare i32 @lml_cli_quote_windows(i32, ptr, ptr)
+declare i32 @lml_cli_split_windows(ptr, ptr, ptr)
+
+@t_opts = private constant [18 x i8] c"cli/exact_options\00"
+@t_quotes = private constant [19 x i8] c"cli/windows_quotes\00"
+@switch = private constant [3 x i8] c"-s\00"
+@jobs = private constant [3 x i8] c"-j\00"
+@attached = private constant [4 x i8] c"-j7\00"
+@seven = private constant [2 x i8] c"7\00"
+@wrong_case = private constant [4 x i8] c"--n\00"
+@blank = private constant [1 x i8] zeroinitializer
+@opts = private constant [3 x %struct.LmlCliOption] [
+  %struct.LmlCliOption { ptr @switch, i32 1, i32 0 },
+  %struct.LmlCliOption { ptr @flag, i32 2, i32 1 },
+  %struct.LmlCliOption { ptr @jobs, i32 3, i32 2 }
+]
+@words = private constant [9 x ptr] [ptr @switch, ptr @flag, ptr @blank, ptr @attached, ptr @jobs, ptr @number, ptr @wrong_case, ptr @boolean, ptr @flag]
+
+define internal i1 @check_option(i32 %argc, i32 %start, i32 %expect, i32 %end, ptr %value) nounwind {
+entry:
+  %idx = alloca i32, align 4
+  %out = alloca ptr, align 8
+  store i32 %start, ptr %idx
+  store ptr @leaf, ptr %out
+  %id = call i32 @lml_cli_next_option(i32 %argc, ptr @words, ptr %idx, ptr @opts, i32 3, ptr %out)
+  %pos = load i32, ptr %idx
+  %actual = load ptr, ptr %out
+  %a = icmp eq i32 %id, %expect
+  %b = icmp eq i32 %pos, %end
+  %eq = call i32 @lml_str_eq(ptr %actual, ptr %value)
+  %c = icmp eq i32 %eq, 1
+  %ab = and i1 %a, %b
+  %ok = and i1 %ab, %c
+  ret i1 %ok
+}
+
+define internal void @test_options() nounwind {
+entry:
+  %a = call i1 @check_option(i32 9, i32 0, i32 1, i32 1, ptr null)
+  %b = call i1 @check_option(i32 9, i32 1, i32 2, i32 3, ptr @blank)
+  %c = call i1 @check_option(i32 9, i32 3, i32 3, i32 4, ptr @seven)
+  %d = call i1 @check_option(i32 9, i32 4, i32 3, i32 6, ptr @number)
+  %e = call i1 @check_option(i32 9, i32 6, i32 -1, i32 6, ptr @leaf)
+  %f = call i1 @check_option(i32 9, i32 7, i32 -1, i32 7, ptr @leaf)
+  %g = call i1 @check_option(i32 9, i32 8, i32 -2, i32 8, ptr @leaf)
+  %h = call i1 @check_option(i32 9, i32 9, i32 0, i32 9, ptr @leaf)
+  %i = call i1 @check_option(i32 9, i32 -1, i32 -3, i32 -1, ptr @leaf)
+  %ab = and i1 %a, %b
+  %cd = and i1 %c, %d
+  %ef = and i1 %e, %f
+  %gh = and i1 %g, %h
+  %abcd = and i1 %ab, %cd
+  %efgh = and i1 %ef, %gh
+  %all = and i1 %abcd, %efgh
+  %ok = and i1 %all, %i
+  %r = zext i1 %ok to i32
+  call void @lml_test_record(ptr @t_opts, i32 %r)
+  ret void
+}
+
+@q_path = private constant [6 x i8] c"a b\5C\5C\00"
+@q_embedded = private constant [6 x i8] c"x\5C\22\09y\00"
+@q_words = private constant [5 x ptr] [ptr @q_path, ptr @blank, ptr @q_embedded, ptr @utf, ptr @blank]
+
+define internal i32 @expect_word(ptr captures(none) %index, ptr captures(address_is_null) %word) nounwind {
+entry:
+  %i = load i32, ptr %index, align 4
+  %room = icmp ult i32 %i, 5
+  br i1 %room, label %compare, label %stop
+compare:
+  %slot = getelementptr ptr, ptr @q_words, i32 %i
+  %expected = load ptr, ptr %slot, align 8
+  %same = call i32 @lml_str_eq(ptr %expected, ptr %word)
+  %next = add i32 %i, 1
+  store i32 %next, ptr %index, align 4
+  ret i32 %same
+stop:
+  ret i32 0
+}
+
+define internal void @test_quotes() nounwind {
+entry:
+  %buf = alloca %struct.LmlByteBuf, align 8
+  %index = alloca i32, align 4
+  call void @lml_buf_init(ptr %buf)
+  %quoted = call i32 @lml_cli_quote_windows(i32 5, ptr @q_words, ptr %buf)
+  %data = load ptr, ptr %buf
+  store i32 0, ptr %index
+  %split = call i32 @lml_cli_split_windows(ptr %data, ptr @expect_word, ptr %index)
+  %count = load i32, ptr %index
+  %stop = call i32 @lml_cli_split_windows(ptr %data, ptr @expect_word, ptr %index)
+  call void @lml_buf_free(ptr %buf)
+  %ok1 = icmp eq i32 %count, 5
+  %ok2 = icmp eq i32 %stop, 0
+  %both = and i1 %ok1, %ok2
+  %success = and i32 %quoted, %split
+  %result = select i1 %both, i32 %success, i32 0
+  call void @lml_test_record(ptr @t_quotes, i32 %result)
+  ret void
+}
+
 define internal void @test_cli() nounwind {
 entry:
   %idx = alloca i32, align 4
@@ -1340,6 +1443,8 @@ entry:
   call void @test_json()
   call void @test_json_alias()
   call void @test_cli()
+  call void @test_options()
+  call void @test_quotes()
   call void @test_path()
   call void @test_math_compress_all()
   %created = call i1 @setup_temp()

@@ -1,10 +1,10 @@
 {
   "name": "lml/cli",
   "version": "0.0.1",
-  "description": "Cross-platform zero-CRT CLI flag and CSV argument parser",
+  "description": "Cross-platform zero-CRT CLI option tables, argument quoting, flag and CSV parsing",
   "platforms": ["windows", "linux", "macos"],
   "dependencies": {
     "lml/core": "path:../core"
   },
-  "sources": ["cli.ll"]
+  "sources": ["cli.ll", "argv.ll"]
 }
