@@ -8,7 +8,11 @@ Zero-CRT / zero-libc LLVM IR standard library packages for [`lml`](https://githu
 
 Desktop, GUI, graphics, and platform-specific ecosystem packages live in [`lml-pkg/lml-ext`](https://github.com/lml-pkg/lml-ext).
 
-See [API calling contracts](docs/API.md) for ownership, units, failure modes and examples for the renamed functions.
+[Full API reference](docs/api/README.md) · [Contract notes](docs/API.md) · [ABI](docs/ABI.md)
+
+To refresh the module pages after editing an `; API:` comment or signature,
+run `python3 ../lml/tools/api.py . --write` with the sibling `lml` checkout.
+Omit `--write` to check for drift and missing direct tests.
 
 ## Packages
 
@@ -62,3 +66,19 @@ revision. Its **own** `lml.lock` supplies the bootstrap standard library in
 its normal test dependencies. Update the compiler SHA only after verifying
 that pair. [Upstream integration](https://github.com/lml-pkg/lml/actions/workflows/integration.yml)
 checks all three branch tips independently.
+
+## Optional Linux microbenchmarks
+
+With Clang/LLVM 23 and a sibling `lml` checkout (or set `LML_DIR`), run:
+
+```sh
+tools/build-bench.sh
+build/microbench --check
+```
+
+The kernels cover PCG32, scalar exp/log, four-lane exp and float-to-half.
+One `exp4f` call processes four values; its call rate is not the lane rate.
+`--check` verifies results without timing. To measure, replace `--check` with
+separate verified physical performance-core IDs, one per worker, on an idle host.
+See the [common runner](https://github.com/lml-pkg/lml/blob/main/tools/README.md#optional-linux-microbenchmarks)
+for warm-up, units and interpretation. These host tools are not library dependencies.

@@ -11,7 +11,7 @@ permissions:
 
 # Bootstrap with this compiler's own lml.lock, never the library under test.
 env:
-  LML_BOOTSTRAP: 2217337d2f502cc3083d5fed075ebf7171aa5766
+  LML_BOOTSTRAP: 025cfbf16270b57785abbbab73efe449d51e32cf
 
 jobs:
   windows:
@@ -193,6 +193,13 @@ jobs:
 
       - name: Compare math against MPFR (standalone test only)
         run: tools/check-math.sh
+
+      - name: Check generated API references and benchmark answers (no timing)
+        run: |
+          set -euo pipefail
+          python3 _lml/tools/api.py .
+          LML_DIR="$PWD/_lml" tools/build-bench.sh
+          build/microbench --check
 
       - name: Verify all LLVM IR modules with opt -passes=verify
         run: |
