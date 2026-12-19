@@ -2,7 +2,7 @@
 
 Zero-CRT argument parsing on all supported hosts. Depends only on `lml/core`.
 
-- `lml_cli_match_flag` and `lml_cli_arg_{str,i32,f32,bool}` match names without dashes, case-insensitively, with one or two dashes on input. They support `=value`. `lml_cli_parse_csv_ints` and `lml_cli_parse_csv_f32s` require an exact element count.
+- `lml_cli_match_flag` and `lml_cli_arg_{str,i32,f32,bool}` match names without dashes, case-insensitively, with one or two dashes on input. They support `=value`. `lml_cli_parse_csv_i32s` and `lml_cli_parse_csv_f32s` require an exact element count.
 - `lml_cli_next_option` is a separate, **case-sensitive** interface for tools with a fixed grammar. See the [ABI](../docs/ABI.md#option-tables-and-command-lines-lmlcli).
 
 Supply an array of `{ ptr spelling, i32 id, i32 mode }` rows. Include dashes in the nonempty spelling. Aliases can share a positive ID. The first matching row wins. Put longer spellings before an overlapping prefix.

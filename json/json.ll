@@ -201,7 +201,7 @@ ret_eof:
   ret i32 -1
 }
 
-define dso_local void @lml_json_adv(ptr captures(none) %jc) nounwind memory(argmem: readwrite) {
+define dso_local void @lml_json_advance_byte(ptr captures(none) %jc) nounwind memory(argmem: readwrite) {
 entry:
   %p_len = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 1
   %p_pos = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 2
@@ -251,7 +251,7 @@ loop:
   %ws = or i1 %wa, %wb
   br i1 %ws, label %step, label %done
 step:
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   br label %loop
 done:
   ret void
@@ -264,13 +264,13 @@ entry:
   %ok = icmp eq i32 %c, %ch
   br i1 %ok, label %hit, label %miss
 hit:
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   ret i32 1
 miss:
   ret i32 0
 }
 
-define dso_local i32 @lml_json_match_lit(ptr captures(none) %jc, ptr captures(none) %lit) nounwind {
+define dso_local i32 @lml_json_match_literal(ptr captures(none) %jc, ptr captures(none) %lit) nounwind {
 entry:
   %p_pos = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 2
   %saved_pos = load i32, ptr %p_pos, align 4
@@ -287,7 +287,7 @@ chk:
   %same = icmp eq i32 %c, %lc32
   br i1 %same, label %next, label %fail
 next:
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   %i1 = add nuw i64 %i, 1
   br label %loop
 ok:
@@ -340,7 +340,7 @@ step:
   %bad = icmp slt i32 %d, 0
   br i1 %bad, label %fail, label %ok_d
 ok_d:
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   %sh = shl i32 %acc, 4
   %acc1 = or i32 %sh, %d
   %i1 = add i32 %i, 1
@@ -480,7 +480,7 @@ after_save:
   %is_q = icmp eq i32 %q, 34
   br i1 %is_q, label %start, label %fail
 start:
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   br label %loop
 loop:
   %c = call i32 @lml_json_peek(ptr %jc)
@@ -494,7 +494,7 @@ chk_ctrl:
   %is_ctrl = icmp slt i32 %c, 32
   br i1 %is_ctrl, label %fail, label %chk_bs
 chk_bs:
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   %is_bs = icmp eq i32 %c, 92
   br i1 %is_bs, label %escape, label %emit_ch
 escape:
@@ -502,7 +502,7 @@ escape:
   %e_eof = icmp slt i32 %e, 0
   br i1 %e_eof, label %fail, label %esc_disp
 esc_disp:
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   switch i32 %e, label %fail [
     i32 34,  label %e_q
     i32 92,  label %e_bs
@@ -553,12 +553,12 @@ try_lo:
   %is_bs2 = icmp eq i32 %n1, 92
   br i1 %is_bs2, label %try_lo_u, label %emit_cp
 try_lo_u:
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   %n2 = call i32 @lml_json_peek(ptr %jc)
   %is_u2 = icmp eq i32 %n2, 117
   br i1 %is_u2, label %try_lo_hex, label %restore_pos
 try_lo_hex:
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   %ok_h2 = call i32 @parse_hex4(ptr %jc, ptr %u2)
   %h2_ok = icmp ne i32 %ok_h2, 0
   br i1 %h2_ok, label %chk_lo_range, label %restore_pos
@@ -595,7 +595,7 @@ push_raw:
   %rf = icmp eq i32 %ok_raw, 0
   br i1 %rf, label %fail, label %loop
 finish:
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   ret i32 1
 fail:
   store i32 %entry_pos, ptr %p_pos0, align 4
@@ -680,7 +680,7 @@ entry:
   %is_t = icmp eq i32 %c, 116
   br i1 %is_t, label %try_t, label %chk_f
 try_t:
-  %ok_t = call i32 @lml_json_match_lit(ptr %jc, ptr @s_true)
+  %ok_t = call i32 @lml_json_match_literal(ptr %jc, ptr @s_true)
   %tok = icmp ne i32 %ok_t, 0
   br i1 %tok, label %chk_t_delim, label %fail
 chk_t_delim:
@@ -691,7 +691,7 @@ chk_f:
   %is_f = icmp eq i32 %c, 102
   br i1 %is_f, label %try_f, label %fail
 try_f:
-  %ok_f = call i32 @lml_json_match_lit(ptr %jc, ptr @s_false)
+  %ok_f = call i32 @lml_json_match_literal(ptr %jc, ptr @s_false)
   %fok = icmp ne i32 %ok_f, 0
   br i1 %fok, label %chk_f_delim, label %fail
 chk_f_delim:
@@ -721,7 +721,7 @@ entry:
   %is_neg = icmp eq i32 %c0, 45
   br i1 %is_neg, label %adv_neg, label %digits
 adv_neg:
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   br label %digits
 digits:
   %neg = phi i1 [ false, %entry ], [ true, %adv_neg ]
@@ -734,7 +734,7 @@ chk_lead_zero:
   %is_z0 = icmp eq i32 %c1, 48
   br i1 %is_z0, label %lead_zero, label %loop_init
 lead_zero:
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   ; Must end on a valid JSON delimiter (rejects leading zeros 00/01, floats 0.5/0e1, garbage 0abc)
   %cz = call i32 @lml_json_peek(ptr %jc)
   %z_delim = call i1 @json_is_val_delim(i32 %cz)
@@ -767,7 +767,7 @@ chk_ovf:
   %ovf = or i1 %gt_cut, %ovf_eq
   br i1 %ovf, label %fail, label %step
 step:
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   %acc1 = mul i64 %acc, 10
   %acc2 = add i64 %acc1, %d64
   br label %loop
@@ -812,19 +812,19 @@ skip_str:
   %rs_ok = icmp ne i32 %rs, 0
   br i1 %rs_ok, label %chk_val_end, label %fail
 skip_t:
-  %rt = call i32 @lml_json_match_lit(ptr %jc, ptr @s_true)
+  %rt = call i32 @lml_json_match_literal(ptr %jc, ptr @s_true)
   %rt_ok = icmp ne i32 %rt, 0
   br i1 %rt_ok, label %chk_val_end, label %fail
 skip_f:
-  %rf = call i32 @lml_json_match_lit(ptr %jc, ptr @s_false)
+  %rf = call i32 @lml_json_match_literal(ptr %jc, ptr @s_false)
   %rf_ok = icmp ne i32 %rf, 0
   br i1 %rf_ok, label %chk_val_end, label %fail
 skip_n:
-  %rn = call i32 @lml_json_match_lit(ptr %jc, ptr @s_null)
+  %rn = call i32 @lml_json_match_literal(ptr %jc, ptr @s_null)
   %rn_ok = icmp ne i32 %rn, 0
   br i1 %rn_ok, label %chk_val_end, label %fail
 skip_obj:
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   call void @lml_json_skip_ws(ptr %jc)
   %o0 = call i32 @lml_json_peek(ptr %jc)
   %o_empty = icmp eq i32 %o0, 125
@@ -848,16 +848,16 @@ obj_next:
   %is_c = icmp eq i32 %sep, 44
   br i1 %is_c, label %obj_comma, label %obj_close
 obj_comma:
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   br label %obj_loop
 obj_close:
   %is_rb = icmp eq i32 %sep, 125
   br i1 %is_rb, label %obj_end, label %fail
 obj_end:
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   br label %chk_val_end
 skip_arr:
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   call void @lml_json_skip_ws(ptr %jc)
   %a0 = call i32 @lml_json_peek(ptr %jc)
   %a_empty = icmp eq i32 %a0, 93
@@ -873,27 +873,27 @@ arr_next:
   %ais_c = icmp eq i32 %asep, 44
   br i1 %ais_c, label %arr_comma, label %arr_close
 arr_comma:
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   br label %arr_loop
 arr_close:
   %ais_rb = icmp eq i32 %asep, 93
   br i1 %ais_rb, label %arr_end, label %fail
 arr_end:
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   br label %chk_val_end
 skip_num:
   ; RFC 8259 Section 6: number = [ minus ] int [ frac ] [ exp ]
   %is_minus = icmp eq i32 %c, 45
   br i1 %is_minus, label %num_adv_minus, label %num_int
 num_adv_minus:
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   br label %num_int
 num_int:
   %ni0 = call i32 @lml_json_peek(ptr %jc)
   %ni_z = icmp eq i32 %ni0, 48
   br i1 %ni_z, label %num_zero, label %num_nz
 num_zero:
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   %nz_next = call i32 @lml_json_peek(ptr %jc)
   %nz_g0 = icmp sge i32 %nz_next, 48
   %nz_l9 = icmp sle i32 %nz_next, 57
@@ -905,7 +905,7 @@ num_nz:
   %nz_ok = and i1 %nz_ge1, %nz_le9
   br i1 %nz_ok, label %num_int_loop, label %fail
 num_int_loop:
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   %nid = call i32 @lml_json_peek(ptr %jc)
   %nid_g = icmp sge i32 %nid, 48
   %nid_l = icmp sle i32 %nid, 57
@@ -916,14 +916,14 @@ num_chk_frac:
   %is_dot = icmp eq i32 %nf0, 46
   br i1 %is_dot, label %num_frac, label %num_chk_exp
 num_frac:
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   %nfd0 = call i32 @lml_json_peek(ptr %jc)
   %nfd_g = icmp sge i32 %nfd0, 48
   %nfd_l = icmp sle i32 %nfd0, 57
   %nfd_ok = and i1 %nfd_g, %nfd_l
   br i1 %nfd_ok, label %num_frac_loop, label %fail
 num_frac_loop:
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   %nfd = call i32 @lml_json_peek(ptr %jc)
   %nfl_g = icmp sge i32 %nfd, 48
   %nfl_l = icmp sle i32 %nfd, 57
@@ -936,14 +936,14 @@ num_chk_exp:
   %is_exp = or i1 %is_el, %is_eu
   br i1 %is_exp, label %num_exp, label %chk_val_end
 num_exp:
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   %nes = call i32 @lml_json_peek(ptr %jc)
   %nes_p = icmp eq i32 %nes, 43
   %nes_m = icmp eq i32 %nes, 45
   %nes_sgn = or i1 %nes_p, %nes_m
   br i1 %nes_sgn, label %num_exp_adv_sgn, label %num_exp_dig0
 num_exp_adv_sgn:
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   br label %num_exp_dig0
 num_exp_dig0:
   %ned0 = call i32 @lml_json_peek(ptr %jc)
@@ -952,7 +952,7 @@ num_exp_dig0:
   %ned_ok = and i1 %ned_g, %ned_l
   br i1 %ned_ok, label %num_exp_loop, label %fail
 num_exp_loop:
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   %ned = call i32 @lml_json_peek(ptr %jc)
   %nel_g = icmp sge i32 %ned, 48
   %nel_l = icmp sle i32 %ned, 57

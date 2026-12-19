@@ -54,7 +54,7 @@ entry:
   ret void
 }
 
-define dso_local i32 @lml_rng_uniform_u32_bound(ptr captures(none) %rng, i32 %b) nounwind memory(argmem: readwrite) {
+define dso_local i32 @lml_rng_uniform_u32_below(ptr captures(none) %rng, i32 %b) nounwind memory(argmem: readwrite) {
 entry:
   %le1 = icmp ule i32 %b, 1
   br i1 %le1, label %ret0, label %calc

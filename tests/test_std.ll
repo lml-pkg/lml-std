@@ -23,7 +23,7 @@ declare i32 @lml_iclamp(i32, i32, i32)
 declare i32 @lml_floor_i32(float)
 declare i32 @lml_ceil_i32(float)
 declare i32 @lml_round_i32(float)
-declare i64 @lml_pack_point(i32, i32)
+declare i64 @lml_pack_win32_point(i32, i32)
 declare i32 @lml_str_len(ptr)
 declare i32 @lml_str_eq(ptr, ptr)
 declare i32 @lml_str_eq_icase(ptr, ptr)
@@ -46,8 +46,9 @@ declare i32 @lml_parse_i64_n(ptr, i64, ptr, ptr)
 declare i32 @lml_parse_f64(ptr, ptr, ptr)
 declare i32 @lml_parse_f64_n(ptr, i64, ptr, ptr)
 declare void @lml_fmt_f64(ptr, double, i32)
+declare void @lml_fmt_f64_general(ptr, double, i32)
 declare void @lml_rng_init_default(ptr)
-declare i32 @lml_rng_uniform_u32_bound(ptr, i32)
+declare i32 @lml_rng_uniform_u32_below(ptr, i32)
 declare void @lml_arena_init(ptr, i64)
 declare ptr @lml_arena_alloc(ptr, i64, i64)
 declare void @lml_arena_free(ptr)
@@ -57,7 +58,7 @@ declare i64 @lml_murmur_hash64a(ptr, i64, i64)
 declare i32 @lml_json_append_escaped_string(ptr, ptr, i32)
 declare void @lml_json_init(ptr, ptr, i32)
 declare i32 @lml_json_expect_char(ptr, i32)
-declare i32 @lml_json_match_lit(ptr, ptr)
+declare i32 @lml_json_match_literal(ptr, ptr)
 declare i32 @lml_json_parse_string(ptr, ptr)
 declare i32 @lml_json_parse_bool(ptr, ptr)
 declare i32 @lml_json_parse_i64(ptr, ptr)
@@ -88,6 +89,9 @@ declare void @test_math_compress_all()
 @t_core_m1 = private unnamed_addr constant [21 x i8] c"core/m1_round_bounds\00", align 1
 @t_core_str = private unnamed_addr constant [16 x i8] c"core/str_basics\00", align 1
 @t_core_m2 = private unnamed_addr constant [21 x i8] c"core/m2_wstr_icase_n\00", align 1
+@t_general = private constant [32 x i8] c"core/general significant digits\00"
+@d_general = private constant [12 x i8] c"12,1.23e-05\00"
+@d_comma = private constant [2 x i8] c",\00"
 @t_core_m4 = private unnamed_addr constant [22 x i8] c"core/m4_fmt_bounded_n\00", align 1
 @t_core_m5l1 = private unnamed_addr constant [22 x i8] c"core/m5_rng_l1_arena\00\00", align 1
 @t_core_utf = private unnamed_addr constant [21 x i8] c"core/utf8_utf16_surr\00", align 1
@@ -193,7 +197,7 @@ entry:
   %cl1 = call i32 @lml_ceil_i32(float 1.25)
   %rd1 = call i32 @lml_round_i32(float 2.5)
   %ic1 = call i32 @lml_iclamp(i32 50, i32 0, i32 10)
-  %pk = call i64 @lml_pack_point(i32 -1, i32 2)
+  %pk = call i64 @lml_pack_win32_point(i32 -1, i32 2)
   %m1 = icmp eq i32 %fl1, -2
   %m2 = icmp eq i32 %cl1, 2
   %m3 = icmp eq i32 %rd1, 3
@@ -367,10 +371,21 @@ fin_n1:
   %foki = zext i1 %fok to i32
   call void @lml_test_record(ptr @t_core_m4, i32 %foki)
 
+  ; Round a halfway case to even, then append in scientific notation.
+  call void @lml_buf_init(ptr %fbuf)
+  call void @lml_fmt_f64_general(ptr %fbuf, double 12.5, i32 2)
+  %comma = call i32 @lml_buf_push_cstr(ptr %fbuf, ptr @d_comma)
+  call void @lml_fmt_f64_general(ptr %fbuf, double 1.23e-5, i32 6)
+  %general_str = load ptr, ptr %fdp, align 8
+  %general_eq = call i32 @lml_str_eq(ptr %general_str, ptr @d_general)
+  call void @lml_buf_free(ptr %fbuf)
+  call void @lml_test_record(ptr @t_general, i32 %general_eq)
+
   ; M5 (rng bound 0) + L1 (buf_push_bytes n<0, arena non-pow2 & align>64, hash)
   call void @lml_rng_init_default(ptr %rng)
-  %rb0 = call i32 @lml_rng_uniform_u32_bound(ptr %rng, i32 0)
-  %rb1 = call i32 @lml_rng_uniform_u32_bound(ptr %rng, i32 1)
+  %rb0 = call i32 @lml_rng_uniform_u32_below(ptr %rng, i32 0)
+  %rb1 = call i32 @lml_rng_uniform_u32_below(ptr %rng, i32 1)
+  %rb10 = call i32 @lml_rng_uniform_u32_below(ptr %rng, i32 10)
   call void @lml_buf_init(ptr %buf)
   %pb_neg = call i32 @lml_buf_push_bytes(ptr %buf, ptr @d_val, i32 -5)
   %pb_z = call i32 @lml_buf_push_bytes(ptr %buf, ptr @d_val, i32 0)
@@ -390,7 +405,10 @@ fin_n1:
   %r6 = icmp ne ptr %ar_256, null
   %r7 = icmp eq i64 %ar_rem, 0
   %r8 = icmp ne i64 %h64, 0
-  %ra1 = and i1 %r1, %r2
+  ; Bounds 0 and 1 must not consume the first default PCG32 draw (355248013).
+  %r10 = icmp eq i32 %rb10, 3
+  %degenerate = and i1 %r1, %r2
+  %ra1 = and i1 %degenerate, %r10
   %ra2 = and i1 %r3, %r4
   %ra3 = and i1 %r5, %r6
   %ra4 = and i1 %r7, %r8
@@ -645,10 +663,10 @@ entry:
   call void @lml_test_record(ptr @t_json_lsr, i32 %ls_both)
   call void @lml_buf_free(ptr %sbuf)
 
-  ; M6 regression: match_lit cursor preservation, raw controls, strict numbers, i64 overflow/leading-0
+  ; M6 regression: match_literal cursor preservation, raw controls, strict numbers, i64 overflow/leading-0
   %pos_p = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 2
   call void @lml_json_init(ptr %jc, ptr @d_j_trux, i32 4)
-  %ml_r = call i32 @lml_json_match_lit(ptr %jc, ptr @d_j_true)
+  %ml_r = call i32 @lml_json_match_literal(ptr %jc, ptr @d_j_true)
   %ml_pos = load i32, ptr %pos_p, align 4
   call void @lml_json_init(ptr %jc, ptr @d_j_ctrl_lf, i32 5)
   %ct_lf = call i32 @lml_json_parse_string(ptr %jc, ptr null)
@@ -921,7 +939,7 @@ declare i32 @lml_cli_arg_str(i32, ptr, ptr, ptr, ptr)
 declare i32 @lml_cli_arg_i32(i32, ptr, ptr, ptr, ptr)
 declare i32 @lml_cli_arg_f32(i32, ptr, ptr, ptr, ptr)
 declare i32 @lml_cli_arg_bool(i32, ptr, ptr, ptr, ptr)
-declare i32 @lml_cli_parse_csv_ints(ptr, ptr, i32)
+declare i32 @lml_cli_parse_csv_i32s(ptr, ptr, i32)
 declare i32 @lml_cli_parse_csv_f32s(ptr, ptr, i32)
 declare ptr @lml_path_dirname(ptr)
 declare ptr @lml_path_join(ptr, ptr)
@@ -1141,13 +1159,13 @@ entry:
   store i32 4, ptr %idx, align 4
   %invalid_rc = call i32 @lml_cli_arg_i32(i32 6, ptr @args, ptr %idx, ptr @name, ptr %out)
   %unchanged = load i32, ptr %idx, align 4
-  %ci = call i32 @lml_cli_parse_csv_ints(ptr @ints, ptr %arr, i32 2)
+  %ci = call i32 @lml_cli_parse_csv_i32s(ptr @ints, ptr %arr, i32 2)
   %i0 = load i32, ptr %arr, align 4
   %i1 = load i32, ptr %second, align 4
   %cf = call i32 @lml_cli_parse_csv_f32s(ptr @floats, ptr %arr, i32 2)
   %f0 = load float, ptr %arr, align 4
   %f1 = load float, ptr %second, align 4
-  %extra = call i32 @lml_cli_parse_csv_ints(ptr @ints, ptr %arr, i32 1)
+  %extra = call i32 @lml_cli_parse_csv_i32s(ptr @ints, ptr %arr, i32 1)
   %short = call i32 @lml_cli_parse_csv_f32s(ptr @badcsv, ptr %arr, i32 2)
   %check0 = icmp eq i32 %match, 2
   %check1 = icmp eq i32 %inline, 1

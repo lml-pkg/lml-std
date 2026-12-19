@@ -14,9 +14,9 @@ Cross-platform runtime primitives, memory allocators, growable byte buffer, math
 ## Key Types & APIs
 
 - **Memory & Arena**: `@memset`, `@memcpy`, `@memmove` (`no-builtins`), `@lml_alloc_zero` (zero-filled), `@lml_realloc` (newly grown bytes uninitialized across all OSes), `@lml_free`, `@lml_arena_init`, `@lml_arena_alloc`, `@lml_arena_alloc_zero`, `@lml_arena_reset`, `@lml_arena_free`
-- **ByteBuf & Fmt** (`%struct.LmlByteBuf = { ptr, i32, i32 }`): `@lml_buf_init`, `@lml_buf_clear`, `@lml_buf_free`, `@lml_buf_reserve`, `@lml_buf_push_u8`, `@lml_buf_push_bytes`, `@lml_buf_push_cstr`, `@lml_buf_push_u32_dec`, `@lml_buf_push_u64_hex16`, `@lml_parse_i64`, `@lml_parse_i64_n`, `@lml_parse_f64`, `@lml_parse_f64_n`, `@lml_parse_f32`, `@lml_fmt_u64`, `@lml_fmt_i64`, `@lml_fmt_f64`, `@lml_fmt_f32`
-- **Hash & RNG**: `@lml_murmur_hash64a`, `@lml_mix_bits`, `@lml_hash_u64`, `@lml_hash_f32`, `@lml_rng_init_default`, `@lml_rng_set_sequence`, `@lml_rng_uniform_u32`, `@lml_rng_uniform_u32_bound`, `@lml_rng_uniform_f32`, `@lml_rng_uniform_f64`, `@lml_rng_advance`
-- **Math**: `@lml_fmin`, `@lml_fmax`, `@lml_fclamp`, `@lml_iclamp`, `@lml_floor_i32`, `@lml_ceil_i32`, `@lml_round_i32`, `@lml_pack_point`
+- **ByteBuf & Fmt** (`%struct.LmlByteBuf = { ptr, i32, i32 }`): `@lml_buf_init`, `@lml_buf_clear`, `@lml_buf_free`, `@lml_buf_reserve`, `@lml_buf_push_u8`, `@lml_buf_push_bytes`, `@lml_buf_push_cstr`, `@lml_buf_push_u32_dec`, `@lml_buf_push_u64_hex16`, `@lml_parse_i64`, `@lml_parse_i64_n`, `@lml_parse_f64`, `@lml_parse_f64_n`, `@lml_parse_f32`, `@lml_fmt_u64`, `@lml_fmt_i64`, `@lml_fmt_f64`, `@lml_fmt_f64_general`, `@lml_fmt_f32`
+- **Hash & RNG**: `@lml_murmur_hash64a`, `@lml_mix_bits`, `@lml_hash_u64`, `@lml_hash_f32`, `@lml_rng_init_default`, `@lml_rng_set_sequence`, `@lml_rng_uniform_u32`, `@lml_rng_uniform_u32_below`, `@lml_rng_uniform_f32`, `@lml_rng_uniform_f64`, `@lml_rng_advance`
+- **Math**: `@lml_fmin`, `@lml_fmax`, `@lml_fclamp`, `@lml_iclamp`, `@lml_floor_i32`, `@lml_ceil_i32`, `@lml_round_i32`, `@lml_pack_win32_point`
 - **UTF-8 / ASCII strings**: `@lml_str_len`, `@lml_str_eq`, `@lml_str_eq_icase`, `@lml_str_cmp`, `@lml_str_cmp_icase`, `@lml_str_starts_with`, `@lml_str_ends_with`, `@lml_str_find`, `@lml_str_copy`, `@lml_str_append`, `@lml_str_trim_inplace`
 - **UTF-16 strings & codec**: `@lml_wstr_*`, `@lml_wstr_tolower_buf`, `@lml_utf8_to_utf16_buf` / `_alloc`, `@lml_utf16_to_utf8_buf` / `_alloc`
 - **Process / I/O**: `@lml_stdout_write`, `@lml_stderr_write`, `@lml_exit`, `@lml_arch_name`
@@ -27,8 +27,9 @@ Run `lml decls` in your project to generate exact LLVM IR `declare` signatures.
 
 - Decimal parsers round directly to binary32 or binary64, with ties to even. The bounded parser accepts a non-NUL-terminated slice.
 - Each `lml_fmt_*` call appends a complete number or leaves the buffer unchanged. The void API does not report allocation failure.
-- `lml_fmt_f64` and `lml_fmt_f32` round ties away from zero and use scientific notation for magnitudes at least `2^64`. `lml_fmt_f32_fixed` always uses fixed notation and rounds ties to even. All three accept 0–12 fractional digits. `lml_fmt_g` rounds ties to even at 1–15 significant digits, then chooses notation and trims fractional zeros. Precision below the range selects 6, and precision above it selects the maximum.
+- `lml_fmt_f64` and `lml_fmt_f32` round ties away from zero and use scientific notation for magnitudes at least `2^64`. `lml_fmt_f32_fixed` always uses fixed notation and rounds ties to even. All three accept 0–12 fractional digits. `lml_fmt_f64_general` rounds ties to even at 1–15 significant digits, then chooses notation and trims fractional zeros. Precision below the range selects 6, and precision above it selects the maximum.
 - `lml_fmin` and `lml_fmax` select the numeric operand when only one is NaN. For opposite signed zeros, the minimum is negative and the maximum positive. `lml_fclamp(v, lo, hi)` applies these rules as `min(max(v, lo), hi)`.
+- `lml_rng_uniform_u32_below(rng,b)` draws uniformly from `[0,b)` for positive unsigned `b`. Bounds 0 and 1 return zero without consuming a draw.
 - Uniform floats use the high 24 or 53 random bits on an evenly spaced grid in `[0, 1)`. This changes the floating-point sequence while preserving the PCG32 integer stream and draw counts.
 
 ## Strings and Linux syscalls

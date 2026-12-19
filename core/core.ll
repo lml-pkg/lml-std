@@ -1013,7 +1013,7 @@ do_round:
 }
 
 ; Packs two i32 coordinates into an x64 Win32 POINT passed by value as i64.
-define dso_local i64 @lml_pack_point(i32 %x, i32 %y) nounwind memory(none) {
+define dso_local i64 @lml_pack_win32_point(i32 %x, i32 %y) nounwind memory(none) {
   %x64 = zext i32 %x to i64
   %y64 = zext i32 %y to i64
   %ys = shl i64 %y64, 32

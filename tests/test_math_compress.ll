@@ -69,7 +69,7 @@ declare i32 @lml_gzip_decompress_capped(ptr, i64, i64, ptr, ptr)
 ; lml/json
 declare void @lml_json_init(ptr, ptr, i32)
 declare i32 @lml_json_peek(ptr)
-declare void @lml_json_adv(ptr)
+declare void @lml_json_advance_byte(ptr)
 declare i32 @lml_json_append_escaped_string(ptr, ptr, i32)
 declare i32 @lml_json_parse_string(ptr, ptr)
 declare i32 @lml_json_parse_string_cstr(ptr, ptr, i32)
@@ -579,8 +579,8 @@ after_mul:
   store i32 -1, ptr %jc_posp, align 4
   %pk_neg = call i32 @lml_json_peek(ptr %jc)
   call void @lml_json_init(ptr %jc, ptr @j_abc, i32 1)
-  call void @lml_json_adv(ptr %jc)
-  call void @lml_json_adv(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
+  call void @lml_json_advance_byte(ptr %jc)
   %adv_pos = load i32, ptr %jc_posp, align 4
   ; M5: negative depth + delimiter enforcement on i64/bool/skip
   call void @lml_json_init(ptr %jc, ptr @j_0p5, i32 3)

@@ -9,7 +9,8 @@ Streaming RFC 8259 JSON cursor parser and string escaper.
 ## Key Types & APIs
 
 - **Type**: `%struct.LmlJsonCursor = { ptr, i32, i32 }` (`data`, `len`, `pos`)
-- **Cursor navigation**: `@lml_json_init`, `@lml_json_peek`, `@lml_json_adv`, `@lml_json_skip_ws`, `@lml_json_expect_char`, `@lml_json_match_lit`
+- **Cursor navigation**: `@lml_json_init`, `@lml_json_peek`, `@lml_json_advance_byte`, `@lml_json_skip_ws`, `@lml_json_expect_char`, `@lml_json_match_literal`
+  - `lml_json_advance_byte` stops at the end of the buffer. `lml_json_match_literal` consumes an exact byte prefix and restores the cursor on mismatch; it does not check the token delimiter.
 - **Parsing**:
   - `@lml_json_parse_string` / `@lml_json_parse_string_cstr` (supports `\uXXXX` and UTF-16 surrogate pairs; rolls back cursor and `out_buf` on failure; `@lml_json_parse_string_cstr` rejects `dst == null`, `cap <= 0`, truncation `len >= cap`, and embedded NUL `\u0000`)
   - `@lml_json_parse_bool`, `@lml_json_parse_i64` (require valid JSON value delimiter after the token; roll back cursor on failure)

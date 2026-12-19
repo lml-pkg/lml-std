@@ -1072,7 +1072,7 @@ entry:
   ret void
 }
 
-define dso_local void @lml_fmt_g(ptr captures(none) %buf, double %v_in, i32 %prec_in) nounwind {
+define dso_local void @lml_fmt_f64_general(ptr captures(none) %buf, double %v_in, i32 %prec_in) nounwind {
 entry:
   call void @fmt_fp(ptr %buf, double %v_in, i32 %prec_in, i1 true, i1 false)
   ret void

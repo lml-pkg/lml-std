@@ -310,7 +310,7 @@ err:
 
 ; Parse exactly %n comma-separated signed 32-bit integers (e.g. "10,20,30,40").
 ; Returns 1 on success, 0 on parse/range/count error.
-define dso_local i32 @lml_cli_parse_csv_ints(ptr %s, ptr captures(address_is_null) %out_arr, i32 %n) nounwind {
+define dso_local i32 @lml_cli_parse_csv_i32s(ptr %s, ptr captures(address_is_null) %out_arr, i32 %n) nounwind {
 entry:
   %endp = alloca ptr, align 8
   %v64 = alloca i64, align 8
