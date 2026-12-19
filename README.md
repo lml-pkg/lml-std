@@ -51,3 +51,12 @@ MIT — see [LICENSE](LICENSE).
 
 The modified pbrt-ports sources identified by SPDX headers (including
 `math/interval.ll`) retain [Apache-2.0](LICENSES/Apache-2.0.txt).
+
+### Reproducible CI
+
+`LML_BOOTSTRAP` in [CI](.github/workflows/ci.yml) selects an exact compiler
+revision. Its **own** `lml.lock` supplies the bootstrap standard library in
+`_lml/build/std`. The package under test still comes from this checkout with
+its normal test dependencies. Update the compiler SHA only after verifying
+that pair. [Upstream integration](https://github.com/lml-pkg/lml/actions/workflows/integration.yml)
+checks all three branch tips independently.
