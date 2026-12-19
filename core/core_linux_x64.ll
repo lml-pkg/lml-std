@@ -23,27 +23,32 @@
   i64 28, i64 41, i64 54, i64 42, i64 44
 ], align 8
 
+; API: Borrow a static NUL-terminated CPU name for this build, not a runtime CPU model string.
 define dso_local ptr @lml_arch_name() nounwind memory(none) {
 entry:
   ret ptr @s_arch_x64
 }
 
+; API: Borrow this backend’s static target triple. Do not free it or assume that it describes a cross-compilation target.
 define dso_local ptr @lml_arch_linux_triple() nounwind memory(none) {
 entry:
   ret ptr @s_triple_lx64
 }
 
+; API: Return the current Linux target's O_DIRECTORY bit; this flag differs by architecture.
 define dso_local i32 @lml_sys_o_directory() nounwind memory(none) {
 entry:
   ret i32 65536 ; 0200000 on x86_64
 }
 
+; API: Issue a spin-loop hint. Not a memory barrier, mutex or scheduling guarantee.
 define dso_local void @lml_cpu_relax() nounwind {
 entry:
   call void asm sideeffect "pause", ""()
   ret void
 }
 
+; API: Dispatch an LML table ID (not a raw syscall number) with 1 machine arguments. Returns the kernel result or -ENOSYS for unknown IDs.
 define dso_local i64 @lml_linux_syscall1_by_id(i32 %id, i64 %a1) nounwind {
 entry:
   %ok = icmp ult i32 %id, 35
@@ -58,6 +63,7 @@ enosys:
   ret i64 -38
 }
 
+; API: Dispatch an LML table ID (not a raw syscall number) with 2 machine arguments. Returns the kernel result or -ENOSYS for unknown IDs.
 define dso_local i64 @lml_linux_syscall2_by_id(i32 %id, i64 %a1, i64 %a2) nounwind {
 entry:
   %ok = icmp ult i32 %id, 35
@@ -72,6 +78,7 @@ enosys:
   ret i64 -38
 }
 
+; API: Dispatch an LML table ID (not a raw syscall number) with 3 machine arguments. Returns the kernel result or -ENOSYS for unknown IDs.
 define dso_local i64 @lml_linux_syscall3_by_id(i32 %id, i64 %a1, i64 %a2, i64 %a3) nounwind {
 entry:
   %ok = icmp ult i32 %id, 35
@@ -86,6 +93,7 @@ enosys:
   ret i64 -38
 }
 
+; API: Dispatch an LML table ID (not a raw syscall number) with 4 machine arguments. Returns the kernel result or -ENOSYS for unknown IDs.
 define dso_local i64 @lml_linux_syscall4_by_id(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4) nounwind {
 entry:
   %ok = icmp ult i32 %id, 35
@@ -100,6 +108,7 @@ enosys:
   ret i64 -38
 }
 
+; API: Dispatch an LML table ID (not a raw syscall number) with 5 machine arguments. Returns the kernel result or -ENOSYS for unknown IDs.
 define dso_local i64 @lml_linux_syscall5_by_id(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5) nounwind {
 entry:
   ; clone with a new child stack cannot return through this frame.
@@ -123,6 +132,7 @@ enosys:
   ret i64 -38
 }
 
+; API: Dispatch an LML table ID (not a raw syscall number) with 6 machine arguments. Returns the kernel result or -ENOSYS for unknown IDs.
 define dso_local i64 @lml_linux_syscall6_by_id(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5, i64 %a6) nounwind {
 entry:
   ; clone with a new child stack cannot return through this frame.

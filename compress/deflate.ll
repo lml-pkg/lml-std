@@ -683,6 +683,7 @@ declare i32 @llvm.vector.reduce.add.v16i32(<16 x i32>)
   ]
 ], align 16
 
+; API: Update CRC-32 over len bytes, passing 0 for the first chunk and the preceding result thereafter.
 define dso_local i32 @lml_crc32(ptr captures(address_is_null) %data, i64 %len, i32 %init_crc) nounwind noinline noimplicitfloat memory(read) {
 entry:
   %c0 = xor i32 %init_crc, -1
@@ -828,6 +829,7 @@ done:
   ret i32 %res
 }
 
+; API: Return the zlib Adler-32 checksum of len bytes, starting with A=1 and B=0.
 define dso_local i32 @lml_adler32(ptr captures(address_is_null) %data, i64 %len) nounwind memory(read) {
 entry:
   %empty = icmp sle i64 %len, 0
@@ -2553,6 +2555,7 @@ entry:
 
 ; Raw RFC 1951 DEFLATE inflate into caller buffer.
 ; Returns 1 on success, 0 on error/overflow. Writes decompressed length to *out_len.
+; API: Decode raw RFC 1951 DEFLATE. Use disjoint input, destination capacity and i64 length slot. Returns 1 on success, 0 on error or insufficient space.
 define dso_local i32 @lml_inflate_raw(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr captures(address_is_null) %out_len) nounwind {
 entry:
   %sink = alloca %struct.OutSink, align 8
@@ -2595,6 +2598,7 @@ fail:
 ; RFC 1950 zlib Decompress & RFC 1952 gzip Decompress
 ; ============================================================================
 
+; API: Decode zlib and check the trailer. Use disjoint input, destination capacity and i64 length slot. Returns 1 on success, 0 on error or insufficient space.
 define dso_local i32 @lml_zlib_decompress(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr captures(address_is_null) %out_len) nounwind {
 entry:
   %sink = alloca %struct.OutSink, align 8
@@ -2692,6 +2696,7 @@ fail:
 
 ; Gzip decompress allocating output buffer (*out_buf via @lml_alloc, caller calls @lml_free).
 ; Enforces a 256 MiB default cap (268435456 bytes) against decompression bombs.
+; API: Decode concatenated gzip members with a 256 MiB ceiling. On 1, caller frees the resulting bytes with `lml_free`; 0 on failure.
 define dso_local i32 @lml_gzip_decompress_alloc(ptr %src, i64 %src_len, ptr %out_buf, ptr %out_len) nounwind {
 entry:
   %r = call i32 @lml_gzip_decompress_capped_alloc(ptr %src, i64 %src_len, i64 268435456, ptr %out_buf, ptr %out_len)
@@ -2701,6 +2706,7 @@ entry:
 ; RFC 1952 gzip decompress with strict output cap (max_out == 0 allows only 0-byte empty streams),
 ; reserved FLG bit rejection, FHCRC verification, trailing-garbage rejection, and concatenated
 ; multi-member gzip support (RFC 1952 §2.2).
+; API: Decode all gzip members up to max_out bytes (zero permits empty output only). On 1 free the allocation with `lml_free`; 0 on failure.
 define dso_local i32 @lml_gzip_decompress_capped_alloc(ptr %src, i64 %src_len, i64 %max_out, ptr %out_buf, ptr %out_len) nounwind {
 entry:
   %sink = alloca %struct.OutSink, align 8
@@ -3470,6 +3476,7 @@ overflow:
 }
 
 ; Raw RFC 1951 DEFLATE compress: fast 3-byte hash LZ77 + fixed Huffman (auto fallback to stored).
+; API: Encode raw DEFLATE without a container. Use disjoint input, destination capacity and i64 length slot. Returns 1 on success, 0 on error or insufficient space.
 define dso_local i32 @lml_deflate_raw(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr captures(address_is_null) %out_len) nounwind {
 entry:
   %neg_s = icmp slt i64 %src_len, 0
@@ -3529,6 +3536,7 @@ do_stored:
   ret i32 %sok
 }
 
+; API: Encode zlib including the checksum. Use disjoint input, destination capacity and i64 length slot. Returns 1 on success, 0 on error or insufficient space.
 define dso_local i32 @lml_zlib_compress(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr captures(address_is_null) %out_len) nounwind {
 entry:
   %raw_len = alloca i64, align 8

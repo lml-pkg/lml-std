@@ -13,6 +13,7 @@ declare i64 @llvm.cttz.i64(i64, i1)
 ; Zero-libm IEEE-754 rounding: trunc, floor, ceil, rint (round-to-nearest-even)
 ; ============================================================================
 
+; API: Drop the fractional part toward zero. Returns a double, not a signed integer.
 define dso_local double @lml_trunc(double %x) nounwind memory(none) alwaysinline {
 entry:
   %ax = call double @llvm.fabs.f64(double %x)
@@ -27,6 +28,7 @@ do_tr:
   ret double %res
 }
 
+; API: FP64: Round toward negative infinity without narrowing to an integer.
 define dso_local double @lml_floor(double %x) nounwind memory(none) alwaysinline {
 entry:
   %ax = call double @llvm.fabs.f64(double %x)
@@ -44,6 +46,7 @@ do_fl:
   ret double %res
 }
 
+; API: FP64: Round toward positive infinity without narrowing to an integer.
 define dso_local double @lml_ceil(double %x) nounwind memory(none) alwaysinline {
 entry:
   %ax = call double @llvm.fabs.f64(double %x)
@@ -61,6 +64,7 @@ do_ce:
   ret double %res
 }
 
+; API: Round a double to nearest integral value with ties to even, independent of integer conversion limits.
 define dso_local double @lml_rint(double %x) nounwind memory(none) alwaysinline {
 entry:
   %ax = call double @llvm.fabs.f64(double %x)
@@ -110,6 +114,7 @@ do_rn:
 ; ldexp(x, exp) -- exact scaling by 2^exp with subnormal/overflow handling
 ; ============================================================================
 
+; API: FP64: Scale the significand by an integer power of two. Overflow and underflow are possible.
 define dso_local double @lml_ldexp(double %x, i32 %exp_in) nounwind memory(none) {
 entry:
   %ax = call double @llvm.fabs.f64(double %x)
@@ -208,6 +213,7 @@ do_poly:
   ret double %res
 }
 
+; API: FP64: Natural exponential. Large positive values can overflow to infinity.
 define dso_local double @lml_exp(double %x) nounwind memory(none) {
 entry:
   %is_nan = fcmp uno double %x, %x
@@ -236,6 +242,7 @@ compute:
   ret double %res
 }
 
+; API: FP64: Raise two to the supplied real exponent. Very negative arguments can underflow to zero.
 define dso_local double @lml_exp2(double %x) nounwind memory(none) {
 entry:
   %is_nan = fcmp uno double %x, %x
@@ -264,6 +271,7 @@ compute:
   ret double %res
 }
 
+; API: FP64: Compute exp(x)-1 without the direct subtraction loss near zero.
 define dso_local double @lml_expm1(double %x) nounwind memory(none) {
 entry:
   %is_nan = fcmp uno double %x, %x
@@ -364,6 +372,7 @@ entry:
   ret double %res
 }
 
+; API: FP64: Natural logarithm. Zero maps to negative infinity and negative finite values are outside the real domain.
 define dso_local double @lml_log(double %x) nounwind memory(none) {
 entry:
   %is_nan = fcmp uno double %x, %x
@@ -413,6 +422,7 @@ extract:
   ret double %res
 }
 
+; API: FP64: Base-two logarithm. Use a strictly positive finite input for a finite result.
 define dso_local double @lml_log2(double %x) nounwind memory(none) {
 entry:
   %is_nan = fcmp uno double %x, %x
@@ -438,6 +448,7 @@ compute:
   ret double %res
 }
 
+; API: FP64: Compute log(1+x) near zero. Supply x greater than -1 for a finite result.
 define dso_local double @lml_log1p(double %x) nounwind memory(none) {
 entry:
   %is_nan = fcmp uno double %x, %x
@@ -746,6 +757,7 @@ entry:
   ret i64 %k_bits
 }
 
+; API: FP64: Write the sine then cosine of a radian angle into separate caller slots.
 define dso_local void @lml_sincos(double %x, ptr captures(none) %out_s, ptr captures(none) %out_c) nounwind memory(argmem: write) {
 entry:
   %ph_hi = alloca double, align 8
@@ -815,6 +827,7 @@ do_cw:
   ret void
 }
 
+; API: FP64: Sine of an angle in radians.
 define dso_local double @lml_sin(double %x) nounwind memory(none) {
 entry:
   %ph_hi = alloca double, align 8
@@ -880,6 +893,7 @@ eval_cos:
   ret double %res_c
 }
 
+; API: FP64: Cosine of an angle in radians.
 define dso_local double @lml_cos(double %x) nounwind memory(none) {
 entry:
   %ph_hi = alloca double, align 8
@@ -972,6 +986,7 @@ eval_cos:
   [2 x double] [double 0x3C1E542BA4020225, double 0x387EA72B4AFE3C2F]
 ], align 8
 
+; API: FP64: Tangent of an angle in radians. Near odd multiples of π/2 small changes in input can dominate.
 define dso_local double @lml_tan(double %x) nounwind memory(none) {
 entry:
   %hi = alloca double, align 8
@@ -1031,6 +1046,7 @@ kernel:
 ; atan(x), atan2(y, x), asin(x), acos(x) -- fdlibm atan and compensated angle reduction (<= 1 ULP)
 ; ============================================================================
 
+; API: FP64: Principal arctangent in radians. Use atan2 for explicit quadrants.
 define dso_local double @lml_atan(double %x_in) nounwind memory(none) {
 entry:
   %is_nan = fcmp uno double %x_in, %x_in
@@ -1202,6 +1218,7 @@ kernel:
   ret double %angle
 }
 
+; API: FP64: Return the quadrant-aware angle in radians. Argument order is y, then x.
 define dso_local double @lml_atan2(double %y, double %x) nounwind memory(none) {
 entry:
   %ny = fcmp uno double %y, %y
@@ -1312,6 +1329,7 @@ compute:
   ret double %angle
 }
 
+; API: FP64: Principal arcsine in radians for inputs in [-1,1]. Does not clamp out-of-range inputs.
 define dso_local double @lml_asin(double %x) nounwind memory(none) {
 entry:
   %mag = call double @unit_angle(double %x, i1 false)
@@ -1319,6 +1337,7 @@ entry:
   ret double %res
 }
 
+; API: FP64: Principal arccosine in radians for inputs in [-1,1]. Does not clamp out-of-range inputs.
 define dso_local double @lml_acos(double %x) nounwind memory(none) {
 entry:
   %res = call double @unit_angle(double %x, i1 true)
@@ -1725,6 +1744,7 @@ scale:
   ret double %res
 }
 
+; API: FP64: Raise the first argument to the second. Negative finite bases require integer exponents for real results.
 define dso_local double @lml_pow(double %x, double %y) nounwind memory(none) {
 entry:
   ; IEEE-754 / C99 F.9.4.4 special values
@@ -1821,6 +1841,7 @@ pos_pow:
   ret double %res
 }
 
+; API: FP64: Real cube root, including negative arguments.
 define dso_local double @lml_cbrt(double %x) nounwind memory(none) {
 entry:
   %ax = call double @llvm.fabs.f64(double %x)
@@ -1876,6 +1897,7 @@ refine:
   ret double %res
 }
 
+; API: FP64: Compute the Euclidean length of the two components, not its square.
 define dso_local double @lml_hypot(double %x, double %y) nounwind memory(none) {
 entry:
   %ax = call double @llvm.fabs.f64(double %x)
@@ -1948,6 +1970,7 @@ compute:
   ret double %res
 }
 
+; API: FP64: Hyperbolic sine, not a circular function; large magnitudes can overflow.
 define dso_local double @lml_sinh(double %x) nounwind memory(none) {
 entry:
   %ax = call double @llvm.fabs.f64(double %x)
@@ -1984,6 +2007,7 @@ do_big:
   ret double %rb
 }
 
+; API: FP64: Hyperbolic cosine with minimum 1 at zero. Large magnitudes can overflow.
 define dso_local double @lml_cosh(double %x) nounwind memory(none) {
 entry:
   %ax = call double @llvm.fabs.f64(double %x)
@@ -2000,6 +2024,7 @@ do_big:
   ret double %resb
 }
 
+; API: FP64: Hyperbolic tangent, bounded by -1 and 1 for real input.
 define dso_local double @lml_tanh(double %x) nounwind memory(none) {
 entry:
   %ax = call double @llvm.fabs.f64(double %x)
@@ -2046,6 +2071,7 @@ reduce:
   ret double %res
 }
 
+; API: FP64: Floating remainder using a truncated quotient. Sign follows the dividend; divisor must be nonzero.
 define dso_local double @lml_fmod(double %x, double %y) nounwind memory(none) {
 entry:
   %ax = call double @llvm.fabs.f64(double %x)
@@ -2128,6 +2154,7 @@ finish:
 ; erf(x) -- Exact SunPro fdlibm s_erf.c (matches glibc & pbrt-cs Libm.cs)
 ; ============================================================================
 
+; API: FP64: Gaussian error function. For real input the result is in [-1,1].
 define dso_local double @lml_erf(double %x) nounwind memory(none) {
 entry:
   %is_nan = fcmp uno double %x, %x

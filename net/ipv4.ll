@@ -6,6 +6,7 @@
 
 ; Parse "host:port" (supports "localhost:port" and dotted IPv4 "a.b.c.d:port")
 ; Outputs network-order IPv4 (u32) and host-order port (i32) ONLY on success; returns 1 on success.
+; API: Parse dotted decimal or localhost plus port. On 1 write network-order address and host-order port; on 0 leave both untouched.
 define dso_local i32 @lml_ipv4_parse_endpoint(ptr captures(address_is_null) %hp, ptr captures(address_is_null) %out_ip_be, ptr captures(address_is_null) %out_port) nounwind memory(argmem: readwrite) {
 entry:
   %octs = alloca [4 x i32], align 4

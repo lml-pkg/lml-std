@@ -65,6 +65,7 @@ declare <4 x double> @llvm.fmuladd.v4f64(<4 x double>, <4 x double>, <4 x double
 ; Rounding: floorf, ceilf (Zero-CRT, no @llvm.floor/@llvm.ceil)
 ; ============================================================================
 
+; API: FP32: Round toward negative infinity without narrowing to an integer.
 define dso_local float @lml_floorf(float %x) nounwind memory(none) alwaysinline {
 entry:
   %ax = call float @llvm.fabs.f32(float %x)
@@ -82,6 +83,7 @@ do_fl:
   ret float %res
 }
 
+; API: FP32: Round toward positive infinity without narrowing to an integer.
 define dso_local float @lml_ceilf(float %x) nounwind memory(none) alwaysinline {
 entry:
   %ax = call float @llvm.fabs.f32(float %x)
@@ -106,6 +108,7 @@ do_ce:
 ; Branchless unified Estrin sin/cos kernel on [-pi/4, pi/4]:
 ; - Uses 1.5*2^23 float round + single fpext <2 x float> -> <2 x double> (cvtps2pd, zero SSE2 false dep!)
 ; - Evaluates ONE double-precision Estrin polynomial via 64-byte L1 table @g_sc_poly (zero quadrant branches!)
+; API: FP32: Sine of an angle in radians.
 define dso_local float @lml_sinf(float %x) nounwind memory(none) {
 entry:
   ; Single fast guard: |x| in [2^-12, 8192) -> 0x39800000 <= ax_bits < 0x46000000
@@ -169,6 +172,7 @@ fast:
   ret float %res
 }
 
+; API: FP32: Cosine of an angle in radians.
 define dso_local float @lml_cosf(float %x) nounwind memory(none) {
 entry:
   %xb = bitcast float %x to i32
@@ -232,6 +236,7 @@ fast:
   ret float %res
 }
 
+; API: FP32: Write the sine then cosine of a radian angle into separate caller slots.
 define dso_local void @lml_sincosf(float %x, ptr captures(none) %out_s, ptr captures(none) %out_c) nounwind memory(argmem: write) {
 entry:
   %sd = alloca double, align 8
@@ -302,6 +307,7 @@ fast:
   ret void
 }
 
+; API: FP32: Tangent of an angle in radians. Near odd multiples of π/2 small changes in input can dominate.
 define dso_local float @lml_tanf(float %x) nounwind memory(none) {
 entry:
   %xb = bitcast float %x to i32
@@ -374,6 +380,7 @@ round:
 ; Inverse trig: asinf, acosf, atanf, atan2f
 ; ============================================================================
 
+; API: FP32: Principal arcsine in radians for inputs in [-1,1]. Does not clamp out-of-range inputs.
 define dso_local float @lml_asinf(float %x) nounwind memory(none) {
 entry:
   %xb = bitcast float %x to i32
@@ -428,6 +435,7 @@ fast:
   ret float %res
 }
 
+; API: FP32: Principal arccosine in radians for inputs in [-1,1]. Does not clamp out-of-range inputs.
 define dso_local float @lml_acosf(float %x) nounwind memory(none) {
 entry:
   %xb = bitcast float %x to i32
@@ -485,6 +493,7 @@ fast:
 }
 
 ; 100% branchless 3-region atanf: thresholds 0.5625 (9/16) & 2.25 avoid 0.5 binade loss (<= 1.0 ULP!)
+; API: FP32: Principal arctangent in radians. Use atan2 for explicit quadrants.
 define dso_local float @lml_atanf(float %x) nounwind memory(none) {
 entry:
   %xb = bitcast float %x to i32
@@ -554,6 +563,7 @@ entry:
   ret float %res
 }
 
+; API: FP32: Return the quadrant-aware angle in radians. Argument order is y, then x.
 define dso_local float @lml_atan2f(float %y, float %x) nounwind memory(none) {
 entry:
   %yd = fpext float %y to double
@@ -567,6 +577,7 @@ entry:
 ; Exponentials: expf, exp2f, expm1f
 ; ============================================================================
 
+; API: FP32: Natural exponential. Large positive values can overflow to infinity.
 define dso_local float @lml_expf(float %x) nounwind memory(none) {
 entry:
   %xd = fpext float %x to double
@@ -575,6 +586,7 @@ entry:
   ret float %r
 }
 
+; API: FP32: Raise two to the supplied real exponent. Very negative arguments can underflow to zero.
 define dso_local float @lml_exp2f(float %x) nounwind memory(none) {
 entry:
   ; Single fast guard: |x| < 126.0 guarantees k in [-126, 126], exact 2^n on integers
@@ -640,6 +652,7 @@ split_scale:
   ret float %res2
 }
 
+; API: FP32: Compute exp(x)-1 without the direct subtraction loss near zero.
 define dso_local float @lml_expm1f(float %x) nounwind memory(none) {
 entry:
   %d = fpext float %x to double
@@ -652,6 +665,7 @@ entry:
 ; Logarithms: logf, log2f, log1pf
 ; ============================================================================
 
+; API: FP32: Natural logarithm. Zero maps to negative infinity and negative finite values are outside the real domain.
 define dso_local float @lml_logf(float %x) nounwind memory(none) {
 entry:
   ; Single fast guard: positive normals [0x00800000, 0x7F7FFFFF]
@@ -710,6 +724,7 @@ core:
   ret float %res
 }
 
+; API: FP32: Base-two logarithm. Use a strictly positive finite input for a finite result.
 define dso_local float @lml_log2f(float %x) nounwind memory(none) {
 entry:
   %xd = fpext float %x to double
@@ -718,6 +733,7 @@ entry:
   ret float %r
 }
 
+; API: FP32: Compute log(1+x) near zero. Supply x greater than -1 for a finite result.
 define dso_local float @lml_log1pf(float %x) nounwind memory(none) {
 entry:
   %d = fpext float %x to double
@@ -805,6 +821,7 @@ do_exp2:
   ret float %res
 }
 
+; API: FP32: Raise the first argument to the second. Negative finite bases require integer exponents for real results.
 define dso_local float @lml_powf(float %x, float %y) nounwind memory(none) {
 entry:
   %xb = bitcast float %x to i32
@@ -914,6 +931,7 @@ pos_sub:
 ; cbrtf (deg-3 minimax on [1, 2] + 1 Halley iteration in f64 -> <= 0.51 ULP)
 ; ============================================================================
 
+; API: FP32: Real cube root, including negative arguments.
 define dso_local float @lml_cbrtf(float %x) nounwind memory(none) {
 entry:
   %xb = bitcast float %x to i32
@@ -976,6 +994,7 @@ core:
 ; Remaining f32 wrappers (hypot, sinh, cosh, tanh, fmod, ldexp, frexp)
 ; ============================================================================
 
+; API: FP32: Compute the Euclidean length of the two components, not its square.
 define dso_local float @lml_hypotf(float %x, float %y) nounwind memory(none) {
 entry:
   %xd = fpext float %x to double
@@ -985,6 +1004,7 @@ entry:
   ret float %f
 }
 
+; API: FP32: Hyperbolic sine, not a circular function; large magnitudes can overflow.
 define dso_local float @lml_sinhf(float %x) nounwind memory(none) {
 entry:
   %d = fpext float %x to double
@@ -993,6 +1013,7 @@ entry:
   ret float %f
 }
 
+; API: FP32: Hyperbolic cosine with minimum 1 at zero. Large magnitudes can overflow.
 define dso_local float @lml_coshf(float %x) nounwind memory(none) {
 entry:
   %d = fpext float %x to double
@@ -1001,6 +1022,7 @@ entry:
   ret float %f
 }
 
+; API: FP32: Hyperbolic tangent, bounded by -1 and 1 for real input.
 define dso_local float @lml_tanhf(float %x) nounwind memory(none) {
 entry:
   %d = fpext float %x to double
@@ -1009,6 +1031,7 @@ entry:
   ret float %f
 }
 
+; API: FP32: Floating remainder using a truncated quotient. Sign follows the dividend; divisor must be nonzero.
 define dso_local float @lml_fmodf(float %x, float %y) nounwind memory(none) {
 entry:
   %xd = fpext float %x to double
@@ -1018,6 +1041,7 @@ entry:
   ret float %f
 }
 
+; API: FP32: Scale the significand by an integer power of two. Overflow and underflow are possible.
 define dso_local float @lml_ldexpf(float %x, i32 %e) nounwind memory(none) {
 entry:
   %d = fpext float %x to double
@@ -1026,6 +1050,7 @@ entry:
   ret float %f
 }
 
+; API: Return the signed binary fraction and write the base-two exponent to an i32. For nonzero finite input the magnitude is in [0.5,1).
 define dso_local float @lml_frexpf(float %x, ptr captures(none) %out_exp) nounwind memory(argmem: write) {
 entry:
   %ax = call float @llvm.fabs.f32(float %x)
@@ -1059,6 +1084,7 @@ compute:
 ; Error functions: native f32 erff + Estrin erfinvf
 ; ============================================================================
 
+; API: FP32: Gaussian error function. For real input the result is in [-1,1].
 define dso_local float @lml_erff(float %x) nounwind memory(none) {
 entry:
   %ax = call float @llvm.fabs.f32(float %x)
@@ -1107,6 +1133,7 @@ tail:
 }
 
 ; Clamped pbrt-v4 estimate followed by one binary64 Newton step.
+; API: Inverse error function after clamping to [-0.99999f,0.99999f]. Inputs of ±1 yield finite values rather than infinities.
 define dso_local float @lml_erfinvf(float %x_in) nounwind memory(none) {
 entry:
   %lo = fcmp olt float %x_in, 0xBFEFFFEB00000000
@@ -1170,6 +1197,7 @@ refine:
 ; Fast Exponentials: expf_approx & exp4f_approx (split reduction + degree-6 Estrin)
 ; ============================================================================
 
+; API: Fast polynomial approximation to exp(x), not interchangeable with full expf for accuracy-sensitive work.
 define dso_local float @lml_expf_approx(float %x) nounwind memory(none) alwaysinline {
 entry:
   %is_nan = fcmp uno float %x, %x
@@ -1210,6 +1238,7 @@ entry:
   ret float %res
 }
 
+; API: Evaluate the approximate exp polynomial on four independent FP32 lanes. Not the full exp4f implementation.
 define dso_local <4 x float> @lml_exp4f_approx(<4 x float> %x) nounwind memory(none) alwaysinline {
 entry:
   %is_nan = fcmp uno <4 x float> %x, %x
@@ -1254,6 +1283,7 @@ entry:
 ; ============================================================================
 
 ; Branchless accurate <4 x float> exp (<= 1 ULP across full range including subnormals)
+; API: Natural exponential per FP32 lane. Overflow and underflow apply independently to each lane.
 define dso_local <4 x float> @lml_exp4f(<4 x float> %x) nounwind memory(none) {
 entry:
   %is_nan = fcmp uno <4 x float> %x, %x
@@ -1294,6 +1324,7 @@ entry:
 }
 
 ; Branchless accurate <4 x float> log (<= 1 ULP across full range including subnormals)
+; API: Natural logarithm per FP32 lane. Use positive finite inputs for finite results.
 define dso_local <4 x float> @lml_log4f(<4 x float> %x) nounwind memory(none) {
 entry:
   %is_z = fcmp oeq <4 x float> %x, zeroinitializer
@@ -1338,6 +1369,7 @@ entry:
 
 ; Negative bases are outside the contract, even for integer exponents.
 ; Branchless nonnegative-base <4 x float> pow via table-free <4 x double> exp2(y * log2(x)) (<= 0.52 ULP)
+; API: Raise each nonnegative base to its corresponding exponent. Negative bases are unsupported even for integer exponents.
 define dso_local <4 x float> @lml_pow4f_nonnegative_base(<4 x float> %x, <4 x float> %y) nounwind memory(none) {
 entry:
   %is_y0 = fcmp oeq <4 x float> %y, zeroinitializer
@@ -1443,6 +1475,7 @@ entry:
 }
 
 ; Branchless 4-wide sin/cos (<= 1 ULP for |x| < 8192, scalar Payne-Hanek fallback for huge/NaN)
+; API: Pass four angles in radians and two writable four-float vectors for sine and cosine, in that order.
 define dso_local void @lml_sincos4f(<4 x float> %x, ptr captures(none) %out_sin4, ptr captures(none) %out_cos4) nounwind memory(argmem: write) {
 entry:
   %s_arr = alloca [4 x float], align 16

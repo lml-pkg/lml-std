@@ -9,6 +9,7 @@ declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg)
 @s_slash = private constant [2 x i8] c"/\00"
 
 ; A backslash is an ordinary POSIX filename byte.
+; API: Rewrite separators in writable UTF-8 storage according to the target OS, not the filesystem contents.
 define dso_local void @lml_path_normalize_separators_inplace(ptr captures(none) %p) nounwind memory(argmem: readwrite) {
 entry:
   br label %loop
@@ -43,6 +44,7 @@ finish:
   ret void
 }
 
+; API: Return 1 for an absolute path under the target's lexical rules, 0 otherwise. Does not check existence.
 define dso_local i32 @lml_path_is_absolute(ptr captures(none) %p) nounwind memory(argmem: read) {
 entry:
   %c0 = load i8, ptr %p, align 1
@@ -53,6 +55,7 @@ entry:
 
 ; Resolve a relative base against the working directory. Absolute paths
 ; ignore the base. No partial result is returned on failure.
+; API: Write an absolute path to caller storage without resolving symlinks or checking existence. Not a containment check.
 define dso_local i32 @lml_path_resolve_lexical(ptr %base, ptr %rel, ptr %out, i32 %cap) nounwind {
 entry:
   %cwd = alloca [1024 x i8], align 1

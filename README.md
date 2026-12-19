@@ -1,5 +1,7 @@
 # lml-pkg/lml-std
 
+[Full module reference](docs/api/README.md) — signatures, contracts, targets, source and test links.
+
 Zero-CRT / zero-libc LLVM IR standard library packages for [`lml`](https://github.com/lml-pkg/lml).
 
 **Requires LLVM / Clang 23+** (CI pins LLVM 23.1.7 on Windows, Linux, and Homebrew macOS).

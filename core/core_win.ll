@@ -20,6 +20,7 @@ declare dllimport void @ExitProcess(i32)
 ; Process Heap Allocators
 ; ============================================================================
 
+; API: Allocate a byte region or return null. Initialize before reading; release with `lml_free`.
 define dso_local ptr @lml_alloc(i64 %bytes) nounwind {
 entry:
   %is_z = icmp eq i64 %bytes, 0
@@ -29,6 +30,7 @@ entry:
   ret ptr %p
 }
 
+; API: Allocate zeroed bytes or return null. Release successful results with `lml_free`.
 define dso_local ptr @lml_alloc_zero(i64 %bytes) nounwind {
 entry:
   %is_z = icmp eq i64 %bytes, 0
@@ -38,6 +40,7 @@ entry:
   ret ptr %p
 }
 
+; API: Resize a core allocation. On successful growth use the new pointer; retain the old one until success for nonzero sizes.
 define dso_local ptr @lml_realloc(ptr %old, i64 %bytes) nounwind {
 entry:
   %is_null = icmp eq ptr %old, null
@@ -54,6 +57,7 @@ grow:
   ret ptr %p1
 }
 
+; API: Release storage from the core allocator only, once. All derived pointers become invalid.
 define dso_local void @lml_free(ptr %p) nounwind {
 entry:
   %is_null = icmp eq ptr %p, null
@@ -106,18 +110,21 @@ done:
   ret void
 }
 
+; API: Write the specified number of bytes to standard output without a trailing newline or NUL. No status returned.
 define dso_local void @lml_stdout_write(ptr %buf, i32 %len) nounwind {
 entry:
   call void @lml_win_write_std(i32 -11, ptr %buf, i32 %len)
   ret void
 }
 
+; API: Write the specified number of bytes to standard error without a trailing newline or NUL. No status returned.
 define dso_local void @lml_stderr_write(ptr %buf, i32 %len) nounwind {
 entry:
   call void @lml_win_write_std(i32 -12, ptr %buf, i32 %len)
   ret void
 }
 
+; API: Terminate the process with the supplied status. No caller cleanup runs afterwards.
 define dso_local void @lml_exit(i32 %code) nounwind {
 entry:
   call void @ExitProcess(i32 %code)
@@ -125,6 +132,7 @@ entry:
 }
 
 ; Transparent hugepage advice is optional.
+; API: Best-effort large-page hint for a live region. Does not transfer ownership or promise a page size.
 define dso_local void @lml_advise_hugepage(ptr captures(none) %p, i64 %bytes) nounwind memory(none) {
 entry:
   ret void

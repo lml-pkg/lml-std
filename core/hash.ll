@@ -1,6 +1,7 @@
 ; lml/core (hash) -- Portable Zero-CRT MurmurHash64A & SplitMix64 MixBits.
 
 ; MurmurHash64A: m = 0xc6a4a7935bd1e995 = -4132994306676758123, r = 47.
+; API: Hash len bytes with the provided seed. This is a non-cryptographic hash, not an authenticator.
 define dso_local i64 @lml_murmur_hash64a(ptr captures(none) %key, i64 %len, i64 %seed) nounwind memory(read) {
 entry:
   %lm = mul i64 %len, -4132994306676758123
@@ -58,6 +59,7 @@ finalize:
 ; Exact pbrt-v4 MixBits(uint64_t v)
 ; c1 = 0x7fb5d329728ea185 = 9202493588570546565
 ; c2 = 0x81dadef4bc2dd44d = -9089707755183418291
+; API: Mix one 64-bit word for non-cryptographic indexing. No stored state or seed advancement.
 define dso_local i64 @lml_mix_bits(i64 %v0) nounwind memory(none) {
 entry:
   %s1 = lshr i64 %v0, 31
@@ -71,6 +73,7 @@ entry:
   ret i64 %v5
 }
 
+; API: Hash the eight bytes of the integer with the supplied seed, not its decimal representation.
 define dso_local i64 @lml_hash_u64(i64 %v, i64 %seed) nounwind memory(none) {
 entry:
   %buf = alloca i64, align 8
@@ -79,6 +82,7 @@ entry:
   ret i64 %r
 }
 
+; API: Hash a float with signed zeros normalized. Use the same seed for comparable results.
 define dso_local i64 @lml_hash_f32(float %v, i64 %seed) nounwind memory(none) {
 entry:
   %buf = alloca float, align 4

@@ -96,6 +96,7 @@ done:
   ret void
 }
 
+; API: Initialize a fresh session before sharing. HTTPS requires a session. Close after all users finish.
 define dso_local void @lml_http_session_init(ptr captures(none) %sess) nounwind memory(argmem: write) {
 entry:
   %hp = getelementptr %struct.LmlHttpSession, ptr %sess, i64 0, i32 0
@@ -241,6 +242,7 @@ ret_null:
 
 ; Returns a borrowed HINTERNET session handle (NOT refcount-pinned; caller must not race
 ; external use of the returned handle against @lml_http_session_close).
+; API: Borrow the cached platform handle without an extra reference. Do not release it or race use with session_close.
 define dso_local ptr @lml_http_session_borrow_handle(ptr captures(address_is_null) %sess, ptr %user_agent_w) nounwind {
 entry:
   %session_err = alloca i32, align 4
@@ -251,6 +253,7 @@ entry:
   ret ptr %h
 }
 
+; API: Detach the cached handle. For final shutdown, prevent new requests and wait for all users before closing.
 define dso_local void @lml_http_session_close(ptr captures(address_is_null) %sess) nounwind {
 entry:
   %s_null = icmp eq ptr %sess, null
@@ -844,6 +847,7 @@ free:
 ; - out_win_err: optional ptr to i32 Win32 error code on failure
 ; Automatic redirects are disabled (WINHTTP_OPTION_REDIRECT_POLICY_NEVER).
 ; Returns 1 if an HTTP response was received, 0 on transport/parameter error.
+; API: Use UTF-16 text, a byte body and milliseconds. HTTPS needs a session. Check both transport result and HTTP status; a response need not be 2xx.
 define dso_local i32 @lml_http_request_w(ptr captures(address_is_null) %sess, ptr %user_agent_w, ptr %verb_w, ptr %host_w, i16 %port, i32 %secure, ptr %path_w, ptr %headers_w, ptr %req_body, i32 %req_len, i32 %recv_timeout_ms, ptr %out_body, ptr captures(address_is_null) %out_status, ptr captures(address_is_null) %out_win_err) #0 {
 entry:
   %st = alloca i32, align 4

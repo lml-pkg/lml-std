@@ -9,6 +9,7 @@ declare dllimport i32 @WideCharToMultiByte(i32, i32, ptr, i32, ptr, i32, ptr, pt
 
 @s_bs = private constant [2 x i8] c"\5C\00"
 
+; API: Rewrite separators in writable UTF-8 storage according to the target OS, not the filesystem contents.
 define dso_local void @lml_path_normalize_separators_inplace(ptr captures(none) %p) nounwind memory(argmem: readwrite) {
 entry:
   br label %loop
@@ -67,6 +68,7 @@ entry:
   ret i1 %r
 }
 
+; API: Return 1 for an absolute path under the target's lexical rules, 0 otherwise. Does not check existence.
 define dso_local i32 @lml_path_is_absolute(ptr captures(none) %p) nounwind memory(argmem: read) {
 entry:
   %c = load i8, ptr %p
@@ -116,6 +118,7 @@ no:
 
 ; Resolve a relative base against the working directory. Absolute paths
 ; ignore the base. No partial result is returned on failure.
+; API: Write an absolute path to caller storage without resolving symlinks or checking existence. Not a containment check.
 define dso_local i32 @lml_path_resolve_lexical(ptr %base, ptr %rel, ptr %out, i32 %cap) nounwind {
 entry:
   %tmp = alloca [1024 x i8], align 1

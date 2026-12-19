@@ -12,12 +12,14 @@ declare i64 @lml_linux_syscall3_by_id(i32, i64, i64, i64)
 declare i64 @lml_linux_syscall5_by_id(i32, i64, i64, i64, i64, i64)
 declare i64 @lml_linux_syscall6_by_id(i32, i64, i64, i64, i64, i64, i64)
 
+; API: Release the socket once; return 0 or negative errno. Do not retry with a possibly reused descriptor.
 define dso_local i64 @lml_tcp_close(i64 %fd) nounwind {
 entry:
   %rc = call i64 @lml_linux_syscall1_by_id(i32 2, i64 %fd)
   ret i64 %rc
 }
 
+; API: Connect to a network-order IPv4 address and host-order port. Timeout is per operation in seconds. Returns -1 or a socket to close with tcp_close.
 define dso_local i64 @lml_tcp_connect_ipv4(i32 %ip_be, i32 %port_h, i32 %timeout_seconds) nounwind {
 entry:
   %sa = alloca %struct.SockAddrIn, align 8
@@ -79,6 +81,7 @@ fail:
   ret i64 -1
 }
 
+; API: Return 1 after sending all bytes, 0 on failure even after partial progress. Socket remains caller-owned.
 define dso_local i32 @lml_tcp_send_all(i64 %fd, ptr %buf, i64 %len) nounwind {
 entry:
   %invalid = icmp slt i64 %len, 0

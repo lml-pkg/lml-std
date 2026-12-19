@@ -66,6 +66,7 @@ done:
   ret i64 %i
 }
 
+; API: Parse a signed i64 prefix from len bytes, not necessarily terminated. Check success and the end pointer to require full consumption.
 define dso_local i32 @lml_parse_i64_slice(ptr %s, i64 %len, ptr captures(address_is_null) %out_end, ptr captures(address_is_null) %out_val) nounwind memory(argmem: readwrite) {
 entry:
   %is_null = icmp eq ptr %s, null
@@ -138,6 +139,7 @@ ret0:
   ret i32 0
 }
 
+; API: Parse a signed i64 prefix from NUL-terminated bytes. Check success and the end pointer to require full consumption.
 define dso_local i32 @lml_parse_i64(ptr %s, ptr captures(address_is_null) %out_end, ptr captures(address_is_null) %out_val) nounwind memory(argmem: readwrite) {
 entry:
   %r = call i32 @lml_parse_i64_slice(ptr %s, i64 9223372036854775807, ptr %out_end, ptr %out_val)
@@ -727,18 +729,21 @@ ret0:
   ret i32 0
 }
 
+; API: Parse a double prefix from len bytes, not necessarily terminated. Check success and the end pointer to require full consumption.
 define dso_local i32 @lml_parse_f64_slice(ptr %s, i64 %len, ptr captures(address_is_null) %out_end, ptr captures(address_is_null) %out_val) nounwind memory(argmem: readwrite) {
 entry:
   %ok = call i32 @parse_fp(ptr %s, i64 %len, ptr %out_end, ptr %out_val, i1 false)
   ret i32 %ok
 }
 
+; API: Parse a double prefix from NUL-terminated bytes. Check success and the end pointer to require full consumption.
 define dso_local i32 @lml_parse_f64(ptr %s, ptr captures(address_is_null) %out_end, ptr captures(address_is_null) %out_val) nounwind memory(argmem: readwrite) {
 entry:
   %ok = call i32 @parse_fp(ptr %s, i64 9223372036854775807, ptr %out_end, ptr %out_val, i1 false)
   ret i32 %ok
 }
 
+; API: Parse a float prefix from NUL-terminated bytes. Check success and the end pointer to require full consumption.
 define dso_local i32 @lml_parse_f32(ptr %s, ptr captures(address_is_null) %out_end, ptr captures(address_is_null) %out_val) nounwind memory(argmem: readwrite) {
 entry:
   %ok = call i32 @parse_fp(ptr %s, i64 9223372036854775807, ptr %out_end, ptr %out_val, i1 true)
@@ -787,6 +792,7 @@ one_dig:
   ret ptr %pt1
 }
 
+; API: Append unsigned base-10 digits to an initialized ByteBuf. The buffer may move.
 define dso_local void @lml_fmt_u64(ptr captures(none) %buf, i64 %v) nounwind {
 entry:
   %tmp = alloca [64 x i8], align 2
@@ -800,6 +806,7 @@ entry:
   ret void
 }
 
+; API: Append signed base-10 digits including any minus sign to an initialized ByteBuf; reload its data pointer afterwards.
 define dso_local void @lml_fmt_i64(ptr captures(none) %buf, i64 %v) nounwind {
 entry:
   %tmp = alloca [64 x i8], align 2
@@ -1059,12 +1066,14 @@ emit:
   ret void
 }
 
+; API: Append decimal FP64 using 0–12 fractional digits, ties away from zero. Allocation failure leaves the buffer unchanged.
 define dso_local void @lml_fmt_f64(ptr captures(none) %buf, double %v_in, i32 %prec_in) nounwind {
 entry:
   call void @fmt_fp(ptr %buf, double %v_in, i32 %prec_in, i1 false, i1 false)
   ret void
 }
 
+; API: Append decimal FP32 using 0–12 fractional digits, ties away from zero. Allocation failure leaves the buffer unchanged.
 define dso_local void @lml_fmt_f32(ptr captures(none) %buf, float %v, i32 %prec) nounwind {
 entry:
   %d = fpext float %v to double
@@ -1072,12 +1081,14 @@ entry:
   ret void
 }
 
+; API: Append 1–15 significant digits, ties to even, trimming fractional zeros. Precision below range selects 6; above range selects 15.
 define dso_local void @lml_fmt_f64_general(ptr captures(none) %buf, double %v_in, i32 %prec_in) nounwind {
 entry:
   call void @fmt_fp(ptr %buf, double %v_in, i32 %prec_in, i1 true, i1 false)
   ret void
 }
 
+; API: Append fixed notation with 0–12 fractional digits, ties to even. Allocation failure leaves the buffer unchanged.
 define dso_local void @lml_fmt_f32_fixed(ptr captures(none) %buf, float %v, i32 %digits_in) nounwind {
 entry:
   %d = fpext float %v to double

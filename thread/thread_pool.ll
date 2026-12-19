@@ -200,6 +200,7 @@ exit_worker:
   ret void
 }
 
+; API: Set up the shared worker pool before concurrent work. Request a count including the calling thread; clean up after use.
 define dso_local void @lml_parallel_init(i32 %nthreads_req) nounwind {
 entry:
   %me = call i32 @lml_x64_gettid()
@@ -261,6 +262,7 @@ ret:
   ret void
 }
 
+; API: Stop shared workers. Call only after jobs finish and before releasing worker resources.
 define dso_local void @lml_parallel_cleanup() nounwind {
 entry:
   %me = call i32 @lml_x64_gettid()
@@ -307,6 +309,7 @@ done:
   ret void
 }
 
+; API: Return the configured thread count including the caller, not the maximum OS CPU count.
 define dso_local i32 @lml_parallel_num_threads() nounwind {
 entry:
   call void @pool_lock()
@@ -319,6 +322,7 @@ entry:
 ; Nested calls from worker threads preserve caller's thread_id (1..N-1).
 ; Nested calls from the active outer caller preserve thread_id 0.
 ; Concurrent external OS threads serialize cleanly via the pool futex mutex.
+; API: Divide [start,end) into callback ranges; keep context alive until completion. Scheduling order is unspecified.
 define dso_local void @lml_parallel_for(i64 %start, i64 %end, i64 %chunk_req, ptr %fn, ptr %ctx) nounwind {
 entry:
   %empty = icmp sge i64 %start, %end
@@ -441,6 +445,7 @@ done:
   ret void
 }
 
+; API: Dispatch the half-open rectangle to workers. Synchronize shared outputs and keep the context live until return.
 define dso_local void @lml_parallel_for_2d(i32 %x0, i32 %y0, i32 %x1, i32 %y1, ptr %fn, ptr %ctx) nounwind {
 entry:
   %p2d = alloca %struct.Lml2DCtx, align 8

@@ -1,5 +1,7 @@
 # Standard library API: calling contracts
 
+[Full module reference](api/README.md) — signatures, contracts, targets, source and test links.
+
 This guide covers the renamed entry points. See [ABI and target tables](ABI.md) for
 layouts, supported targets and the Linux syscall ID table. The LLVM types are
 unchanged, but these are new link names: update both declarations and call sites
@@ -90,3 +92,10 @@ mode: even `1.0 + 1.0` steps past 2.0. See [interval operations](../math/interva
 | `lml_time_monotonic_ns`, `lml_time_monotonic_sec` | Linux monotonic clock for elapsed time: `i64` nanoseconds or `double` seconds, not Unix time. |
 | `lml_thread_affinity_cpu_count` | Linux logical CPUs allowed by the current thread's affinity, not physical cores or pool size. Falls back to 1 on failure. |
 | `lml_test_passed_count`, `lml_test_failed_count` | Read cumulative counts, not a boolean or the runner exit code. |
+
+## Maintaining the reference
+
+Keep the `; API:` line immediately above each public definition up to date.
+With a sibling checkout of `lml`, run `python3 ../lml/tools/api.py . --write`,
+then `python3 ../lml/tools/api.py .` and the actual tests. The checker records
+static calls, not runtime coverage. [Scope and limits](https://github.com/lml-pkg/lml/blob/main/tools/README.md).

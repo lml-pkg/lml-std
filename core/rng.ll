@@ -6,6 +6,7 @@
 ; PCG32_DEFAULT_STREAM = 0xda3e39cb94b95bdb = -2720673578348880933
 ; PCG32_MULT = 0x5851f42d4c957f2d = 6364136223846793005
 
+; API: Initialize the caller's PCG state deterministically. Use separate state for independently advancing workers.
 define dso_local void @lml_rng_init_default(ptr captures(none) %rng) nounwind memory(argmem: write) {
 entry:
   %sp = getelementptr %struct.LmlRng, ptr %rng, i64 0, i32 0
@@ -15,6 +16,7 @@ entry:
   ret void
 }
 
+; API: Advance PCG once and return all 32 output bits, interpreted as unsigned.
 define dso_local i32 @lml_rng_uniform_u32(ptr captures(none) %rng) nounwind memory(argmem: readwrite) {
 entry:
   %sp = getelementptr %struct.LmlRng, ptr %rng, i64 0, i32 0
@@ -38,6 +40,7 @@ entry:
   ret i32 %res
 }
 
+; API: Set the PCG stream and initial state, in that order. Repeating the pair reproduces the sequence.
 define dso_local void @lml_rng_set_sequence(ptr captures(none) %rng, i64 %seq_idx, i64 %seed) nounwind memory(argmem: readwrite) {
 entry:
   %sp = getelementptr %struct.LmlRng, ptr %rng, i64 0, i32 0
@@ -54,6 +57,7 @@ entry:
   ret void
 }
 
+; API: Sample below the unsigned exclusive bound with rejection. Supply a positive bound; draws consumed can vary.
 define dso_local i32 @lml_rng_uniform_u32_below(ptr captures(none) %rng, i32 %b) nounwind memory(argmem: readwrite) {
 entry:
   %le1 = icmp ule i32 %b, 1
@@ -73,6 +77,7 @@ done:
   ret i32 %res
 }
 
+; API: Advance PCG and return an FP32 sample in [0,1), never rounding up to 1.
 define dso_local float @lml_rng_uniform_f32(ptr captures(none) %rng) nounwind memory(argmem: readwrite) {
 entry:
   %u = call i32 @lml_rng_uniform_u32(ptr %rng)
@@ -82,6 +87,7 @@ entry:
   ret float %res
 }
 
+; API: Use two consecutive PCG outputs for a 53-bit FP64 sample in [0,1).
 define dso_local double @lml_rng_uniform_f64(ptr captures(none) %rng) nounwind memory(argmem: readwrite) {
 entry:
   %lo = call i32 @lml_rng_uniform_u32(ptr %rng)
@@ -96,6 +102,7 @@ entry:
   ret double %res
 }
 
+; API: Advance the PCG state by delta steps without materializing the skipped outputs. Use the same initialized stream.
 define dso_local void @lml_rng_advance(ptr captures(none) %rng, i64 %delta_in) nounwind memory(argmem: readwrite) {
 entry:
   %sp = getelementptr %struct.LmlRng, ptr %rng, i64 0, i32 0

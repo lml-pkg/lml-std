@@ -73,6 +73,7 @@ entry:
   ret i32 %ev
 }
 
+; API: Return 1 if the UTF-8 path exists, 0 otherwise. Not an atomic precondition for a later open.
 define dso_local i32 @lml_fs_exists(ptr %path_u8) nounwind {
 entry:
   %okp = icmp ne ptr %path_u8, null
@@ -109,18 +110,21 @@ ret0:
   ret i32 0
 }
 
+; API: Return 1 for a directory and 0 for a missing path or other kind of file.
 define dso_local i32 @lml_fs_is_dir(ptr %path) nounwind {
 entry:
   %r = call i32 @fs_is_kind(ptr %path, i1 true)
   ret i32 %r
 }
 
+; API: Return 1 for a file, 0 for directories or inaccessible paths. Use open_regular to obtain a descriptor.
 define dso_local i32 @lml_fs_is_file(ptr %path) nounwind {
 entry:
   %r = call i32 @fs_is_kind(ptr %path, i1 false)
   ret i32 %r
 }
 
+; API: Create missing parent directories and the leaf. Returns 1 on success; mode interpretation depends on the OS.
 define dso_local i32 @lml_fs_mkdir_p(ptr %dir_u8, i32 %mode) nounwind {
 entry:
   %stk = alloca [1024 x i8], align 1
@@ -191,6 +195,7 @@ ret0:
   ret i32 0
 }
 
+; API: Remove the specified UTF-8 path, not a recursive tree. Check for success (1).
 define dso_local i32 @lml_fs_remove(ptr %path_u8) nounwind {
 entry:
   %okp = icmp ne ptr %path_u8, null
@@ -217,6 +222,7 @@ ret0:
   ret i32 0
 }
 
+; API: Rename a UTF-8 path to its destination. Check for 1; cross-device moves can fail.
 define dso_local i32 @lml_fs_rename(ptr %src_u8, ptr %dst_u8) nounwind {
 entry:
   %ok1 = icmp ne ptr %src_u8, null
@@ -258,6 +264,7 @@ unknown:
   ret i64 -1
 }
 
+; API: Append at most max_bytes to an initialized ByteBuf. Check for 1; on 0 inspect the optional OS error. Clear first to replace.
 define dso_local i32 @lml_fs_read_file_append_to_buf(ptr %path_u8, ptr %out_buf, i32 %max_bytes, ptr captures(address_is_null) %out_err) nounwind {
 entry:
   %probe = alloca i8, align 1
@@ -420,6 +427,7 @@ fail_read:
   ret i32 0
 }
 
+; API: Replace via a temporary file. Returns 1 on success, 0 on failure; optional OS error is not a byte count.
 define dso_local i32 @lml_fs_write_file_atomic(ptr %path_u8, ptr %data, i32 %len, i32 %mode, ptr captures(address_is_null) %out_err) nounwind {
 entry:
   %tbuf = alloca %struct.LmlByteBuf, align 8
@@ -610,6 +618,7 @@ fail:
   ret i32 0
 }
 
+; API: Copy the entire UTF-8 value into cap bytes including NUL. Returns 0 on a missing variable or insufficient space.
 define dso_local i32 @lml_fs_get_env(ptr %name_u8, ptr %out_u8, i32 %cap) nounwind {
 entry:
   %valid = icmp ne ptr %name_u8, null
@@ -623,6 +632,7 @@ copy:
   ret i32 %r
 }
 
+; API: Write the user configuration directory to cap UTF-8 bytes including NUL. Returns 1 on success, not a descriptor.
 define dso_local i32 @lml_fs_user_config_dir(ptr %out_u8, i32 %cap) nounwind {
 entry:
   %home = call ptr @getenv(ptr @s_fs_env_home)
@@ -630,6 +640,7 @@ entry:
   ret i32 %r
 }
 
+; API: Write the user runtime directory to cap UTF-8 bytes including NUL. Returns 0 if unavailable or too long.
 define dso_local i32 @lml_fs_user_runtime_dir(ptr %out_u8, i32 %cap) nounwind {
 entry:
   %tmp = call ptr @getenv(ptr @s_fs_env_tmpdir)
@@ -643,6 +654,7 @@ entry:
 declare ptr @getcwd(ptr, i64)
 
 ; Return UTF-8 byte count excluding NUL; clear writable output on failure.
+; API: Copy the current working directory into caller storage including NUL. Check for 1 before reading it.
 define dso_local i32 @lml_fs_get_cwd(ptr %out_u8, i32 %cap) nounwind {
 entry:
   %present = icmp ne ptr %out_u8, null
@@ -668,6 +680,7 @@ ret0:
   ret i32 0
 }
 
+; API: Copy this program's executable path into cap bytes including NUL. Check for 1 before reading it.
 define dso_local i32 @lml_fs_exe_path(ptr %out_u8, i32 %cap) nounwind {
 entry:
   %sz = alloca i32, align 4
@@ -730,6 +743,7 @@ ret_ok:
   ret i64 %fd64
 }
 
+; API: Use modes 0=read, 1=truncate, 2=read/write-create, 3=append. On success close the returned descriptor with `lml_fs_close`.
 define dso_local i64 @lml_fs_open(ptr %path, i32 %flags, i32 %mode) nounwind {
 entry:
   %fd = call i64 @fs_open(ptr %path, i32 %flags, i32 %mode, i1 false)
@@ -737,6 +751,7 @@ entry:
 }
 
 ; Never wait for a FIFO writer. Check the open descriptor, not the path.
+; API: Open a regular file for reading. Check failure before use and release the handle with `lml_fs_close`.
 define dso_local i64 @lml_fs_open_regular(ptr %path) nounwind {
 entry:
   %fd = call i64 @fs_open(ptr %path, i32 0, i32 0, i1 true)
@@ -754,6 +769,7 @@ done:
   ret i64 %fd
 }
 
+; API: Read up to len bytes; return bytes read, zero at EOF, or a negative error. A short read is not necessarily EOF.
 define dso_local i64 @lml_fs_read(i64 %fd, ptr %buf, i64 %len) nounwind {
 entry:
   %bad_fd1 = icmp slt i64 %fd, 0
@@ -792,6 +808,7 @@ done:
   ret i64 %r
 }
 
+; API: Write len bytes; return bytes transferred, possibly partial, or a negative error before progress. Caller retains the descriptor.
 define dso_local i64 @lml_fs_write(i64 %fd, ptr %buf, i64 %len) nounwind {
 entry:
   %result = call i64 @fs_write_loop(i64 %fd, ptr %buf, i64 %len, i1 true)
@@ -857,6 +874,7 @@ ret_ok:
   ret i64 %len
 }
 
+; API: Reposition by a signed byte offset relative to whence. Check for a negative result before using the position.
 define dso_local i64 @lml_fs_seek(i64 %fd, i64 %offset, i32 %whence) nounwind {
 entry:
   %bad_fd1 = icmp slt i64 %fd, 0
@@ -884,6 +902,7 @@ done:
   ret i64 %r
 }
 
+; API: Release a descriptor once. Check the close status, including after successful writes.
 define dso_local i32 @lml_fs_close(i64 %fd) nounwind {
 entry:
   %bad1 = icmp slt i64 %fd, 0
@@ -909,6 +928,7 @@ ret0:
 ; 64-Bit Whole-File I/O & Directory Listing (macOS)
 ; ============================================================================
 
+; API: Read through EOF and NUL-terminate the result. Check null and free successful storage with `lml_free`. Use the length for binary files.
 define dso_local ptr @lml_fs_read_file_alloc(ptr %path, ptr captures(address_is_null) %out_len) nounwind {
 entry:
   %probe = alloca i8, align 1
@@ -999,6 +1019,7 @@ ret_null:
 }
 
 ; Writes directly, not via replacement. Success is 0, unlike the atomic writer.
+; API: Write without atomic replacement. Zero means the entire write and close succeeded. A negative error may leave a partial file.
 define dso_local i32 @lml_fs_write_file_direct_status(ptr %path, ptr %data, i64 %len) nounwind {
 entry:
   %path_null = icmp eq ptr %path, null
@@ -1034,6 +1055,7 @@ do_close:
   ret i32 %cl
 }
 
+; API: Call cb for entries; nonzero stops successfully. Links are not directories. Negative errors indicate failed enumeration.
 define dso_local i32 @lml_fs_list_dir(ptr %dir_path, ptr %cb, ptr %ctx) nounwind {
 entry:
   %st = alloca [160 x i8], align 8

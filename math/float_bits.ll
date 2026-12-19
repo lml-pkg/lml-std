@@ -15,6 +15,7 @@ declare float @lml_acosf(float)
 ; IEEE-754 binary16 (Half) <-> binary32 (float) branchless/low-branch exact conversion
 ; ============================================================================
 
+; API: Decode binary16 bits including subnormals, signed zeros, infinities and NaNs into a float.
 define dso_local float @lml_half_to_f32(i16 %h) nounwind memory(none) {
 entry:
   ; Single fast guard for normal half values [0x0400, 0x7BFF] (4 int ops + movd);
@@ -52,6 +53,7 @@ special:
   ret float %res_s
 }
 
+; API: Round to binary16 bits including signed zeros and subnormals; overflow can produce infinity.
 define dso_local i16 @lml_f32_to_half(float %f) nounwind memory(none) {
 entry:
   %b = bitcast float %f to i32
@@ -97,6 +99,7 @@ special:
 ; NextFloatUp / NextFloatDown / Lerp / Safe Math / Exact Products
 ; ============================================================================
 
+; API: Step toward positive infinity by one FP32 value. Either signed zero steps to the smallest positive subnormal.
 define dso_local float @lml_next_float_up(float %v_in) nounwind memory(none) {
 entry:
   %is_pinf = fcmp oeq float %v_in, 0x7FF0000000000000
@@ -117,6 +120,7 @@ step:
   ret float %res
 }
 
+; API: Step toward negative infinity by one FP32 value. Either signed zero steps to the smallest negative subnormal.
 define dso_local float @lml_next_float_down(float %v_in) nounwind memory(none) {
 entry:
   %is_ninf = fcmp oeq float %v_in, 0xFFF0000000000000
@@ -137,6 +141,7 @@ step:
   ret float %res
 }
 
+; API: Interpolate from a at t=0 to b at t=1. Values outside [0,1] extrapolate.
 define dso_local float @lml_lerpf(float %t, float %a, float %b) nounwind memory(none) {
 entry:
   %zero = fcmp oeq float %t, 0.0
@@ -166,6 +171,7 @@ entry:
   ret float %r
 }
 
+; API: Clamp negative input to zero before square root. NaN propagates.
 define dso_local float @lml_safe_sqrtf(float %x) nounwind memory(none) {
 entry:
   %neg = fcmp olt float %x, 0.0
@@ -174,6 +180,7 @@ entry:
   ret float %r
 }
 
+; API: Clamp to [-1,1] before arcsine. Returns radians.
 define dso_local float @lml_safe_asinf(float %x) nounwind memory(none) {
 entry:
   %lt = fcmp olt float %x, -1.0
@@ -184,6 +191,7 @@ entry:
   ret float %r
 }
 
+; API: Clamp to [-1,1] before arccosine. Returns radians.
 define dso_local float @lml_safe_acosf(float %x) nounwind memory(none) {
 entry:
   %lt = fcmp olt float %x, -1.0
@@ -220,6 +228,7 @@ entry:
   ret float %r
 }
 
+; API: Compute a*b - c*d, returning a single float. The compensated variant in linalg is a distinct API.
 define dso_local float @lml_diff_of_products(float %a, float %b, float %c, float %d) nounwind memory(none) {
 entry:
   ; f64 promotion makes 24x24->48-bit products bit-exact (zero catastrophic cancellation)
@@ -234,6 +243,7 @@ entry:
   ret float %res
 }
 
+; API: Compute a*b + c*d, returning a single float. No caller storage required.
 define dso_local float @lml_sum_of_products(float %a, float %b, float %c, float %d) nounwind memory(none) {
 entry:
   %ad = fpext float %a to double
@@ -248,6 +258,7 @@ entry:
 
 ; Solves a*t^2 + b*t + c = 0 with an f64 discriminant; writes sorted roots to t0 <= t1.
 ; Returns 1 for finite coefficients and finite f32 roots, else 0 without stores.
+; API: Solve a*x² + b*x + c = 0. Supply two writable float slots and check success before using the real roots.
 define dso_local i32 @lml_quadratic(float %af, float %bf, float %cf, ptr captures(none) %t0, ptr captures(none) %t1) nounwind memory(argmem: write) {
 entry:
   %a = fpext float %af to double
@@ -312,6 +323,7 @@ ret0:
 }
 
 ; Branch-clean binary search over sorted float array: returns largest i in [0, n-2] with arr[i] <= val.
+; API: Search n nondecreasing floats; choose the rightmost lower endpoint, clamped to [0,n-2]. Returns 0 for n below 2.
 define dso_local i32 @lml_find_interval_f32(i32 %n, ptr captures(address_is_null) %arr, float %val) nounwind memory(argmem: read) {
 entry:
   %too_small = icmp slt i32 %n, 2
@@ -390,6 +402,7 @@ done:
 ; sRGB Transfer Functions
 ; ============================================================================
 
+; API: Decode a normalized sRGB component, not a byte index. Alpha is not a color component.
 define dso_local float @lml_srgb_to_linear(float %v) nounwind memory(none) {
 entry:
   %le = fcmp ole float %v, 0x3FA4B5DCC0000000 ; 0.04045
@@ -404,6 +417,7 @@ pow_b:
   ret float %r2
 }
 
+; API: Encode a linear component with the sRGB transfer function. Does not quantize to eight bits.
 define dso_local float @lml_linear_to_srgb(float %v) nounwind memory(none) {
 entry:
   %le0 = fcmp ole float %v, 0.0

@@ -26,11 +26,13 @@ module asm "  ldr xzr, [x17]"
 module asm ".Llml_chkstk_done:"
 module asm "  ret"
 
+; API: Borrow a static NUL-terminated CPU name for this build, not a runtime CPU model string.
 define dso_local ptr @lml_arch_name() nounwind memory(none) {
 entry:
   ret ptr @s_arch_name
 }
 
+; API: Borrow this backend’s static target triple. Do not free it or assume that it describes a cross-compilation target.
 define dso_local ptr @lml_arch_win_triple() nounwind memory(none) {
 entry:
   ret ptr @s_win_triple

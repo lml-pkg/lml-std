@@ -15,6 +15,7 @@ declare i64 @llvm.ctpop.i64(i64)
 ; Monotonic clock & sleep (syscalls 28=clock_gettime, 29=nanosleep)
 ; ---------------------------------------------------------------------------
 
+; API: Read the monotonic clock in nanoseconds, not a calendar or Unix timestamp.
 define dso_local i64 @lml_time_monotonic_ns() nounwind {
 entry:
   %ts = alloca [2 x i64], align 8
@@ -32,6 +33,7 @@ entry:
   ret i64 %tot
 }
 
+; API: Read the monotonic clock in fractional seconds. Use differences, not absolute dates.
 define dso_local double @lml_time_monotonic_sec() nounwind {
 entry:
   %ns = call i64 @lml_time_monotonic_ns()
@@ -40,6 +42,7 @@ entry:
   ret double %s
 }
 
+; API: Request a relative delay in nanoseconds. Scheduling can extend the elapsed time.
 define dso_local void @lml_time_sleep_ns(i64 %ns) nounwind {
 entry:
   %req = alloca [2 x i64], align 8
@@ -74,6 +77,7 @@ done:
 ; CPU count, yield, futex wait/wake (syscalls 25=sched_yield, 26=futex, 27=sched_getaffinity)
 ; ---------------------------------------------------------------------------
 
+; API: Return the available logical CPU count for this thread, not the number of physical cores.
 define dso_local i32 @lml_thread_affinity_cpu_count() nounwind {
 entry:
   %mask = alloca [128 x i64], align 8
@@ -124,12 +128,14 @@ ret1:
   ret i32 1
 }
 
+; API: Yield to the scheduler. No memory ordering or fairness guarantee.
 define dso_local void @lml_thread_yield() nounwind {
 entry:
   %r = call i64 @lml_linux_syscall1_by_id(i32 25, i64 0)
   ret void
 }
 
+; API: Wait on an aligned i32 while it matches expected. Recheck the condition after every return.
 define dso_local void @lml_futex_wait(ptr %addr, i32 %expected) nounwind {
 entry:
   %ai = ptrtoint ptr %addr to i64
@@ -139,6 +145,7 @@ entry:
   ret void
 }
 
+; API: Wake up to count waiters on an aligned futex word. Publish the condition separately with atomic ordering.
 define dso_local void @lml_futex_wake(ptr %addr, i32 %count) nounwind {
 entry:
   %ai = ptrtoint ptr %addr to i64
@@ -152,6 +159,7 @@ entry:
 ; OS Threads: stack_bytes (<=0 -> 4 MiB) + 4 KiB guard page + clone()
 ; ---------------------------------------------------------------------------
 
+; API: Start a callback on a separate stack. Keep the output handle and argument alive through join; stack size is bytes.
 define dso_local i32 @lml_thread_spawn(ptr %out_thread, ptr %fn_ptr, ptr %arg_ptr, i64 %stack_bytes) nounwind {
 entry:
   %out_null = icmp eq ptr %out_thread, null
@@ -210,6 +218,7 @@ fail:
   ret i32 0
 }
 
+; API: Wait for a spawned thread and reclaim its stack. Join once, never from the target thread itself.
 define dso_local void @lml_thread_join(ptr %handle) nounwind {
 entry:
   %h_null = icmp eq ptr %handle, null

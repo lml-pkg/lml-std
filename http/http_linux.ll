@@ -191,6 +191,7 @@ entry:
   ret void
 }
 
+; API: Initialize a fresh session before sharing. HTTPS requires a session. Close after all users finish.
 define dso_local void @lml_http_session_init(ptr captures(none) %sess) nounwind memory(argmem: write) {
 entry:
   %hp = getelementptr %struct.LmlHttpSession, ptr %sess, i64 0, i32 0
@@ -282,12 +283,14 @@ ret_null:
 }
 
 ; Borrow the SSL_CTX without retaining it. Do not race its use with session close.
+; API: Borrow the cached platform handle without an extra reference. Do not release it or race use with session_close.
 define dso_local ptr @lml_http_session_borrow_handle(ptr captures(address_is_null) %sess, ptr %user_agent_w) nounwind {
 entry:
   %ctx = call ptr @http_session_acquire(ptr %sess, i32 0)
   ret ptr %ctx
 }
 
+; API: Detach the cached handle. For final shutdown, prevent new requests and wait for all users before closing.
 define dso_local void @lml_http_session_close(ptr captures(address_is_null) %sess) nounwind {
 entry:
   %s_null = icmp eq ptr %sess, null
@@ -1788,6 +1791,7 @@ ret1:
 ; UTF-8 Native HTTP/HTTPS Request
 ; ============================================================================
 
+; API: Use UTF-8 text, a byte body and milliseconds. HTTPS needs a session. Check both transport result and HTTP status; a response need not be 2xx.
 define dso_local i32 @lml_http_request_u8(ptr captures(address_is_null) %sess, ptr %user_agent_u8, ptr %verb_u8, ptr %host_u8, i16 %port, i32 %secure, ptr %path_u8, ptr %headers_u8, ptr %req_body, i32 %req_len, i32 %recv_timeout_ms, ptr %out_body, ptr captures(address_is_null) %out_status, ptr captures(address_is_null) %out_err) nounwind {
 entry:
   %port_buf = alloca %struct.LmlByteBuf, align 8
@@ -2489,6 +2493,7 @@ ret0:
 ; Heap-allocates UTF-8 conversions so long URLs/headers are never truncated.
 ; ============================================================================
 
+; API: Use UTF-16 text, a byte body and milliseconds. HTTPS needs a session. Check both transport result and HTTP status; a response need not be 2xx.
 define dso_local i32 @lml_http_request_w(ptr captures(address_is_null) %sess, ptr %user_agent_w, ptr %verb_w, ptr %host_w, i16 %port, i32 %secure, ptr %path_w, ptr %headers_w, ptr %req_body, i32 %req_len, i32 %recv_timeout_ms, ptr %out_body, ptr captures(address_is_null) %out_status, ptr captures(address_is_null) %out_win_err) nounwind {
 entry:
   %has_os = icmp ne ptr %out_status, null

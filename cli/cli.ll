@@ -15,6 +15,7 @@ declare i1 @llvm.is.fpclass.f32(float, i32 immarg)
 ;   0 = no match
 ;   1 = exact match (value, if any, is in next argv element)
 ;   2 = matched with '=val' (*out_val set to pointer after '=' if out_val != null)
+; API: Match a dashless name ignoring ASCII case. Returns 0 on mismatch, 1 for a plain flag, 2 for `=value`; the value aliases the input.
 define dso_local i32 @lml_cli_match_flag(ptr %arg, ptr captures(address_is_null) %name, ptr captures(address_is_null) %out_val) nounwind memory(argmem: readwrite) {
 entry:
   %a_null = icmp eq ptr %arg, null
@@ -89,6 +90,7 @@ no_m:
 
 ; Parse string-valued flag; advances *idx_p if value consumed from argv[idx+1].
 ; Returns 1 if matched and parsed, 0 if not matched, -1 if missing/empty value.
+; API: Match a dashless flag name ignoring ASCII case and read a borrowed argument string. Check the result before using the output or updated index.
 define dso_local i32 @lml_cli_arg_str(i32 %argc, ptr captures(address_is_null) %argv, ptr captures(address_is_null) %idx_p, ptr captures(address_is_null) %name, ptr captures(address_is_null) %out_str) nounwind {
 entry:
   %eqv = alloca ptr, align 8
@@ -156,6 +158,7 @@ err:
 
 ; Parse 32-bit signed integer flag.
 ; Returns 1 if matched and parsed, 0 if not matched, -1 on missing/invalid value or overflow.
+; API: Match a dashless flag name ignoring ASCII case and read a signed i32. Check the result before using the output or updated index.
 define dso_local i32 @lml_cli_arg_i32(i32 %argc, ptr captures(address_is_null) %argv, ptr captures(address_is_null) %idx_p, ptr captures(address_is_null) %name, ptr captures(address_is_null) %out_v) nounwind {
 entry:
   %s = alloca ptr, align 8
@@ -207,6 +210,7 @@ ret_r:
 
 ; Parse 32-bit float flag.
 ; Returns 1 if matched and parsed, 0 if not matched, -1 on missing/invalid value.
+; API: Match a dashless flag name ignoring ASCII case and read a float. Check the result before using the output or updated index.
 define dso_local i32 @lml_cli_arg_f32(i32 %argc, ptr captures(address_is_null) %argv, ptr captures(address_is_null) %idx_p, ptr captures(address_is_null) %name, ptr captures(address_is_null) %out_v) nounwind {
 entry:
   %s = alloca ptr, align 8
@@ -254,6 +258,7 @@ ret_r:
 
 ; Parse boolean flag: -flag / --flag (true), --flag=true (true), --flag=false (false).
 ; Returns 1 if matched and parsed, 0 if not matched, -1 on invalid '=val'.
+; API: Match a dashless flag name ignoring ASCII case and read a boolean flag. Check the result before using the output or updated index.
 define dso_local i32 @lml_cli_arg_bool(i32 %argc, ptr captures(address_is_null) %argv, ptr captures(address_is_null) %idx_p, ptr captures(address_is_null) %name, ptr captures(address_is_null) %out_b) nounwind {
 entry:
   %eqv = alloca ptr, align 8
@@ -310,6 +315,7 @@ err:
 
 ; Parse exactly %n comma-separated signed 32-bit integers (e.g. "10,20,30,40").
 ; Returns 1 on success, 0 on parse/range/count error.
+; API: Require exactly n comma-separated signed integers. Supply n writable slots; ignore partial data on failure (0).
 define dso_local i32 @lml_cli_parse_csv_i32s(ptr %s, ptr captures(address_is_null) %out_arr, i32 %n) nounwind {
 entry:
   %endp = alloca ptr, align 8
@@ -361,6 +367,7 @@ fail:
 
 ; Parse exactly %n comma-separated 32-bit floats (e.g. "0.3127,0.3290").
 ; Returns 1 on success, 0 on parse/count error.
+; API: Require exactly n comma-separated floats. Supply n writable slots; ignore partial data on failure (0).
 define dso_local i32 @lml_cli_parse_csv_f32s(ptr %s, ptr captures(address_is_null) %out_arr, i32 %n) nounwind {
 entry:
   %endp = alloca ptr, align 8

@@ -13,6 +13,7 @@ declare void @lml_free(ptr)
 ; Each allocated buffer is over-allocated by 64 + blk_align bytes so the LmlArenaBlock
 ; header (40 B) sits at payload - 64 (64B-aligned) and payload is blk_align-aligned.
 
+; API: Initialize fresh arena state before allocation; use `lml_arena_free` after the last use.
 define dso_local void @lml_arena_init(ptr captures(none) %arena, i64 %block_size) nounwind memory(argmem: write) {
 entry:
   %use_def = icmp sle i64 %block_size, 0
@@ -186,18 +187,21 @@ oom:
   ret ptr null
 }
 
+; API: Obtain aligned uninitialized storage or null. The arena owns the pointer; reset and free invalidate it.
 define dso_local ptr @lml_arena_alloc(ptr captures(none) %arena, i64 %size, i64 %align) nounwind {
 entry:
   %p = tail call ptr @arena_alloc_impl(ptr %arena, i64 %size, i64 %align, i1 false)
   ret ptr %p
 }
 
+; API: As for arena_alloc, but zero the requested bytes. Returns null on failure; never free the result individually.
 define dso_local ptr @lml_arena_alloc_zero(ptr captures(none) %arena, i64 %size, i64 %align) nounwind {
 entry:
   %p = tail call ptr @arena_alloc_impl(ptr %arena, i64 %size, i64 %align, i1 true)
   ret ptr %p
 }
 
+; API: Rewind for reuse. All outstanding arena allocations become invalid even if the backing storage remains mapped.
 define dso_local void @lml_arena_reset(ptr captures(none) %arena) nounwind {
 entry:
   %f0 = getelementptr %struct.LmlArena, ptr %arena, i64 0, i32 0
@@ -241,6 +245,7 @@ done:
   ret void
 }
 
+; API: Release all blocks; no arena-derived pointers may remain in use.
 define dso_local void @lml_arena_free(ptr captures(none) %arena) nounwind {
 entry:
   %f0 = getelementptr %struct.LmlArena, ptr %arena, i64 0, i32 0

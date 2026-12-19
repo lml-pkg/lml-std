@@ -135,6 +135,7 @@ plain:
 }
 
 ; Return a heap-allocated parent, preserving roots and bare drive prefixes.
+; API: Allocate the directory part of a UTF-8 path. Check null and release the independent result with `lml_free`.
 define dso_local ptr @lml_path_dirname_alloc(ptr captures(address_is_null) %path) #1 {
 entry:
   %l = call i64 @path_strlen64(ptr %path)
@@ -176,6 +177,7 @@ ret_dot:
 
 ; Rooted paths replace the base. A drive-relative component can be joined
 ; to its own drive, but cannot be resolved relative to a different drive.
+; API: Join components respecting drive and rooted paths. Check null and free the independent result with `lml_free`.
 define dso_local ptr @lml_path_join_alloc(ptr captures(address_is_null) %dir, ptr captures(address_is_null) %rel) #1 {
 entry:
   %no_rel = icmp eq ptr %rel, null
@@ -264,6 +266,7 @@ declare i32 @lml_str_len(ptr captures(address_is_null)) nounwind memory(argmem: 
 
 ; Display helpers for either path syntax. A short buffer receives a terminated
 ; prefix. The input must not overlap the output. Do not use for confinement.
+; API: Extract the final component into caller-owned UTF-8 storage. Allow room for the NUL within cap bytes.
 define dso_local void @lml_path_basename_into(ptr captures(address_is_null) %path, ptr captures(address_is_null) %out, i32 %cap) nounwind memory(argmem: readwrite) {
 entry:
   %invalid = icmp sle i32 %cap, 0
@@ -326,6 +329,7 @@ done:
   ret void
 }
 
+; API: Copy the final component without its extension to caller storage. Capacity counts UTF-8 bytes including NUL.
 define dso_local void @lml_path_stem_into(ptr captures(address_is_null) %path, ptr captures(address_is_null) %out, i32 %cap) nounwind memory(argmem: readwrite) {
 entry:
   %valid = icmp sgt i32 %cap, 0

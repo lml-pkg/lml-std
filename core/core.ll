@@ -466,6 +466,7 @@ done:
 ; Dynamic ByteBuf
 ; ============================================================================
 
+; API: Initialize fresh ByteBuf state, not a live allocation. Release with `lml_buf_free`.
 define dso_local void @lml_buf_init(ptr captures(none) %buf) nounwind memory(argmem: write) {
   %p0 = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 0
   %p1 = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 1
@@ -476,6 +477,7 @@ define dso_local void @lml_buf_init(ptr captures(none) %buf) nounwind memory(arg
   ret void
 }
 
+; API: Set length to zero, preserving capacity and a terminator when allocated.
 define dso_local void @lml_buf_clear(ptr captures(none) %buf) nounwind {
 entry:
   %p0 = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 0
@@ -491,6 +493,7 @@ done:
   ret void
 }
 
+; API: Release ByteBuf storage, not the caller-owned descriptor. Existing data pointers become invalid.
 define dso_local void @lml_buf_free(ptr captures(none) %buf) nounwind {
   %p0 = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 0
   %data = load ptr, ptr %p0, align 8
@@ -500,6 +503,7 @@ define dso_local void @lml_buf_free(ptr captures(none) %buf) nounwind {
 }
 
 ; Reserve len + additional + 1 (NUL); never advance len. Reload data after growth.
+; API: Reserve length + additional + one NUL, at most 128 MiB. Returns 1 without extending length or 0 on failure. Reload data after growth.
 define dso_local i32 @lml_buf_reserve_additional(ptr captures(none) %buf, i32 %additional) nounwind {
 entry:
   %p_data = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 0
@@ -553,6 +557,7 @@ fail:
   ret i32 0
 }
 
+; API: Append a single byte and maintain a trailing NUL. Check for 1 before using the new data; growth may invalidate pointers.
 define dso_local i32 @lml_buf_push_u8(ptr captures(none) %buf, i8 %b) nounwind {
 entry:
   %p_data = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 0
@@ -592,6 +597,7 @@ ret0:
   ret i32 0
 }
 
+; API: Append the given byte span and maintain a trailing NUL. Check for 1 before using the new data; growth may invalidate pointers.
 define dso_local i32 @lml_buf_push_bytes(ptr captures(none) %buf, ptr captures(address) %src, i32 %n) nounwind {
 entry:
   %neg = icmp slt i32 %n, 0
@@ -646,6 +652,7 @@ ret0:
   ret i32 0
 }
 
+; API: Append a string without its NUL and maintain a trailing NUL. Check for 1 before using the new data; growth may invalidate pointers.
 define dso_local i32 @lml_buf_push_cstr(ptr captures(none) %buf, ptr captures(address) %s) nounwind {
 entry:
   %is_null = icmp eq ptr %s, null
@@ -658,6 +665,7 @@ ret1:
   ret i32 1
 }
 
+; API: Append unsigned decimal digits and maintain a trailing NUL. Check for 1 before using the new data; growth may invalidate pointers.
 define dso_local i32 @lml_buf_push_u32_dec(ptr captures(none) %buf, i32 %v) nounwind {
 entry:
   %tmp = alloca [16 x i8], align 1
@@ -686,6 +694,7 @@ emit:
   ret i32 %ok
 }
 
+; API: Append exactly sixteen hex digits and maintain a trailing NUL. Check for 1 before using the new data; growth may invalidate pointers.
 define dso_local i32 @lml_buf_push_u64_hex16(ptr captures(none) %buf, i64 %v) nounwind {
 entry:
   %hex = alloca [16 x i8], align 1
@@ -717,6 +726,7 @@ emit:
 ; 64-Bit Dynamic Growable Byte Buffer (checked overflow, no i32 cap)
 ; ============================================================================
 
+; API: Initialize fresh ByteBuf64 state for i64 byte counts. Release with `lml_buf64_free`.
 define dso_local void @lml_buf64_init(ptr captures(none) %buf) nounwind memory(argmem: write) {
 entry:
   %p0 = getelementptr %struct.LmlByteBuf64, ptr %buf, i64 0, i32 0
@@ -728,6 +738,7 @@ entry:
   ret void
 }
 
+; API: Release ByteBuf64 storage, not the descriptor. Existing data pointers become invalid.
 define dso_local void @lml_buf64_free(ptr captures(none) %buf) nounwind {
 entry:
   %p0 = getelementptr %struct.LmlByteBuf64, ptr %buf, i64 0, i32 0
@@ -738,6 +749,7 @@ entry:
 }
 
 ; Same append contract as the 32-bit buffer, with checked i64 lengths.
+; API: Reserve length + additional + one NUL with checked i64 arithmetic. Returns 1 without extending length, 0 on failure. Reload data after growth.
 define dso_local i32 @lml_buf64_reserve_additional(ptr captures(none) %buf, i64 %additional) nounwind {
 entry:
   %p_data = getelementptr %struct.LmlByteBuf64, ptr %buf, i64 0, i32 0
@@ -794,6 +806,7 @@ fail:
   ret i32 0
 }
 
+; API: Append a single byte and maintain a trailing NUL. Check for 1 before using the new data; growth may invalidate pointers.
 define dso_local i32 @lml_buf64_push_u8(ptr captures(none) %buf, i8 %b) nounwind {
 entry:
   %p_data = getelementptr %struct.LmlByteBuf64, ptr %buf, i64 0, i32 0
@@ -833,6 +846,7 @@ ret0:
   ret i32 0
 }
 
+; API: Append the given byte span and maintain a trailing NUL. Check for 1 before using the new data; growth may invalidate pointers.
 define dso_local i32 @lml_buf64_push_bytes(ptr captures(none) %buf, ptr captures(address) %src, i64 %n) nounwind {
 entry:
   %neg = icmp slt i64 %n, 0
@@ -887,6 +901,7 @@ ret0:
 ; CRT-Free Math & Point Helpers
 ; ============================================================================
 
+; API: Return the numeric minimum, preferring a number over one NaN and negative zero on a zero tie.
 define dso_local float @lml_fmin(float %a, float %b) nounwind memory(none) {
 entry:
   %better = fcmp olt float %a, %b
@@ -903,6 +918,7 @@ entry:
   ret float %r
 }
 
+; API: Return the numeric maximum, preferring a number over one NaN and positive zero on a zero tie.
 define dso_local float @lml_fmax(float %a, float %b) nounwind memory(none) {
 entry:
   %better = fcmp ogt float %a, %b
@@ -920,12 +936,14 @@ entry:
 }
 
 ; Ignore a lone NaN at each step. A NaN value selects the lower bound first.
+; API: Clamp a float between ordered inclusive bounds; pass finite values for ordinary saturation.
 define dso_local float @lml_fclamp(float %v, float %lo, float %hi) nounwind memory(none) {
   %a = call float @lml_fmax(float %v, float %lo)
   %b = call float @lml_fmin(float %a, float %hi)
   ret float %b
 }
 
+; API: Clamp a signed i32 to ordered inclusive limits.
 define dso_local i32 @lml_iclamp(i32 %v, i32 %lo, i32 %hi) nounwind memory(none) {
   %lt = icmp slt i32 %v, %lo
   %a = select i1 %lt, i32 %lo, i32 %v
@@ -934,6 +952,7 @@ define dso_local i32 @lml_iclamp(i32 %v, i32 %lo, i32 %hi) nounwind memory(none)
   ret i32 %b
 }
 
+; API: Round toward negative infinity; clamp overflow to signed i32 endpoints and map NaN to zero.
 define dso_local i32 @lml_floor_f32_to_i32_saturating(float %x) nounwind memory(none) {
 entry:
   %is_nan = fcmp uno float %x, %x
@@ -959,6 +978,7 @@ do_floor:
   ret i32 %r
 }
 
+; API: Round toward positive infinity; clamp overflow to signed i32 endpoints and map NaN to zero.
 define dso_local i32 @lml_ceil_f32_to_i32_saturating(float %x) nounwind memory(none) {
 entry:
   %is_nan = fcmp uno float %x, %x
@@ -984,6 +1004,7 @@ do_ceil:
   ret i32 %r
 }
 
+; API: Round ties away from zero; clamp overflow to signed i32 endpoints and map NaN to zero.
 define dso_local i32 @lml_round_f32_to_i32_saturating(float %x) nounwind memory(none) {
 entry:
   %is_nan = fcmp uno float %x, %x
@@ -1015,6 +1036,7 @@ do_round:
 }
 
 ; Packs two i32 coordinates into an x64 Win32 POINT passed by value as i64.
+; API: Pack two signed i32 coordinates into the Win32 POINT ABI: x low, y high. Not a pointer or an LPARAM of two 16-bit fields.
 define dso_local i64 @lml_pack_win32_point(i32 %x, i32 %y) nounwind memory(none) {
   %x64 = zext i32 %x to i64
   %y64 = zext i32 %y to i64
@@ -1027,6 +1049,7 @@ define dso_local i64 @lml_pack_win32_point(i32 %x, i32 %y) nounwind memory(none)
 ; ASCII / UTF-8 String Helpers (NUL-terminated i8*)
 ; ============================================================================
 
+; API: Map ASCII A-Z to a-z; other bytes, including UTF-8 continuation bytes, pass through.
 define dso_local i8 @lml_ascii_lower(i8 %c) nounwind memory(none) {
   %ge = icmp uge i8 %c, 65
   %le = icmp ule i8 %c, 90
@@ -1036,6 +1059,7 @@ define dso_local i8 @lml_ascii_lower(i8 %c) nounwind memory(none) {
   ret i8 %r
 }
 
+; API: Map ASCII a-z to A-Z and leave every other byte unchanged.
 define dso_local i8 @lml_ascii_upper(i8 %c) nounwind memory(none) {
   %ge = icmp uge i8 %c, 97
   %le = icmp ule i8 %c, 122
@@ -1045,6 +1069,7 @@ define dso_local i8 @lml_ascii_upper(i8 %c) nounwind memory(none) {
   ret i8 %r
 }
 
+; API: Count bytes up to but excluding NUL. Supply a terminated string.
 define dso_local i32 @lml_str_len(ptr captures(address_is_null) %s) #1 {
 entry:
   ; One extra unit distinguishes INT32_MAX from an unrepresentable length.
@@ -1055,6 +1080,7 @@ entry:
   ret i32 %result
 }
 
+; API: Count up to the byte limit, stopping before the first NUL. Does not require a terminator within the bound.
 define dso_local i64 @lml_strnlen(ptr captures(address_is_null) %s, i64 %max_len) #1 {
 entry:
   %is_null = icmp eq ptr %s, null
@@ -1079,6 +1105,7 @@ ret_max:
   ret i64 %max_len
 }
 
+; API: Duplicate a terminated byte string. On success release the independent copy with `lml_free`; null means failure.
 define dso_local ptr @lml_strdup(ptr captures(address_is_null) %s) #0 {
 entry:
   %is_null = icmp eq ptr %s, null
@@ -1101,6 +1128,7 @@ ret_null:
   ret ptr null
 }
 
+; API: Return 1 for byte-equal terminated strings and 0 otherwise. No Unicode normalization.
 define dso_local i32 @lml_str_eq(ptr captures(address_is_null) %a, ptr captures(address_is_null) %b) #1 {
 entry:
   %an = icmp eq ptr %a, null
@@ -1130,6 +1158,7 @@ ret0:
   ret i32 0
 }
 
+; API: Compare terminated bytes with ASCII case folding; 1 for equal and 0 otherwise. Not Unicode case folding.
 define dso_local i32 @lml_str_eq_ascii_icase(ptr captures(address_is_null) %a, ptr captures(address_is_null) %b) nounwind memory(read) {
 entry:
   %an = icmp eq ptr %a, null
@@ -1161,6 +1190,7 @@ ret0:
   ret i32 0
 }
 
+; API: Compare terminated byte strings lexicographically; only the sign of the result is significant.
 define dso_local i32 @lml_str_cmp(ptr captures(none) %a, ptr captures(none) %b) #1 {
 entry:
   br label %loop
@@ -1186,6 +1216,7 @@ ret_eq:
   ret i32 0
 }
 
+; API: Compare terminated bytes lexicographically after ASCII-only case folding. Zero denotes equality.
 define dso_local i32 @lml_str_cmp_ascii_icase(ptr captures(none) %a, ptr captures(none) %b) nounwind memory(read) {
 entry:
   br label %loop
@@ -1213,6 +1244,7 @@ ret_eq:
   ret i32 0
 }
 
+; API: Return 1 when the terminated byte prefix matches, 0 otherwise. No case folding.
 define dso_local i32 @lml_str_starts_with(ptr captures(address_is_null) %s, ptr captures(address_is_null) %pfx) nounwind memory(read) {
 entry:
   %sn = icmp eq ptr %s, null
@@ -1239,6 +1271,7 @@ ret0:
   ret i32 0
 }
 
+; API: Return 1 when the terminated byte suffix matches, 0 otherwise. No case folding.
 define dso_local i32 @lml_str_ends_with(ptr captures(address_is_null) %s, ptr captures(address_is_null) %sfx) nounwind memory(read) {
 entry:
   %sn = icmp eq ptr %s, null
@@ -1261,6 +1294,7 @@ ret0:
   ret i32 0
 }
 
+; API: Locate the first exact byte substring. Return a byte offset or -1 when absent.
 define dso_local i32 @lml_str_find(ptr captures(address_is_null) %hay, ptr captures(address_is_null) %needle) nounwind memory(read) {
 entry:
   %hn = icmp eq ptr %hay, null
@@ -1312,6 +1346,7 @@ not_found:
   ret i32 -1
 }
 
+; API: Copy a terminated string into caller-owned storage. Capacity counts bytes including room for the NUL. Allow for truncation.
 define dso_local i32 @lml_str_copy(ptr captures(none) %dst, i32 %cap, ptr captures(address_is_null) %src) nounwind memory(argmem: readwrite) {
 entry:
   %bad = icmp sle i32 %cap, 0
@@ -1344,6 +1379,7 @@ ret0:
   ret i32 0
 }
 
+; API: Append a terminated string into caller-owned storage. Capacity counts bytes including room for the NUL. Allow for truncation.
 define dso_local i32 @lml_str_append(ptr captures(address_is_null) %dst, i32 %cap, ptr captures(address_is_null) %src) nounwind memory(argmem: readwrite) {
 entry:
   %invalid = icmp sle i32 %cap, 0
@@ -1368,6 +1404,7 @@ ret0:
   ret i32 0
 }
 
+; API: Remove surrounding whitespace in a writable terminated byte string; the contents may move.
 define dso_local void @lml_str_trim_inplace(ptr %s) nounwind memory(argmem: readwrite) {
 entry:
   %len = call i32 @lml_str_len(ptr %s)
@@ -1448,6 +1485,7 @@ ret_max:
   ret i64 %max_len
 }
 
+; API: Count UTF-16 code units before NUL, not bytes or Unicode scalar values.
 define dso_local i32 @lml_wstr_len(ptr captures(address_is_null) %s) nounwind memory(read) {
 entry:
   ; One extra unit distinguishes INT32_MAX from an unrepresentable length.
@@ -1458,6 +1496,7 @@ entry:
   ret i32 %result
 }
 
+; API: Return 1 for equal terminated UTF-16 sequences, 0 otherwise. No normalization.
 define dso_local i32 @lml_wstr_eq(ptr captures(address_is_null) %a, ptr captures(address_is_null) %b) nounwind memory(read) {
 entry:
   %an = icmp eq ptr %a, null
@@ -1487,6 +1526,7 @@ ret0:
   ret i32 0
 }
 
+; API: Uppercase a single ASCII letter stored in i16. Non-ASCII code units are unchanged.
 define dso_local i16 @lml_wch_upper_ascii(i16 %c) nounwind memory(none) {
   %ge = icmp uge i16 %c, 97
   %le = icmp ule i16 %c, 122
@@ -1768,6 +1808,7 @@ done:
   ret i16 %lower
 }
 
+; API: Lowercase UTF-16 units into bounded storage. Use the returned length; no trailing NUL is appended.
 define dso_local i32 @lml_wstr_lower_bmp_into(ptr captures(address_is_null) %src, i32 %len, ptr captures(address_is_null) %dst, i32 %cap) nounwind memory(argmem: readwrite) {
 entry:
   %bad1 = icmp sle i32 %len, 0
@@ -1808,6 +1849,7 @@ zero:
   ret i32 0
 }
 
+; API: Return 1 on case-insensitive UTF-16 equality, folding one BMP unit at a time without expanding characters.
 define dso_local i32 @lml_wstr_eq_bmp_icase(ptr captures(address_is_null) %a, ptr captures(address_is_null) %b) nounwind memory(read) {
 entry:
   %an = icmp eq ptr %a, null
@@ -1839,6 +1881,7 @@ ret0:
   ret i32 0
 }
 
+; API: Lexicographically compare UTF-16 code units. Zero denotes equality; use the sign for ordering.
 define dso_local i32 @lml_wstr_cmp(ptr captures(none) %a, ptr captures(none) %b) nounwind memory(read) {
 entry:
   br label %loop
@@ -1882,6 +1925,7 @@ check:
 }
 
 ; Surrogate-safe UTF-16 copy (never leaves an unpaired high surrogate if truncated)
+; API: Copy a terminated string into caller-owned storage. Capacity counts UTF-16 units including room for the NUL. Allow for truncation.
 define dso_local i32 @lml_wstr_copy(ptr captures(none) %dst, i32 %cap, ptr captures(address_is_null) %src) nounwind memory(argmem: readwrite) {
 entry:
   %bad = icmp sle i32 %cap, 0
@@ -1907,6 +1951,7 @@ ret0:
   ret i32 0
 }
 
+; API: Append a terminated string into caller-owned storage. Capacity counts UTF-16 units including room for the NUL. Allow for truncation.
 define dso_local i32 @lml_wstr_append(ptr captures(address_is_null) %dst, i32 %cap, ptr captures(address_is_null) %src) nounwind memory(argmem: readwrite) {
 entry:
   %invalid = icmp sle i32 %cap, 0
@@ -1931,6 +1976,7 @@ ret0:
   ret i32 0
 }
 
+; API: Append one code unit into caller-owned storage. Capacity counts UTF-16 units including room for the NUL. Allow for truncation.
 define dso_local i32 @lml_wstr_append_ch(ptr captures(address_is_null) %dst, i32 %cap, i16 %ch) nounwind memory(argmem: readwrite) {
 entry:
   %invalid = icmp sle i32 %cap, 0
@@ -1961,6 +2007,7 @@ ret0:
   ret i32 0
 }
 
+; API: Write unsigned decimal digits to bounded UTF-16 storage. Capacity counts i16 units, not bytes.
 define dso_local i32 @lml_wstr_format_u32_dec(ptr captures(address_is_null) %dst, i32 %cap, i32 %v) nounwind memory(argmem: write) {
 entry:
   %tmp = alloca [16 x i16], align 2
@@ -2024,6 +2071,7 @@ ret0:
   ret i32 0
 }
 
+; API: Trim whitespace in a writable NUL-terminated UTF-16 array. The first retained unit may move.
 define dso_local void @lml_wstr_trim_inplace(ptr %s) nounwind memory(argmem: readwrite) {
 entry:
   %len = call i32 @lml_wstr_len(ptr %s)
@@ -2077,6 +2125,7 @@ done:
   ret void
 }
 
+; API: Return 1 for blank UTF-16 input and 0 on a non-whitespace code unit.
 define dso_local i32 @lml_wstr_is_blank(ptr captures(address_is_null) %s) nounwind memory(read) {
 entry:
   %is_null = icmp eq ptr %s, null
@@ -2109,6 +2158,7 @@ non_blank:
   ret i32 0
 }
 
+; API: Find a substring with per-unit BMP folding; return its UTF-16 offset or -1, not a byte index.
 define dso_local i32 @lml_wstr_find_bmp_icase(ptr captures(address_is_null) %haystack, ptr captures(address_is_null) %needle) nounwind memory(read) {
 entry:
   %hn = icmp eq ptr %haystack, null
@@ -2322,6 +2372,7 @@ done:
   ret i64 %o
 }
 
+; API: Transcode terminated text. Pass null output to query required UTF-16 units; provide extra room for a terminator.
 define dso_local i32 @lml_utf8_to_utf16_buf(ptr captures(address_is_null) %utf8, i32 %utf8_len, ptr captures(address_is_null) %out_w, i32 %out_cap) nounwind memory(argmem: readwrite) {
 entry:
   %bad_cap = icmp sle i32 %out_cap, 0
@@ -2362,6 +2413,7 @@ ret0:
   ret i32 0
 }
 
+; API: Transcode into a new terminated allocation. Length counts UTF-16 units; on success free with `lml_free`. Null means failure.
 define dso_local ptr @lml_utf8_to_utf16_alloc(ptr captures(address_is_null) %utf8, i32 %utf8_len) nounwind {
 entry:
   %is_null = icmp eq ptr %utf8, null
@@ -2529,6 +2581,7 @@ done:
   ret i64 %o
 }
 
+; API: Transcode terminated text. Pass null output to query required UTF-8 bytes; provide extra room for a terminator.
 define dso_local i32 @lml_utf16_to_utf8_buf(ptr captures(address_is_null) %wstr, i32 %wlen, ptr captures(address_is_null) %out_u8, i32 %out_cap) nounwind memory(argmem: readwrite) {
 entry:
   %bad_cap = icmp sle i32 %out_cap, 0
@@ -2569,6 +2622,7 @@ ret0:
   ret i32 0
 }
 
+; API: Transcode into a new terminated allocation. Length counts UTF-8 bytes; on success free with `lml_free`. Null means failure.
 define dso_local ptr @lml_utf16_to_utf8_alloc(ptr captures(address_is_null) %wstr, ptr captures(address_is_null) %out_len) nounwind {
 entry:
   %wlen = call i64 @lml_wstrnlen(ptr %wstr, i64 2147483648)
@@ -2617,6 +2671,7 @@ attributes #1 = { nounwind memory(read) "no-builtins" }
 ; Dense, sequentially populated buffers. The hint cannot change ownership.
 declare void @lml_advise_hugepage(ptr, i64)
 
+; API: Allocate zeroed bytes or return null. Huge pages are advisory, not guaranteed. Free with `lml_free`.
 define dso_local ptr @lml_alloc_zero_with_hugepage_hint(i64 %bytes) nounwind {
 entry:
   %p = call ptr @lml_alloc_zero(i64 %bytes)

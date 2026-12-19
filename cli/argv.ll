@@ -15,6 +15,7 @@ declare i32 @lml_buf_push_bytes(ptr, ptr, i32)
 ; Mode 0: switch. Mode 1: next word. Mode 2: suffix or next word (-j4 / -j 4).
 ; The first match wins. An empty word is a value, not a missing argument.
 ; Commit the index and borrowed value only on success. No argv sentinel needed.
+; API: Match case-sensitive table spellings including dashes. Advance on a positive option ID only; 0=end, -1=unknown, -2=missing value, -3=invalid input.
 define dso_local i32 @lml_cli_next_option(i32 %argc, ptr captures(address_is_null) %argv, ptr captures(address_is_null) %index, ptr captures(address_is_null) %table, i32 %count, ptr captures(address_is_null) %value) nounwind memory(argmem: readwrite) {
 entry:
   %no_index = icmp eq ptr %index, null
@@ -140,6 +141,7 @@ fail:
 
 ; Append a Windows command line to an initialized, non-aliasing LmlByteBuf.
 ; A failed append may leave a partial line, which must not be executed.
+; API: Append quoted UTF-8 words to an initialized ByteBuf, not a shell command. Returns 1 on success; discard partial output on 0. Do not alias inputs.
 define dso_local i32 @lml_cli_quote_windows(i32 %argc, ptr captures(address_is_null) %argv, ptr %out_buf) nounwind {
 entry:
   %negative = icmp slt i32 %argc, 0
@@ -263,6 +265,7 @@ fail:
 
 ; Emit UTF-8 arguments using Windows backslash/quote rules on any host.
 ; emit(ctx, token) returns nonzero to continue. The token expires on return.
+; API: Emit temporary UTF-8 words via callback. Nonzero continues; 0 rejects the word and ends the split with 0. Success returns 1.
 define dso_local i32 @lml_cli_split_windows(ptr captures(address_is_null) %cmdline_u8, ptr captures(address_is_null) %emit, ptr %ctx) nounwind {
 entry:
   %tok = alloca %struct.LmlByteBuf, align 8

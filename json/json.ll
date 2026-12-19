@@ -57,6 +57,7 @@ done:
   ret ptr %tmp
 }
 
+; API: Append escaped JSON text for len bytes. Raw non-ASCII bytes pass through; validate UTF-8 separately. Check success (1).
 define dso_local i32 @lml_json_append_escaped_string(ptr captures(none) %buf, ptr %utf8, i32 %len) nounwind {
 entry:
   %neg_len = icmp slt i32 %len, 0
@@ -167,6 +168,7 @@ fail:
 ; Streaming Cursor Primitives
 ; ============================================================================
 
+; API: Borrow len input bytes in a fresh JsonCursor; retain the input for its lifetime. No terminator required.
 define dso_local void @lml_json_init(ptr captures(none) %jc, ptr %data, i32 %len) nounwind memory(argmem: write) {
   %p0 = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 0
   %p1 = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 1
@@ -177,6 +179,7 @@ define dso_local void @lml_json_init(ptr captures(none) %jc, ptr %data, i32 %len
   ret void
 }
 
+; API: Inspect the next byte without advancing or skipping whitespace. The end sentinel is not input data.
 define dso_local i32 @lml_json_peek_byte(ptr captures(none) %jc) nounwind memory(read) {
 entry:
   %p_data = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 0
@@ -201,6 +204,7 @@ ret_eof:
   ret i32 -1
 }
 
+; API: Move forward one byte, stopping at the end. This does not skip an entire UTF-8 character.
 define dso_local void @lml_json_advance_byte(ptr captures(none) %jc) nounwind memory(argmem: readwrite) {
 entry:
   %p_len = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 1
@@ -237,6 +241,7 @@ ret_f:
   ret i1 false
 }
 
+; API: Advance over JSON whitespace only. Leaves the next non-whitespace byte unconsumed.
 define dso_local void @lml_json_skip_ws(ptr captures(none) %jc) nounwind {
 entry:
   br label %loop
@@ -257,6 +262,7 @@ done:
   ret void
 }
 
+; API: Skip whitespace, then consume a matching byte and return 1. Whitespace can be skipped even on mismatch (0).
 define dso_local i32 @lml_json_consume_if_byte(ptr captures(none) %jc, i32 %ch) nounwind {
 entry:
   call void @lml_json_skip_ws(ptr %jc)
@@ -270,6 +276,7 @@ miss:
   ret i32 0
 }
 
+; API: Consume an exact literal prefix; restore the cursor on mismatch. Check the following delimiter separately.
 define dso_local i32 @lml_json_match_literal(ptr captures(none) %jc, ptr captures(none) %lit) nounwind {
 entry:
   %p_pos = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 2
@@ -422,6 +429,7 @@ four:
 
 ; A non-null output receives decoded bytes after its existing contents.
 ; A failed parse restores the output length, not necessarily its data pointer.
+; API: Append decoded JSON string bytes to the supplied ByteBuf. Failure restores cursor and original buffer length.
 define dso_local i32 @lml_json_parse_string_append_to_buf(ptr captures(none) %jc, ptr captures(address_is_null) %out_buf) nounwind {
 entry:
   %has_out = icmp ne ptr %out_buf, null
@@ -618,6 +626,7 @@ ret_fail:
   ret i32 0
 }
 
+; API: Decode into cap bytes including NUL. Reject embedded NUL, truncation and invalid escapes with 0.
 define dso_local i32 @lml_json_parse_string_cstr(ptr captures(none) %jc, ptr captures(address_is_null) %dst, i32 %cap) nounwind {
 entry:
   %b = alloca %struct.LmlByteBuf, align 8
@@ -673,6 +682,7 @@ ret0:
   ret i32 0
 }
 
+; API: Accept a delimiter-terminated true or false and write the Boolean. Failure returns 0 and rolls the cursor back.
 define dso_local i32 @lml_json_parse_bool(ptr captures(none) %jc, ptr captures(address_is_null) %out) nounwind {
 entry:
   %p_pos = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 2
@@ -714,6 +724,7 @@ fail:
   ret i32 0
 }
 
+; API: Read a signed JSON integer and check the following delimiter. On failure return 0 and restore the cursor.
 define dso_local i32 @lml_json_parse_i64(ptr captures(none) %jc, ptr captures(address_is_null) %out) nounwind {
 entry:
   %p_pos = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 2
@@ -791,6 +802,7 @@ fail:
   ret i32 0
 }
 
+; API: Skip one delimited value recursively. Start at depth 0; reject depths above 32, malformed input or trailing token characters.
 define dso_local i32 @lml_json_skip_value(ptr captures(none) %jc, i32 %depth) nounwind {
 entry:
   %p_pos = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 2

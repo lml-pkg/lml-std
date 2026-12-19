@@ -9,6 +9,7 @@
 declare float @lml_next_float_up(float) nounwind memory(none)
 declare float @lml_next_float_down(float) nounwind memory(none)
 
+; API: Perform FP32 addition, then take one representable step up even when the finite result was exact. Not a hardware rounding-mode switch.
 define dso_local float @lml_add_then_next_up(float %a, float %b) nounwind memory(none) {
 entry:
   %s = fadd float %a, %b
@@ -16,6 +17,7 @@ entry:
   ret float %r
 }
 
+; API: Perform FP32 addition, then take one representable step down even when the finite result was exact. Not a hardware rounding-mode switch.
 define dso_local float @lml_add_then_next_down(float %a, float %b) nounwind memory(none) {
 entry:
   %s = fadd float %a, %b
@@ -23,6 +25,7 @@ entry:
   ret float %r
 }
 
+; API: Perform FP32 subtraction, then take one representable step up even when the finite result was exact. Not a hardware rounding-mode switch.
 define dso_local float @lml_sub_then_next_up(float %a, float %b) nounwind memory(none) {
 entry:
   %s = fsub float %a, %b
@@ -30,6 +33,7 @@ entry:
   ret float %r
 }
 
+; API: Perform FP32 subtraction, then take one representable step down even when the finite result was exact. Not a hardware rounding-mode switch.
 define dso_local float @lml_sub_then_next_down(float %a, float %b) nounwind memory(none) {
 entry:
   %s = fsub float %a, %b
@@ -37,6 +41,7 @@ entry:
   ret float %r
 }
 
+; API: Perform FP32 multiplication, then take one representable step up even when the finite result was exact. Not a hardware rounding-mode switch.
 define dso_local float @lml_mul_then_next_up(float %a, float %b) nounwind memory(none) {
 entry:
   %s = fmul float %a, %b
@@ -44,6 +49,7 @@ entry:
   ret float %r
 }
 
+; API: Perform FP32 multiplication, then take one representable step down even when the finite result was exact. Not a hardware rounding-mode switch.
 define dso_local float @lml_mul_then_next_down(float %a, float %b) nounwind memory(none) {
 entry:
   %s = fmul float %a, %b
@@ -51,6 +57,7 @@ entry:
   ret float %r
 }
 
+; API: Perform FP32 division, then take one representable step up even when the finite result was exact. Not a hardware rounding-mode switch.
 define dso_local float @lml_div_then_next_up(float %a, float %b) nounwind memory(none) {
 entry:
   %s = fdiv float %a, %b
@@ -58,6 +65,7 @@ entry:
   ret float %r
 }
 
+; API: Perform FP32 division, then take one representable step down even when the finite result was exact. Not a hardware rounding-mode switch.
 define dso_local float @lml_div_then_next_down(float %a, float %b) nounwind memory(none) {
 entry:
   %s = fdiv float %a, %b
@@ -65,6 +73,7 @@ entry:
   ret float %r
 }
 
+; API: Enclose v with a nonnegative absolute error, not a relative percentage. Returns two FP32 endpoints.
 define dso_local %struct.LmlInterval @lml_interval_from_error(float %v, float %err) nounwind memory(none) {
 entry:
   %z = fcmp oeq float %err, 0.0
@@ -81,6 +90,7 @@ spread:
   ret %struct.LmlInterval %s1
 }
 
+; API: Enclose interval addition with outward-stepped FP32 endpoints. Pass ordered lower and upper bounds.
 define dso_local %struct.LmlInterval @lml_interval_add(%struct.LmlInterval %a, %struct.LmlInterval %b) nounwind memory(none) {
 entry:
   %al = extractvalue %struct.LmlInterval %a, 0
@@ -94,6 +104,7 @@ entry:
   ret %struct.LmlInterval %r1
 }
 
+; API: Enclose interval subtraction with outward-stepped FP32 endpoints. Pass ordered lower and upper bounds.
 define dso_local %struct.LmlInterval @lml_interval_sub(%struct.LmlInterval %a, %struct.LmlInterval %b) nounwind memory(none) {
 entry:
   %al = extractvalue %struct.LmlInterval %a, 0
@@ -107,6 +118,7 @@ entry:
   ret %struct.LmlInterval %r1
 }
 
+; API: Enclose interval multiplication with outward-stepped FP32 endpoints. Pass ordered lower and upper bounds.
 define dso_local %struct.LmlInterval @lml_interval_mul(%struct.LmlInterval %a, %struct.LmlInterval %b) nounwind memory(none) {
 entry:
   %al = extractvalue %struct.LmlInterval %a, 0

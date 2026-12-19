@@ -17,6 +17,7 @@ declare void @lml_stdout_write(ptr, i32)
 @s_sum2 = private unnamed_addr constant [10 x i8] c" passed, \00", align 1
 @s_sum3 = private unnamed_addr constant [9 x i8] c" failed\0A\00", align 1
 
+; API: Print a terminated test message without modifying the pass/fail counters.
 define dso_local void @lml_test_print(ptr %s) nounwind {
 entry:
   %n = call i32 @lml_str_len(ptr %s)
@@ -29,22 +30,26 @@ done:
   ret void
 }
 
+; API: Clear global test counters. Call before recording tests, not while workers report.
 define dso_local void @lml_test_reset() nounwind {
   store atomic i32 0, ptr @g_lml_test_pass monotonic, align 4
   store atomic i32 0, ptr @g_lml_test_fail monotonic, align 4
   ret void
 }
 
+; API: Return the number of successes since reset, not a boolean success flag.
 define dso_local i32 @lml_test_passed_count() nounwind {
   %v = load atomic i32, ptr @g_lml_test_pass monotonic, align 4
   ret i32 %v
 }
 
+; API: Return the number of failures since reset. Does not reset the counters.
 define dso_local i32 @lml_test_failed_count() nounwind {
   %v = load atomic i32, ptr @g_lml_test_fail monotonic, align 4
   ret i32 %v
 }
 
+; API: Print a named verdict and update global counters. Nonzero means success. Serialize reporting.
 define dso_local void @lml_test_record(ptr %name, i32 %ok) nounwind {
 entry:
   %stack = alloca [4096 x i8], align 16
@@ -108,6 +113,7 @@ done:
 }
 
 ; 9 + 10 + 9 + 10 + 8 bytes at most, including the newline.
+; API: Print the summary and return an exit status, 0 for no failures. Does not terminate the process.
 define dso_local i32 @lml_test_finish() nounwind {
 entry:
   %line = alloca [46 x i8], align 1
