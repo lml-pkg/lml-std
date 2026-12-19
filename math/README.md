@@ -39,3 +39,34 @@ zero error preserves both copies of `v` exactly, including negative zero.
 closed pairs `{float low, float high}`. Multiplication considers all four
 corners. Undefined operations (e.g. zero times infinity) produce NaN bounds,
 not a validated enclosure. Use IEEE arithmetic without fast-math or FTZ.
+
+## Independent accuracy test
+
+On Linux x86-64 with Clang/LLVM 23 (including `llvm-extract`), MPFR and GMP
+development headers installed, run from the **repository root**:
+
+```sh
+tools/check-math.sh         # CI-sized deterministic sample
+tools/check-math.sh --deep  # larger mantissa and decimal sweeps
+```
+
+The standalone test links MPFR and a host C harness. Neither the published
+package nor the bootstrap depends on them. It removes standalone replacements for host memory
+routines from the temporary test copy. It exercises:
+
+- Every binary16 pattern including signed zeros and NaN quieting, plus
+  below/at/above every finite rounding midpoint (both signs and overflow).
+- All finite binary32 exponent buckets with seeded mantissas, powers of two,
+  exceptional inputs, four-lane mixes and both signs of `powf` bases. MPFR
+  uses 192 bits and round-to-nearest. Inverse erf is checked against MPFR
+  `erf` by bisection over adjacent input encodings and a midpoint test.
+- At most 1 ULP for sampled scalar and SIMD reference comparisons except
+  `log4f` (absolute error `3.82e-6`) and approximate exponential (check
+  vector vs scalar bits, not the accuracy of the approximation). Separate
+  lane mismatch counts are not failures when both results satisfy their
+  reference bounds. NaNs match by class, and zero signs are checked.
+- Decimal parsing of 9/17-digit host reference strings for binary32/64
+  and binary32 round-trips through `lml_fmt_f64_general` at 9 digits.
+
+These are reproducible sample maxima, **not** proofs over all binary32 inputs.
+The first few violations include hexadecimal inputs for regression tests.

@@ -152,7 +152,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.local/llvm-23
-          key: llvm-23.1.7-linux-x64
+          key: llvm-23.1.7-linux-x64-mpfr-v1
 
       - name: Install LLVM 23.1.7 (Linux x64)
         if: steps.cache-llvm-linux.outputs.cache-hit != 'true'
@@ -178,6 +178,7 @@ jobs:
               'LLVM-23.1.7-Linux-X64/bin/llvm-nm' \
               'LLVM-23.1.7-Linux-X64/bin/llvm-as' \
               'LLVM-23.1.7-Linux-X64/bin/llvm-dis' \
+              'LLVM-23.1.7-Linux-X64/bin/llvm-extract' \
               'LLVM-23.1.7-Linux-X64/bin/llvm-objdump' \
               'LLVM-23.1.7-Linux-X64/lib/clang'
 
@@ -188,7 +189,10 @@ jobs:
           "$HOME/.local/llvm-23/bin/clang" --version
           "$HOME/.local/llvm-23/bin/ld.lld" --version
           sudo apt-get update
-          sudo apt-get install -y libssl-dev qemu-user
+          sudo apt-get install -y libssl-dev libmpfr-dev qemu-user
+
+      - name: Compare math against MPFR (standalone test only)
+        run: tools/check-math.sh
 
       - name: Verify all LLVM IR modules with opt -passes=verify
         run: |
