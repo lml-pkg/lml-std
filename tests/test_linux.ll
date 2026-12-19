@@ -21,16 +21,16 @@ declare i32 @lml_fs_remove(ptr)
 @t_lin_fs = private unnamed_addr constant [22 x i8] c"linux/fs_streaming_io\00", align 1
 @std_temp = external global [1024 x i8]
 @s_lin_tmp = private constant [7 x i8] c"stream\00"
-declare ptr @lml_path_join(ptr, ptr)
-declare i64 @lml_sys2(i32, i64, i64)
-declare i64 @lml_sys3(i32, i64, i64, i64)
+declare ptr @lml_path_join_alloc(ptr, ptr)
+declare i64 @lml_linux_syscall2_by_id(i32, i64, i64)
+declare i64 @lml_linux_syscall3_by_id(i32, i64, i64, i64)
 
 define i64 @std_temp_seed() nounwind {
 entry:
   %ts = alloca [2 x i64], align 8
   store [2 x i64] zeroinitializer, ptr %ts, align 8
   %addr = ptrtoint ptr %ts to i64
-  %rc = call i64 @lml_sys2(i32 28, i64 1, i64 %addr)
+  %rc = call i64 @lml_linux_syscall2_by_id(i32 28, i64 1, i64 %addr)
   %ns = getelementptr i64, ptr %ts, i64 1
   %sec = load i64, ptr %ts, align 8
   %subsec = load i64, ptr %ns, align 8
@@ -42,7 +42,7 @@ entry:
 define i1 @std_mkdir_exclusive(ptr %path) nounwind {
 entry:
   %addr = ptrtoint ptr %path to i64
-  %rc = call i64 @lml_sys3(i32 14, i64 -100, i64 %addr, i64 448)
+  %rc = call i64 @lml_linux_syscall3_by_id(i32 14, i64 -100, i64 %addr, i64 448)
   %ok = icmp eq i64 %rc, 0
   ret i1 %ok
 }
@@ -52,7 +52,7 @@ entry:
 define internal void @test_linux_fs_stream() nounwind {
 entry:
   %buf = alloca [16 x i8], align 8
-  %path = call ptr @lml_path_join(ptr @std_temp, ptr @s_lin_tmp)
+  %path = call ptr @lml_path_join_alloc(ptr @std_temp, ptr @s_lin_tmp)
   %valid = icmp ne ptr %path, null
   br i1 %valid, label %open, label %fail
 open:
@@ -107,7 +107,7 @@ fail:
 @literal_base = private constant [6 x i8] c"/a\5Cb/\00"
 @literal_result = private constant [7 x i8] c"/a\5Cb/c\00"
 declare i64 @lml_fs_open_regular(ptr)
-declare i32 @lml_path_resolve(ptr, ptr, ptr, i32)
+declare i32 @lml_path_resolve_lexical(ptr, ptr, ptr, i32)
 declare i32 @lml_str_eq(ptr, ptr)
 
 define internal void @test_native_limits() nounwind {
@@ -121,7 +121,7 @@ close:
   %r = call i32 @lml_fs_close(i64 %fd)
   br label %path
 path:
-  %literal = call i32 @lml_path_resolve(ptr @literal_base, ptr @literal_leaf, ptr %out, i32 7)
+  %literal = call i32 @lml_path_resolve_lexical(ptr @literal_base, ptr @literal_leaf, ptr %out, i32 7)
   %same = call i32 @lml_str_eq(ptr %out, ptr @literal_result)
   br label %loop
 loop:
@@ -134,12 +134,12 @@ loop:
 limits:
   %end = getelementptr i8, ptr %deep, i32 258
   store i8 0, ptr %end
-  %over = call i32 @lml_path_resolve(ptr null, ptr %deep, ptr %out, i32 260)
+  %over = call i32 @lml_path_resolve_lexical(ptr null, ptr %deep, ptr %out, i32 260)
   %first = load i8, ptr %out
   %nul = icmp eq i8 %first, 0
   %cut = getelementptr i8, ptr %deep, i32 256
   store i8 0, ptr %cut
-  %exact = call i32 @lml_path_resolve(ptr null, ptr %deep, ptr %out, i32 257)
+  %exact = call i32 @lml_path_resolve_lexical(ptr null, ptr %deep, ptr %out, i32 257)
   %identical = call i32 @lml_str_eq(ptr %out, ptr %deep)
   %ok = icmp eq i32 %over, 0
   %test = and i1 %ok, %nul
@@ -152,8 +152,15 @@ limits:
   ret void
 }
 
+@t_invalid_id = private unnamed_addr constant [30 x i8] c"linux/syscall_id_out_of_range\00"
+declare i64 @lml_linux_syscall6_by_id(i32, i64, i64, i64, i64, i64, i64)
+
 define dso_local void @test_std_platform_extra() nounwind {
 entry:
+  %bad_id = call i64 @lml_linux_syscall6_by_id(i32 -1, i64 0, i64 0, i64 0, i64 0, i64 0, i64 0)
+  %enosys = icmp eq i64 %bad_id, -38
+  %id_rc = zext i1 %enosys to i32
+  call void @lml_test_record(ptr @t_invalid_id, i32 %id_rc)
   %p_sm = call ptr @lml_alloc_zero(i64 48)
   %sm_ok = icmp ne ptr %p_sm, null
   br i1 %sm_ok, label %grow1, label %fail

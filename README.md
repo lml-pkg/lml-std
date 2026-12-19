@@ -6,6 +6,8 @@ Zero-CRT / zero-libc LLVM IR standard library packages for [`lml`](https://githu
 
 Desktop, GUI, graphics, and platform-specific ecosystem packages live in [`lml-pkg/lml-ext`](https://github.com/lml-pkg/lml-ext).
 
+See [API calling contracts](docs/API.md) for ownership, units, failure modes and examples for the renamed functions.
+
 ## Packages
 
 | Package | Platforms | Description |

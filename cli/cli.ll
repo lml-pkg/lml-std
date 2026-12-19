@@ -2,7 +2,7 @@
 ; Supports -name, --name, -name=val, --name=val (case-insensitive flag matching),
 ; string / i32 / f32 / bool flag parsing, and fixed-count CSV integer/float lists.
 
-declare i32 @lml_str_eq_icase(ptr, ptr)
+declare i32 @lml_str_eq_ascii_icase(ptr, ptr)
 declare i32 @lml_parse_i64(ptr, ptr, ptr)
 declare i32 @lml_parse_f32(ptr, ptr, ptr)
 declare i1 @llvm.is.fpclass.f32(float, i32 immarg)
@@ -287,11 +287,11 @@ st_t:
   br label %ret1
 from_eq:
   %vp = load ptr, ptr %eqv, align 8
-  %is_t = call i32 @lml_str_eq_icase(ptr %vp, ptr @s_cli_true)
+  %is_t = call i32 @lml_str_eq_ascii_icase(ptr %vp, ptr @s_cli_true)
   %bt = icmp ne i32 %is_t, 0
   br i1 %bt, label %set_true, label %chk_f
 chk_f:
-  %is_f = call i32 @lml_str_eq_icase(ptr %vp, ptr @s_cli_false)
+  %is_f = call i32 @lml_str_eq_ascii_icase(ptr %vp, ptr @s_cli_false)
   %bf = icmp ne i32 %is_f, 0
   br i1 %bf, label %set_false, label %err
 set_false:

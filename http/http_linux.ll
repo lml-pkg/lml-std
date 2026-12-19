@@ -281,7 +281,8 @@ ret_null:
   ret ptr null
 }
 
-define dso_local ptr @lml_http_session_get(ptr captures(address_is_null) %sess, ptr %user_agent_w) nounwind {
+; Borrow the SSL_CTX without retaining it. Do not race its use with session close.
+define dso_local ptr @lml_http_session_borrow_handle(ptr captures(address_is_null) %sess, ptr %user_agent_w) nounwind {
 entry:
   %ctx = call ptr @http_session_acquire(ptr %sess, i32 0)
   ret ptr %ctx
@@ -2488,7 +2489,7 @@ ret0:
 ; Heap-allocates UTF-8 conversions so long URLs/headers are never truncated.
 ; ============================================================================
 
-define dso_local i32 @lml_http_request(ptr captures(address_is_null) %sess, ptr %user_agent_w, ptr %verb_w, ptr %host_w, i16 %port, i32 %secure, ptr %path_w, ptr %headers_w, ptr %req_body, i32 %req_len, i32 %recv_timeout_ms, ptr %out_body, ptr captures(address_is_null) %out_status, ptr captures(address_is_null) %out_win_err) nounwind {
+define dso_local i32 @lml_http_request_w(ptr captures(address_is_null) %sess, ptr %user_agent_w, ptr %verb_w, ptr %host_w, i16 %port, i32 %secure, ptr %path_w, ptr %headers_w, ptr %req_body, i32 %req_len, i32 %recv_timeout_ms, ptr %out_body, ptr captures(address_is_null) %out_status, ptr captures(address_is_null) %out_win_err) nounwind {
 entry:
   %has_os = icmp ne ptr %out_status, null
   br i1 %has_os, label %z_st, label %chk_oe

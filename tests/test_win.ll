@@ -5,7 +5,7 @@
 declare void @lml_test_record(ptr, i32)
 declare void @lml_exit(i32)
 declare i32 @std_test_run()
-declare i32 @lml_wstr_tolower_buf(ptr, i32, ptr, i32)
+declare i32 @lml_wstr_lower_bmp_into(ptr, i32, ptr, i32)
 declare i32 @lml_fs_mkdir_p(ptr, i32)
 declare i32 @lml_fs_is_dir(ptr)
 declare i32 @lml_fs_remove(ptr)
@@ -43,7 +43,7 @@ fail:
 
 ; lml/http
 declare void @lml_http_session_init(ptr)
-declare ptr @lml_http_session_get(ptr, ptr)
+declare ptr @lml_http_session_borrow_handle(ptr, ptr)
 declare void @lml_http_session_close(ptr)
 
 @t_http = private unnamed_addr constant [22 x i8] c"http/session_atomic_r\00", align 1
@@ -58,8 +58,8 @@ entry:
   %wout = alloca [4 x i16], align 2
 
   call void @lml_http_session_init(ptr %sess)
-  %hs1 = call ptr @lml_http_session_get(ptr %sess, ptr null)
-  %hs2 = call ptr @lml_http_session_get(ptr %sess, ptr null)
+  %hs1 = call ptr @lml_http_session_borrow_handle(ptr %sess, ptr null)
+  %hs2 = call ptr @lml_http_session_borrow_handle(ptr %sess, ptr null)
   call void @lml_http_session_close(ptr %sess)
   %hp0 = getelementptr %struct.LmlHttpSession, ptr %sess, i64 0, i32 0
   %hs3 = load ptr, ptr %hp0, align 8
@@ -71,10 +71,10 @@ entry:
   %hoki = zext i1 %hok to i32
   call void @lml_test_record(ptr @t_http, i32 %hoki)
 
-  ; M7: lml_wstr_tolower_buf cap==0 returns 0 and cap<len truncates cleanly
+  ; M7: lml_wstr_lower_bmp_into cap==0 returns 0 and cap<len truncates cleanly
   ; H7: lml_fs_mkdir_p handles short 1-char relative paths ("a/b")
-  %tl0 = call i32 @lml_wstr_tolower_buf(ptr @w_abc, i32 3, ptr %wout, i32 0)
-  %tl2 = call i32 @lml_wstr_tolower_buf(ptr @w_abc, i32 3, ptr %wout, i32 2)
+  %tl0 = call i32 @lml_wstr_lower_bmp_into(ptr @w_abc, i32 3, ptr %wout, i32 0)
+  %tl2 = call i32 @lml_wstr_lower_bmp_into(ptr @w_abc, i32 3, ptr %wout, i32 2)
   %w0 = load i16, ptr %wout, align 2
   %wp1 = getelementptr [4 x i16], ptr %wout, i64 0, i64 1
   %w1 = load i16, ptr %wp1, align 2

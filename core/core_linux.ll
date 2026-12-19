@@ -1,6 +1,6 @@
 ; lml/core (Linux backend, arch-independent) -- Thread-safe slab + bounded
 ; medium-class cache + mmap heap allocator, stdout/stderr, exit_group, startup
-; argv/envp storage. Uses @lml_sys1..6 and @lml_cpu_relax
+; argv/envp storage. Uses @lml_linux_syscall{1..6}_by_id and @lml_cpu_relax
 ; from core_linux_x64/arm64.ll.
 
 declare ptr @memset(ptr, i32, i64)
@@ -8,11 +8,11 @@ declare ptr @memcpy(ptr, ptr, i64)
 declare i64 @llvm.ctlz.i64(i64, i1 immarg)
 
 declare void @lml_cpu_relax()
-declare i64 @lml_sys1(i32, i64)
-declare i64 @lml_sys2(i32, i64, i64)
-declare i64 @lml_sys3(i32, i64, i64, i64)
-declare i64 @lml_sys5(i32, i64, i64, i64, i64, i64)
-declare i64 @lml_sys6(i32, i64, i64, i64, i64, i64, i64)
+declare i64 @lml_linux_syscall1_by_id(i32, i64)
+declare i64 @lml_linux_syscall2_by_id(i32, i64, i64)
+declare i64 @lml_linux_syscall3_by_id(i32, i64, i64, i64)
+declare i64 @lml_linux_syscall5_by_id(i32, i64, i64, i64, i64, i64)
+declare i64 @lml_linux_syscall6_by_id(i32, i64, i64, i64, i64, i64, i64)
 
 ; Startup argc / argv / envp captured from _start
 @g_lml_argc = internal global i32 0, align 4
@@ -89,7 +89,7 @@ spin_cont:
   br label %spin_wait
 do_yield:
   ; sys id 25 = sched_yield
-  %yr = call i64 @lml_sys1(i32 25, i64 0)
+  %yr = call i64 @lml_linux_syscall1_by_id(i32 25, i64 0)
   br label %wait_done
 wait_done:
   %spins_n = phi i32 [ %w1, %spin_read ], [ 0, %do_yield ]
@@ -145,7 +145,7 @@ done:
 define internal ptr @sys_mmap_anon(i64 %total_bytes) nounwind {
 entry:
   ; sys id 3 = mmap(0, len, PROT_READ|PROT_WRITE(3), MAP_PRIVATE|MAP_ANONYMOUS(34), -1, 0)
-  %r = call i64 @lml_sys6(i32 3, i64 0, i64 %total_bytes, i64 3, i64 34, i64 -1, i64 0)
+  %r = call i64 @lml_linux_syscall6_by_id(i32 3, i64 0, i64 %total_bytes, i64 3, i64 34, i64 -1, i64 0)
   %bad = icmp ugt i64 %r, -4096
   br i1 %bad, label %fail, label %ok
 ok:
@@ -292,7 +292,7 @@ take_existing_unmap:
   store i64 %rem_re_n, ptr @g_arena_rem, align 8
   call void @heap_unlock()
   %ci = ptrtoint ptr %chunk to i64
-  %ur = call i64 @lml_sys2(i32 4, i64 %ci, i64 65536) ; munmap redundant chunk
+  %ur = call i64 @lml_linux_syscall2_by_id(i32 4, i64 %ci, i64 65536) ; munmap redundant chunk
   br label %init_slab
 install_chunk:
   call void @recycle_arena_locked()
@@ -380,7 +380,7 @@ unmap_med:
 
 free_large:
   %hi = ptrtoint ptr %hdr to i64
-  %r = call i64 @lml_sys2(i32 4, i64 %hi, i64 %cap) ; munmap
+  %r = call i64 @lml_linux_syscall2_by_id(i32 4, i64 %hi, i64 %cap) ; munmap
   br label %done
 
 free_slab:
@@ -443,7 +443,7 @@ do_mremap:
   %new_tag = phi i64 [ %ntag_m, %mremap_med ], [ 7, %mremap_large ]
   %hi = ptrtoint ptr %hdr to i64
   ; sys id 5 = mremap(old_addr, old_size, new_size, MREMAP_MAYMOVE=1, 0)
-  %mr = call i64 @lml_sys5(i32 5, i64 %hi, i64 %h0, i64 %new_total, i64 1, i64 0)
+  %mr = call i64 @lml_linux_syscall5_by_id(i32 5, i64 %hi, i64 %h0, i64 %new_total, i64 1, i64 0)
   %bad = icmp ugt i64 %mr, -4096
   br i1 %bad, label %ret_null, label %mremap_ok
 mremap_ok:
@@ -488,7 +488,7 @@ do_w:
   %r64 = zext i32 %rem to i64
   %p = getelementptr i8, ptr %buf, i64 %o64
   %pi = ptrtoint ptr %p to i64
-  %n = call i64 @lml_sys3(i32 1, i64 %fd, i64 %pi, i64 %r64) ; write
+  %n = call i64 @lml_linux_syscall3_by_id(i32 1, i64 %fd, i64 %pi, i64 %r64) ; write
   %is_eintr = icmp eq i64 %n, -4
   br i1 %is_eintr, label %step, label %chk_pos
 chk_pos:
@@ -520,7 +520,7 @@ entry:
 define dso_local void @lml_exit(i32 %code) nounwind {
 entry:
   %c64 = sext i32 %code to i64
-  %r = call i64 @lml_sys1(i32 12, i64 %c64) ; exit_group
+  %r = call i64 @lml_linux_syscall1_by_id(i32 12, i64 %c64) ; exit_group
   unreachable
 }
 
@@ -541,7 +541,7 @@ hint:
   %fits = icmp uge i64 %span, %bytes
   br i1 %fits, label %advise, label %done
 advise:
-  %rc = call i64 @lml_sys3(i32 30, i64 %base, i64 %span, i64 14)
+  %rc = call i64 @lml_linux_syscall3_by_id(i32 30, i64 %base, i64 %span, i64 14)
   br label %done
 done:
   ret void

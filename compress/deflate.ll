@@ -2692,16 +2692,16 @@ fail:
 
 ; Gzip decompress allocating output buffer (*out_buf via @lml_alloc, caller calls @lml_free).
 ; Enforces a 256 MiB default cap (268435456 bytes) against decompression bombs.
-define dso_local i32 @lml_gzip_decompress(ptr %src, i64 %src_len, ptr %out_buf, ptr %out_len) nounwind {
+define dso_local i32 @lml_gzip_decompress_alloc(ptr %src, i64 %src_len, ptr %out_buf, ptr %out_len) nounwind {
 entry:
-  %r = call i32 @lml_gzip_decompress_capped(ptr %src, i64 %src_len, i64 268435456, ptr %out_buf, ptr %out_len)
+  %r = call i32 @lml_gzip_decompress_capped_alloc(ptr %src, i64 %src_len, i64 268435456, ptr %out_buf, ptr %out_len)
   ret i32 %r
 }
 
 ; RFC 1952 gzip decompress with strict output cap (max_out == 0 allows only 0-byte empty streams),
 ; reserved FLG bit rejection, FHCRC verification, trailing-garbage rejection, and concatenated
 ; multi-member gzip support (RFC 1952 §2.2).
-define dso_local i32 @lml_gzip_decompress_capped(ptr %src, i64 %src_len, i64 %max_out, ptr %out_buf, ptr %out_len) nounwind {
+define dso_local i32 @lml_gzip_decompress_capped_alloc(ptr %src, i64 %src_len, i64 %max_out, ptr %out_buf, ptr %out_len) nounwind {
 entry:
   %sink = alloca %struct.OutSink, align 8
   %consumed = alloca i64, align 8

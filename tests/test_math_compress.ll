@@ -48,8 +48,8 @@ declare float @lml_sinf(float)
 declare float @lml_cosf(float)
 declare float @lml_expf(float)
 declare float @lml_logf(float)
-declare float @lml_fast_expf(float)
-declare <4 x float> @lml_fast_exp4f(<4 x float>)
+declare float @lml_expf_approx(float)
+declare <4 x float> @lml_exp4f_approx(<4 x float>)
 declare float @lml_half_to_f32(i16)
 declare i16 @lml_f32_to_half(float)
 declare float @lml_srgb_to_linear(float)
@@ -63,15 +63,15 @@ declare i32 @lml_adler32(ptr, i64)
 declare i32 @lml_inflate_raw(ptr, i64, ptr, i64, ptr)
 declare i32 @lml_zlib_compress(ptr, i64, ptr, i64, ptr)
 declare i32 @lml_zlib_decompress(ptr, i64, ptr, i64, ptr)
-declare i32 @lml_gzip_decompress(ptr, i64, ptr, ptr)
-declare i32 @lml_gzip_decompress_capped(ptr, i64, i64, ptr, ptr)
+declare i32 @lml_gzip_decompress_alloc(ptr, i64, ptr, ptr)
+declare i32 @lml_gzip_decompress_capped_alloc(ptr, i64, i64, ptr, ptr)
 
 ; lml/json
 declare void @lml_json_init(ptr, ptr, i32)
-declare i32 @lml_json_peek(ptr)
+declare i32 @lml_json_peek_byte(ptr)
 declare void @lml_json_advance_byte(ptr)
 declare i32 @lml_json_append_escaped_string(ptr, ptr, i32)
-declare i32 @lml_json_parse_string(ptr, ptr)
+declare i32 @lml_json_parse_string_append_to_buf(ptr, ptr)
 declare i32 @lml_json_parse_string_cstr(ptr, ptr, i32)
 declare i32 @lml_json_parse_bool(ptr, ptr)
 declare i32 @lml_json_parse_i64(ptr, ptr)
@@ -327,9 +327,9 @@ entry:
   %cf = call float @lml_cosf(float 0.0)
   %ef = call float @lml_expf(float 1.0)
   %lf = call float @lml_logf(float 0x4005BF0A80000000)
-  %fe_neg = call float @lml_fast_expf(float 0xFFF0000000000000) ; -Inf -> 0
-  %fe_pos = call float @lml_fast_expf(float 0x7FF0000000000000) ; +Inf -> +Inf
-  %fe_nan = call float @lml_fast_expf(float 0x7FF8000000000000) ; NaN -> NaN
+  %fe_neg = call float @lml_expf_approx(float 0xFFF0000000000000) ; -Inf -> 0
+  %fe_pos = call float @lml_expf_approx(float 0x7FF0000000000000) ; +Inf -> +Inf
+  %fe_nan = call float @lml_expf_approx(float 0x7FF8000000000000) ; NaN -> NaN
   %h_max = call i16 @lml_f32_to_half(float 65504.0)
   %f_max = call float @lml_half_to_f32(i16 %h_max)
   %sr_lin = call float @lml_srgb_to_linear(float 0.5)
@@ -397,7 +397,7 @@ inflate:
   %cap_fail = call i32 @lml_zlib_decompress(ptr %zbuf, i64 %zl, ptr %obuf, i64 10, ptr %olen)
 
   ; Gzip decompress "hello"
-  %gok = call i32 @lml_gzip_decompress(ptr @g_gz_hello, i64 25, ptr %gz_ptr, ptr %gz_len)
+  %gok = call i32 @lml_gzip_decompress_alloc(ptr @g_gz_hello, i64 25, ptr %gz_ptr, ptr %gz_len)
   %gp = load ptr, ptr %gz_ptr, align 8
   %gl = load i64, ptr %gz_len, align 8
   %g_valid = icmp ne i32 %gok, 0
@@ -416,7 +416,7 @@ chk_gz:
 gz_done:
   %gz_pass = phi i1 [ false, %inflate ], [ %gh_ok, %chk_gz ]
   ; Capped gzip with max_out=3 must reject 5-byte "hello"
-  %gcap_rej = call i32 @lml_gzip_decompress_capped(ptr @g_gz_hello, i64 25, i64 3, ptr %gz_ptr, ptr %gz_len)
+  %gcap_rej = call i32 @lml_gzip_decompress_capped_alloc(ptr @g_gz_hello, i64 25, i64 3, ptr %gz_ptr, ptr %gz_len)
 
   %z0 = icmp ne i32 %cok, 0
   %z1 = icmp ne i32 %dok, 0
@@ -501,23 +501,23 @@ entry:
   ; H5 + L4: max_out=0 rejects non-empty & zeroes out_buf/out_len; accepts empty gzip
   store ptr @s_hello, ptr %gp, align 8
   store i64 77, ptr %gl, align 8
-  %c_m0_ne = call i32 @lml_gzip_decompress_capped(ptr @g_gz_hello, i64 25, i64 0, ptr %gp, ptr %gl)
+  %c_m0_ne = call i32 @lml_gzip_decompress_capped_alloc(ptr @g_gz_hello, i64 25, i64 0, ptr %gp, ptr %gl)
   %gp0 = load ptr, ptr %gp, align 8
   %gl0 = load i64, ptr %gl, align 8
-  %c_m0_em = call i32 @lml_gzip_decompress_capped(ptr @g_gz_emp, i64 20, i64 0, ptr %gp, ptr %gl)
+  %c_m0_em = call i32 @lml_gzip_decompress_capped_alloc(ptr @g_gz_emp, i64 20, i64 0, ptr %gp, ptr %gl)
   %gp1 = load ptr, ptr %gp, align 8
   %gl1 = load i64, ptr %gl, align 8
   call void @lml_free(ptr %gp1)
   ; M4: zlib trailing garbage, FHCRC ok/bad, reserved FLG, gzip trailing garbage, multi-member
   %c_zgarb = call i32 @lml_zlib_decompress(ptr @g_z_garb, i64 14, ptr %obuf, i64 64, ptr %olen)
-  %c_hc_ok = call i32 @lml_gzip_decompress(ptr @g_gz_hcrc_ok, i64 26, ptr %gp, ptr %gl)
+  %c_hc_ok = call i32 @lml_gzip_decompress_alloc(ptr @g_gz_hcrc_ok, i64 26, ptr %gp, ptr %gl)
   %gp_hc = load ptr, ptr %gp, align 8
   %gl_hc = load i64, ptr %gl, align 8
   call void @lml_free(ptr %gp_hc)
-  %c_hc_bd = call i32 @lml_gzip_decompress(ptr @g_gz_hcrc_bad, i64 26, ptr %gp, ptr %gl)
-  %c_rsv = call i32 @lml_gzip_decompress(ptr @g_gz_rsv, i64 22, ptr %gp, ptr %gl)
-  %c_gtr = call i32 @lml_gzip_decompress(ptr @g_gz_trail, i64 23, ptr %gp, ptr %gl)
-  %c_mul = call i32 @lml_gzip_decompress(ptr @g_gz_multi, i64 67, ptr %gp, ptr %gl)
+  %c_hc_bd = call i32 @lml_gzip_decompress_alloc(ptr @g_gz_hcrc_bad, i64 26, ptr %gp, ptr %gl)
+  %c_rsv = call i32 @lml_gzip_decompress_alloc(ptr @g_gz_rsv, i64 22, ptr %gp, ptr %gl)
+  %c_gtr = call i32 @lml_gzip_decompress_alloc(ptr @g_gz_trail, i64 23, ptr %gp, ptr %gl)
+  %c_mul = call i32 @lml_gzip_decompress_alloc(ptr @g_gz_multi, i64 67, ptr %gp, ptr %gl)
   %gp_m = load ptr, ptr %gp, align 8
   %gl_m = load i64, ptr %gl, align 8
   %mul_b0 = icmp ne ptr %gp_m, null
@@ -574,10 +574,10 @@ after_mul:
   %jc_posp = getelementptr %struct.LmlJsonCursor, ptr %jc, i64 0, i32 2
   ; M6: peek(null / pos=-1) == -1; adv bounded
   call void @lml_json_init(ptr %jc, ptr null, i32 5)
-  %pk_n = call i32 @lml_json_peek(ptr %jc)
+  %pk_n = call i32 @lml_json_peek_byte(ptr %jc)
   call void @lml_json_init(ptr %jc, ptr @j_abc, i32 3)
   store i32 -1, ptr %jc_posp, align 4
-  %pk_neg = call i32 @lml_json_peek(ptr %jc)
+  %pk_neg = call i32 @lml_json_peek_byte(ptr %jc)
   call void @lml_json_init(ptr %jc, ptr @j_abc, i32 1)
   call void @lml_json_advance_byte(ptr %jc)
   call void @lml_json_advance_byte(ptr %jc)
@@ -606,7 +606,7 @@ after_mul:
   %es_nul = call i32 @lml_json_append_escaped_string(ptr %jbuf, ptr null, i32 2)
   %push_pre = call i32 @lml_buf_push_cstr(ptr %jbuf, ptr @j_pre)
   call void @lml_json_init(ptr %jc, ptr @j_bad_esc, i32 12)
-  %ps_fail = call i32 @lml_json_parse_string(ptr %jc, ptr %jbuf)
+  %ps_fail = call i32 @lml_json_parse_string_append_to_buf(ptr %jc, ptr %jbuf)
   %ps_pos = load i32, ptr %jc_posp, align 4
   %jb_dp = getelementptr %struct.LmlByteBuf, ptr %jbuf, i64 0, i32 0
   %jb_lp = getelementptr %struct.LmlByteBuf, ptr %jbuf, i64 0, i32 1
@@ -719,12 +719,46 @@ entry:
   ret void
 }
 
+@t_next = private unnamed_addr constant [21 x i8] c"math/exact_then_next\00"
+@t_pow4 = private unnamed_addr constant [28 x i8] c"math/nonnegative_base_lanes\00"
+declare float @lml_add_then_next_down(float, float)
+declare float @lml_sub_then_next_up(float, float)
+declare float @lml_mul_then_next_up(float, float)
+declare float @lml_mul_then_next_down(float, float)
+declare <4 x float> @lml_pow4f_nonnegative_base(<4 x float>, <4 x float>)
+declare i1 @llvm.vector.reduce.and.v4i1(<4 x i1>)
+
+; Even exactly representable results are advanced to a neighboring float.
+define internal void @test_adjacent_and_power() nounwind {
+entry:
+  %a = call float @lml_add_then_next_down(float 0.5, float 0.5)
+  %s = call float @lml_sub_then_next_up(float 2.0, float 1.0)
+  %u = call float @lml_mul_then_next_up(float 2.0, float 0.5)
+  %d = call float @lml_mul_then_next_down(float 2.0, float 0.5)
+  %ad = fcmp oeq float %a, 0x3FEFFFFFE0000000
+  %su = fcmp oeq float %s, 0x3FF0000020000000
+  %mu = fcmp oeq float %u, %s
+  %md = fcmp oeq float %d, %a
+  %lo = and i1 %ad, %md
+  %hi = and i1 %su, %mu
+  %ok = and i1 %lo, %hi
+  %rc = zext i1 %ok to i32
+  call void @lml_test_record(ptr @t_next, i32 %rc)
+  %p = call <4 x float> @lml_pow4f_nonnegative_base(<4 x float> <float 0.0, float 1.0, float 4.0, float 2.0>, <4 x float> <float 2.0, float -3.0, float 0.5, float -2.0>)
+  %eq = fcmp oeq <4 x float> %p, <float 0.0, float 1.0, float 2.0, float 0.25>
+  %all = call i1 @llvm.vector.reduce.and.v4i1(<4 x i1> %eq)
+  %pow = zext i1 %all to i32
+  call void @lml_test_record(ptr @t_pow4, i32 %pow)
+  ret void
+}
+
 define dso_local void @test_math_compress_all() nounwind {
 entry:
   call void @test_core_ext()
   call void @test_math()
   call void @test_math_edges()
   call void @test_interval()
+  call void @test_adjacent_and_power()
   call void @test_dense_endpoint()
   call void @test_stream_edges()
   call void @test_compress()
@@ -737,7 +771,7 @@ declare double @lml_hypot(double, double)
 declare float @lml_lerpf(float, float, float)
 declare float @lml_erfinvf(float)
 declare float @lml_atan2f(float, float)
-declare <4 x float> @lml_fast_log4f(<4 x float>)
+declare <4 x float> @lml_log4f(<4 x float>)
 declare float @lml_diff_of_products(float, float, float, float)
 declare float @lml_sum_of_products(float, float, float, float)
 declare i32 @lml_quadratic(float, float, float, ptr, ptr)
@@ -808,7 +842,7 @@ entry:
   %scalar_i = zext i1 %scalar_7 to i32
   call void @lml_test_record(ptr @t_scalar, i32 %scalar_i)
 
-  %logv = call <4 x float> @lml_fast_log4f(<4 x float> <float 0x36A0000000000000, float 0x0000000000000000, float 0x7FF0000000000000, float 0xBFF0000000000000>)
+  %logv = call <4 x float> @lml_log4f(<4 x float> <float 0x36A0000000000000, float 0x0000000000000000, float 0x7FF0000000000000, float 0xBFF0000000000000>)
   %log0_v = extractelement <4 x float> %logv, i32 0
   %log0_ok = call i1 @mc_ulp32_le(float %log0_v, i32 -1026650416, i32 0)
   %log1_v = extractelement <4 x float> %logv, i32 1
@@ -818,7 +852,7 @@ entry:
   %log3_v = extractelement <4 x float> %logv, i32 3
   %log3_ok = call i1 @mc_ulp32_le(float %log3_v, i32 2143289344, i32 0)
 
-  %expv = call <4 x float> @lml_fast_exp4f(<4 x float> <float 0x40562E42E0000000, float 0xC056800000000000, float 0xFFF0000000000000, float 0x7FF8000000000000>)
+  %expv = call <4 x float> @lml_exp4f_approx(<4 x float> <float 0x40562E42E0000000, float 0xC056800000000000, float 0xFFF0000000000000, float 0x7FF8000000000000>)
   %exp0_v = extractelement <4 x float> %expv, i32 0
   %exp0_ok = call i1 @mc_ulp32_le(float %exp0_v, i32 2139094916, i32 64)
   %exp1_v = extractelement <4 x float> %expv, i32 1
@@ -853,7 +887,7 @@ entry:
   %src = alloca [13 x i8], align 1
   %out = alloca ptr, align 8
   %len = alloca i64, align 8
-  %g = call i32 @lml_gzip_decompress(ptr @cross_member, i64 42, ptr %out, ptr %len)
+  %g = call i32 @lml_gzip_decompress_alloc(ptr @cross_member, i64 42, ptr %out, ptr %len)
   %gp = load ptr, ptr %out, align 8
   call void @lml_free(ptr %gp)
   %bad_ref = icmp eq i32 %g, 0
@@ -894,10 +928,10 @@ entry:
 %struct.LmlInterval = type { float, float }
 @t_round = private unnamed_addr constant [22 x i8] c"math/outward_interval\00", align 1
 
-declare float @lml_add_round_up(float, float)
-declare float @lml_sub_round_down(float, float)
-declare float @lml_div_round_up(float, float)
-declare float @lml_div_round_down(float, float)
+declare float @lml_add_then_next_up(float, float)
+declare float @lml_sub_then_next_down(float, float)
+declare float @lml_div_then_next_up(float, float)
+declare float @lml_div_then_next_down(float, float)
 declare %struct.LmlInterval @lml_interval_from_error(float, float)
 declare %struct.LmlInterval @lml_interval_mul(%struct.LmlInterval, %struct.LmlInterval)
 declare %struct.LmlInterval @lml_interval_add(%struct.LmlInterval, %struct.LmlInterval)
@@ -909,16 +943,16 @@ entry:
   %zl = extractvalue %struct.LmlInterval %z, 0
   %zb = bitcast float %zl to i32
   %exact = icmp eq i32 %zb, -2147483648
-  %up = call float @lml_add_round_up(float -0.0, float -0.0)
-  %down = call float @lml_sub_round_down(float 0.0, float 0.0)
+  %up = call float @lml_add_then_next_up(float -0.0, float -0.0)
+  %down = call float @lml_sub_then_next_down(float 0.0, float 0.0)
   %ui = bitcast float %up to i32
   %di = bitcast float %down to i32
   %a = icmp eq i32 %ui, 1
   %b = icmp eq i32 %di, -2147483647
   %ab = and i1 %a, %b
   %zeros = and i1 %ab, %exact
-  %inf = call float @lml_div_round_up(float 1.0, float 0.0)
-  %nan = call float @lml_div_round_down(float 0.0, float 0.0)
+  %inf = call float @lml_div_then_next_up(float 1.0, float 0.0)
+  %nan = call float @lml_div_then_next_down(float 0.0, float 0.0)
   %c = fcmp oeq float %inf, 0x7FF0000000000000
   %d = fcmp uno float %nan, %nan
   %cd = and i1 %c, %d
@@ -948,14 +982,14 @@ entry:
 @t_dense_ep = private unnamed_addr constant [20 x i8] c"core/dense_and_ipv4\00", align 1
 @server = private unnamed_addr constant [16 x i8] c"127.0.0.1:65535\00", align 1
 @bad_server = private unnamed_addr constant [13 x i8] c"256.1.2.3:42\00", align 1
-declare ptr @lml_alloc_dense(i64)
+declare ptr @lml_alloc_zero_with_hugepage_hint(i64)
 declare i32 @lml_ipv4_parse_endpoint(ptr, ptr, ptr)
 
 define internal void @test_dense_endpoint() nounwind {
 entry:
   %ip = alloca i32, align 4
   %port = alloca i32, align 4
-  %buffer = call ptr @lml_alloc_dense(i64 2097153)
+  %buffer = call ptr @lml_alloc_zero_with_hugepage_hint(i64 2097153)
   %null = icmp eq ptr %buffer, null
   br i1 %null, label %fail, label %check
 check:

@@ -1167,10 +1167,10 @@ refine:
 }
 
 ; ============================================================================
-; Fast Exponentials: fast_expf & fast_exp4f (split reduction + degree-6 Estrin)
+; Fast Exponentials: expf_approx & exp4f_approx (split reduction + degree-6 Estrin)
 ; ============================================================================
 
-define dso_local float @lml_fast_expf(float %x) nounwind memory(none) alwaysinline {
+define dso_local float @lml_expf_approx(float %x) nounwind memory(none) alwaysinline {
 entry:
   %is_nan = fcmp uno float %x, %x
   %is_udf = fcmp ole float %x, 0xC059FE36A0000000
@@ -1210,7 +1210,7 @@ entry:
   ret float %res
 }
 
-define dso_local <4 x float> @lml_fast_exp4f(<4 x float> %x) nounwind memory(none) alwaysinline {
+define dso_local <4 x float> @lml_exp4f_approx(<4 x float> %x) nounwind memory(none) alwaysinline {
 entry:
   %is_nan = fcmp uno <4 x float> %x, %x
   %is_udf = fcmp ole <4 x float> %x, <float 0xC059FE36A0000000, float 0xC059FE36A0000000, float 0xC059FE36A0000000, float 0xC059FE36A0000000>
@@ -1250,7 +1250,7 @@ entry:
 }
 
 ; ============================================================================
-; <4 x float> SIMD Math: exp4f, log4f, fast_log4f, pow4f, sincos4f
+; <4 x float> SIMD Math: exp4f, log4f, pow4f_nonnegative_base, sincos4f
 ; ============================================================================
 
 ; Branchless accurate <4 x float> exp (<= 1 ULP across full range including subnormals)
@@ -1336,16 +1336,9 @@ entry:
   ret <4 x float> %res
 }
 
-; Same normalization and exceptional lanes as log4f. Absolute error
-; <= 3.82e-6 on positive finite inputs, including binary32 rounding.
-define dso_local <4 x float> @lml_fast_log4f(<4 x float> %x) nounwind memory(none) alwaysinline {
-entry:
-  %res = call <4 x float> @lml_log4f(<4 x float> %x)
-  ret <4 x float> %res
-}
-
-; Branchless positive-base <4 x float> pow via table-free <4 x double> exp2(y * log2(x)) (<= 0.52 ULP)
-define dso_local <4 x float> @lml_pow4f(<4 x float> %x, <4 x float> %y) nounwind memory(none) {
+; Negative bases are outside the contract, even for integer exponents.
+; Branchless nonnegative-base <4 x float> pow via table-free <4 x double> exp2(y * log2(x)) (<= 0.52 ULP)
+define dso_local <4 x float> @lml_pow4f_nonnegative_base(<4 x float> %x, <4 x float> %y) nounwind memory(none) {
 entry:
   %is_y0 = fcmp oeq <4 x float> %y, zeroinitializer
   %is_x1 = fcmp oeq <4 x float> %x, <float 1.0, float 1.0, float 1.0, float 1.0>

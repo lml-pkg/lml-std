@@ -9,7 +9,7 @@ declare dllimport i32 @WideCharToMultiByte(i32, i32, ptr, i32, ptr, i32, ptr, pt
 
 @s_bs = private constant [2 x i8] c"\5C\00"
 
-define dso_local void @lml_path_normalize_separators(ptr captures(none) %p) nounwind memory(argmem: readwrite) {
+define dso_local void @lml_path_normalize_separators_inplace(ptr captures(none) %p) nounwind memory(argmem: readwrite) {
 entry:
   br label %loop
 loop:
@@ -116,7 +116,7 @@ no:
 
 ; Resolve a relative base against the working directory. Absolute paths
 ; ignore the base. No partial result is returned on failure.
-define dso_local i32 @lml_path_resolve(ptr %base, ptr %rel, ptr %out, i32 %cap) nounwind {
+define dso_local i32 @lml_path_resolve_lexical(ptr %base, ptr %rel, ptr %out, i32 %cap) nounwind {
 entry:
   %tmp = alloca [1024 x i8], align 1
   %tw = alloca [1024 x i16], align 2
@@ -166,7 +166,7 @@ join2_cp:
   %c3 = call i32 @lml_str_append(ptr %tmp, i32 1024, ptr %rel)
   br label %canon
 canon:
-  call void @lml_path_normalize_separators(ptr %tmp)
+  call void @lml_path_normalize_separators_inplace(ptr %tmp)
   %wlen = call i32 @MultiByteToWideChar(i32 65001, i32 8, ptr %tmp, i32 -1, ptr %tw, i32 1024)
   %valid = icmp sgt i32 %wlen, 0
   br i1 %valid, label %full, label %fail
@@ -181,7 +181,7 @@ to_u8:
   %complete = icmp sgt i32 %un, 0
   br i1 %complete, label %normalize, label %fail
 normalize:
-  call void @lml_path_normalize_separators(ptr %u8tmp)
+  call void @lml_path_normalize_separators_inplace(ptr %u8tmp)
   %ulen = call i32 @lml_str_len(ptr %u8tmp)
   %fits = icmp slt i32 %ulen, %cap
   br i1 %fits, label %copy_out, label %fail

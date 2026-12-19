@@ -499,7 +499,8 @@ define dso_local void @lml_buf_free(ptr captures(none) %buf) nounwind {
   ret void
 }
 
-define dso_local i32 @lml_buf_reserve(ptr captures(none) %buf, i32 %additional) nounwind {
+; Reserve len + additional + 1 (NUL); never advance len. Reload data after growth.
+define dso_local i32 @lml_buf_reserve_additional(ptr captures(none) %buf, i32 %additional) nounwind {
 entry:
   %p_data = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 0
   %p_len = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 1
@@ -565,7 +566,7 @@ entry:
   %fast = and i1 %space, %fits
   br i1 %fast, label %write_fast, label %slow
 slow:
-  %ok = call i32 @lml_buf_reserve(ptr %buf, i32 1)
+  %ok = call i32 @lml_buf_reserve_additional(ptr %buf, i32 1)
   %fail = icmp eq i32 %ok, 0
   br i1 %fail, label %ret0, label %write_slow
 write_fast:
@@ -620,7 +621,7 @@ calc_alias:
 res:
   %aliased = phi i1 [ false, %chk_alias ], [ %in_buf, %calc_alias ]
   %rel = phi i64 [ 0, %chk_alias ], [ %rel0, %calc_alias ]
-  %ok = call i32 @lml_buf_reserve(ptr %buf, i32 %n)
+  %ok = call i32 @lml_buf_reserve_additional(ptr %buf, i32 %n)
   %fail = icmp eq i32 %ok, 0
   br i1 %fail, label %ret0, label %write
 write:
@@ -736,7 +737,8 @@ entry:
   ret void
 }
 
-define dso_local i32 @lml_buf64_reserve(ptr captures(none) %buf, i64 %additional) nounwind {
+; Same append contract as the 32-bit buffer, with checked i64 lengths.
+define dso_local i32 @lml_buf64_reserve_additional(ptr captures(none) %buf, i64 %additional) nounwind {
 entry:
   %p_data = getelementptr %struct.LmlByteBuf64, ptr %buf, i64 0, i32 0
   %p_len = getelementptr %struct.LmlByteBuf64, ptr %buf, i64 0, i32 1
@@ -807,7 +809,7 @@ entry:
   %fast = and i1 %fast0, %fits
   br i1 %fast, label %write_fast, label %slow
 slow:
-  %ok = call i32 @lml_buf64_reserve(ptr %buf, i64 1)
+  %ok = call i32 @lml_buf64_reserve_additional(ptr %buf, i64 1)
   %fail = icmp eq i32 %ok, 0
   br i1 %fail, label %ret0, label %write_slow
 write_fast:
@@ -859,7 +861,7 @@ calc_alias:
 res:
   %aliased = phi i1 [ false, %chk_alias ], [ %in_buf, %calc_alias ]
   %rel = phi i64 [ 0, %chk_alias ], [ %rel0, %calc_alias ]
-  %ok = call i32 @lml_buf64_reserve(ptr %buf, i64 %n)
+  %ok = call i32 @lml_buf64_reserve_additional(ptr %buf, i64 %n)
   %fail = icmp eq i32 %ok, 0
   br i1 %fail, label %ret0, label %write
 write:
@@ -932,7 +934,7 @@ define dso_local i32 @lml_iclamp(i32 %v, i32 %lo, i32 %hi) nounwind memory(none)
   ret i32 %b
 }
 
-define dso_local i32 @lml_floor_i32(float %x) nounwind memory(none) {
+define dso_local i32 @lml_floor_f32_to_i32_saturating(float %x) nounwind memory(none) {
 entry:
   %is_nan = fcmp uno float %x, %x
   br i1 %is_nan, label %ret_zero, label %chk_lo
@@ -957,7 +959,7 @@ do_floor:
   ret i32 %r
 }
 
-define dso_local i32 @lml_ceil_i32(float %x) nounwind memory(none) {
+define dso_local i32 @lml_ceil_f32_to_i32_saturating(float %x) nounwind memory(none) {
 entry:
   %is_nan = fcmp uno float %x, %x
   br i1 %is_nan, label %ret_zero, label %chk_lo
@@ -982,7 +984,7 @@ do_ceil:
   ret i32 %r
 }
 
-define dso_local i32 @lml_round_i32(float %x) nounwind memory(none) {
+define dso_local i32 @lml_round_f32_to_i32_saturating(float %x) nounwind memory(none) {
 entry:
   %is_nan = fcmp uno float %x, %x
   br i1 %is_nan, label %ret_zero, label %chk_lo
@@ -1128,7 +1130,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_str_eq_icase(ptr captures(address_is_null) %a, ptr captures(address_is_null) %b) nounwind memory(read) {
+define dso_local i32 @lml_str_eq_ascii_icase(ptr captures(address_is_null) %a, ptr captures(address_is_null) %b) nounwind memory(read) {
 entry:
   %an = icmp eq ptr %a, null
   %bn = icmp eq ptr %b, null
@@ -1184,7 +1186,7 @@ ret_eq:
   ret i32 0
 }
 
-define dso_local i32 @lml_str_cmp_icase(ptr captures(none) %a, ptr captures(none) %b) nounwind memory(read) {
+define dso_local i32 @lml_str_cmp_ascii_icase(ptr captures(none) %a, ptr captures(none) %b) nounwind memory(read) {
 entry:
   br label %loop
 loop:
@@ -1766,7 +1768,7 @@ done:
   ret i16 %lower
 }
 
-define dso_local i32 @lml_wstr_tolower_buf(ptr captures(address_is_null) %src, i32 %len, ptr captures(address_is_null) %dst, i32 %cap) nounwind memory(argmem: readwrite) {
+define dso_local i32 @lml_wstr_lower_bmp_into(ptr captures(address_is_null) %src, i32 %len, ptr captures(address_is_null) %dst, i32 %cap) nounwind memory(argmem: readwrite) {
 entry:
   %bad1 = icmp sle i32 %len, 0
   %bad2 = icmp sle i32 %cap, 0
@@ -1806,7 +1808,7 @@ zero:
   ret i32 0
 }
 
-define dso_local i32 @lml_wstr_eq_icase(ptr captures(address_is_null) %a, ptr captures(address_is_null) %b) nounwind memory(read) {
+define dso_local i32 @lml_wstr_eq_bmp_icase(ptr captures(address_is_null) %a, ptr captures(address_is_null) %b) nounwind memory(read) {
 entry:
   %an = icmp eq ptr %a, null
   %bn = icmp eq ptr %b, null
@@ -1959,7 +1961,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_wstr_from_u32(ptr captures(address_is_null) %dst, i32 %cap, i32 %v) nounwind memory(argmem: write) {
+define dso_local i32 @lml_wstr_format_u32_dec(ptr captures(address_is_null) %dst, i32 %cap, i32 %v) nounwind memory(argmem: write) {
 entry:
   %tmp = alloca [16 x i16], align 2
   %dst_null = icmp eq ptr %dst, null
@@ -2107,7 +2109,7 @@ non_blank:
   ret i32 0
 }
 
-define dso_local i32 @lml_wstr_find_icase(ptr captures(address_is_null) %haystack, ptr captures(address_is_null) %needle) nounwind memory(read) {
+define dso_local i32 @lml_wstr_find_bmp_icase(ptr captures(address_is_null) %haystack, ptr captures(address_is_null) %needle) nounwind memory(read) {
 entry:
   %hn = icmp eq ptr %haystack, null
   %nn = icmp eq ptr %needle, null
@@ -2615,7 +2617,7 @@ attributes #1 = { nounwind memory(read) "no-builtins" }
 ; Dense, sequentially populated buffers. The hint cannot change ownership.
 declare void @lml_advise_hugepage(ptr, i64)
 
-define dso_local ptr @lml_alloc_dense(i64 %bytes) nounwind {
+define dso_local ptr @lml_alloc_zero_with_hugepage_hint(i64 %bytes) nounwind {
 entry:
   %p = call ptr @lml_alloc_zero(i64 %bytes)
   call void @lml_advise_hugepage(ptr %p, i64 %bytes)

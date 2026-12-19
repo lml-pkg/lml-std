@@ -9,7 +9,7 @@
 
 declare ptr @lml_alloc_zero(i64)
 declare void @lml_free(ptr)
-declare i32 @lml_thread_num_cpus()
+declare i32 @lml_thread_affinity_cpu_count()
 declare i32 @lml_thread_spawn(ptr, ptr, ptr, i64)
 declare void @lml_thread_join(ptr)
 declare void @lml_futex_wait(ptr, i32)
@@ -211,7 +211,7 @@ reinit:
   %auto = icmp sle i32 %nthreads_req, 0
   br i1 %auto, label %detect_cpu, label %have_n
 detect_cpu:
-  %ncpu = call i32 @lml_thread_num_cpus()
+  %ncpu = call i32 @lml_thread_affinity_cpu_count()
   br label %have_n
 have_n:
   %nt0 = phi i32 [ %nthreads_req, %reinit ], [ %ncpu, %detect_cpu ]

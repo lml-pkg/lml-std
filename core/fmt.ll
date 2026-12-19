@@ -66,7 +66,7 @@ done:
   ret i64 %i
 }
 
-define dso_local i32 @lml_parse_i64_n(ptr %s, i64 %len, ptr captures(address_is_null) %out_end, ptr captures(address_is_null) %out_val) nounwind memory(argmem: readwrite) {
+define dso_local i32 @lml_parse_i64_slice(ptr %s, i64 %len, ptr captures(address_is_null) %out_end, ptr captures(address_is_null) %out_val) nounwind memory(argmem: readwrite) {
 entry:
   %is_null = icmp eq ptr %s, null
   %bad_len = icmp sle i64 %len, 0
@@ -140,7 +140,7 @@ ret0:
 
 define dso_local i32 @lml_parse_i64(ptr %s, ptr captures(address_is_null) %out_end, ptr captures(address_is_null) %out_val) nounwind memory(argmem: readwrite) {
 entry:
-  %r = call i32 @lml_parse_i64_n(ptr %s, i64 9223372036854775807, ptr %out_end, ptr %out_val)
+  %r = call i32 @lml_parse_i64_slice(ptr %s, i64 9223372036854775807, ptr %out_end, ptr %out_val)
   ret i32 %r
 }
 
@@ -727,7 +727,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_parse_f64_n(ptr %s, i64 %len, ptr captures(address_is_null) %out_end, ptr captures(address_is_null) %out_val) nounwind memory(argmem: readwrite) {
+define dso_local i32 @lml_parse_f64_slice(ptr %s, i64 %len, ptr captures(address_is_null) %out_end, ptr captures(address_is_null) %out_val) nounwind memory(argmem: readwrite) {
 entry:
   %ok = call i32 @parse_fp(ptr %s, i64 %len, ptr %out_end, ptr %out_val, i1 false)
   ret i32 %ok

@@ -2,6 +2,8 @@
 
 This document defines the binary interface, struct layouts, target-aware manifest schema, Linux syscall dispatch table, and LLVM IR authoring rules shared across `lml-pkg/lml-std` packages and projects built with `lml-pkg/lml`.
 
+See [API calling contracts](API.md) for ownership, units, failure modes and examples for the renamed functions.
+
 ## Targets & Linking Contract
 
 Portable `.ll` modules omit hardcoded `target datalayout` and `target triple` headers; `lml` passes `-target <triple> -Wno-override-module` to `clang` for the active build target:
@@ -16,10 +18,10 @@ Portable `.ll` modules omit hardcoded `target datalayout` and `target triple` he
 
 - **Runtime intrinsics**: `lml/core` provides `no-builtins` `@memset`, `@memcpy`, `@memmove` kept alive via `@llvm.compiler.used`, plus per-OS/arch backends:
   - Windows: `core_win.ll` (`@_fltused`, `Heap*`, partial-write-safe `WriteFile`, `LCMapStringW`) + `core_win_x64.ll` / `core_win_arm64.ll` (arch-specific `__chkstk` stack probe).
-  - Linux: `core_linux.ll` (thread-safe TTAS+yield slab + `mmap` heap, startup `argc`/`argv`/`envp`) + `core_linux_x64.ll` / `core_linux_arm64.ll` (unified bounds-checked `@lml_sys1..6`, `@lml_sys_o_directory() -> i32`).
+  - Linux: `core_linux.ll` (thread-safe TTAS+yield slab + `mmap` heap, startup `argc`/`argv`/`envp`) + `core_linux_x64.ll` / `core_linux_arm64.ll` (unified bounds-checked `@lml_linux_syscall{1..6}_by_id`, `@lml_sys_o_directory() -> i32`).
   - macOS: `core_macos.ll` (`libSystem.B.dylib` `calloc`/`realloc`/`free`, `write`, `_exit`) + `core_macos_arm64.ll` (`@lml_macos_stat` / `@lml_macos_fstat` / `@lml_macos_opendir` / `@lml_macos_readdir`).
 - **Allocator contract**: `@lml_alloc_zero` always returns zero-initialized memory; `@lml_realloc` preserves existing bytes up to `min(old, new)` and leaves newly grown bytes uninitialized across Windows, Linux, and macOS.
-- **No CRT `libm` dependency**: Use `lml/math` pure-IR IEEE-754 f64/f32 `libm` (`@lml_sin`, `@lml_cos`, `@lml_tan`, `@lml_exp`, `@lml_log`, `@lml_pow`, `@lml_cbrt`, `@lml_hypot`, `@lml_atan`, `@lml_erf`, `@lml_fmod`, `@lml_sinf`, `@lml_cosf`, `@lml_expf`, `@lml_logf`, binary16 half-float & sRGB helpers), `lml/core` helpers (`@lml_floor_i32`, `@lml_ceil_i32`, `@lml_round_i32`, `@lml_fclamp`), and hardware-lowered LLVM intrinsics (`@llvm.sqrt.*`, `@llvm.fabs.*`).
+- **No CRT `libm` dependency**: Use `lml/math` pure-IR IEEE-754 f64/f32 `libm` (`@lml_sin`, `@lml_cos`, `@lml_tan`, `@lml_exp`, `@lml_log`, `@lml_pow`, `@lml_cbrt`, `@lml_hypot`, `@lml_atan`, `@lml_erf`, `@lml_fmod`, `@lml_sinf`, `@lml_cosf`, `@lml_expf`, `@lml_logf`, binary16 half-float & sRGB helpers), `lml/core` helpers (`@lml_floor_f32_to_i32_saturating`, `@lml_ceil_f32_to_i32_saturating`, `@lml_round_f32_to_i32_saturating`, `@lml_fclamp`), and hardware-lowered LLVM intrinsics (`@llvm.sqrt.*`, `@llvm.fabs.*`).
 
 ## Packages Overview
 
@@ -46,7 +48,7 @@ Portable `.ll` modules omit hardcoded `target datalayout` and `target triple` he
    - Use `poison` instead of `undef`, and avoid removed intrinsics (`@llvm.convert.{to,from}.fp16`).
    - Use `memory(none)`, `memory(read)`, `memory(argmem: write)`, and `memory(argmem: readwrite)` — never deprecated `readonly`, `readnone`, or `writeonly`.
    - Use `captures(none)` on strictly non-escaping, non-null-checked pointer parameters and `captures(address_is_null)` when only a null check affects behavior — never deprecated `nocapture`, and never `captures(none)` on pointers passed to `ptrtoint`, stored to memory/struct, or returned.
-   - Use `ptrtoaddr` for pure non-escaping address arithmetic (alignment offsets, overlap checks, stack bounds); keep `ptrtoint` for Linux `@lml_sys*` kernel syscalls.
+   - Use `ptrtoaddr` for pure non-escaping address arithmetic (alignment offsets, overlap checks, stack bounds); keep `ptrtoint` for Linux `@lml_linux_syscall*_by_id` kernel syscalls.
 
 ## Shared Struct Layouts (LP64 / LLP64 — identical across all 5 targets)
 
@@ -64,14 +66,14 @@ Portable `.ll` modules omit hardcoded `target datalayout` and `target triple` he
 For non-NUL-terminated binary slices `(ptr %s, i64 %len)`, use the bounded parsers:
 
 ```llvm
-declare i32 @lml_parse_i64_n(ptr %s, i64 %len, ptr %out_end, ptr %out_val)
-declare i32 @lml_parse_f64_n(ptr %s, i64 %len, ptr %out_end, ptr %out_val)
+declare i32 @lml_parse_i64_slice(ptr %s, i64 %len, ptr %out_end, ptr %out_val)
+declare i32 @lml_parse_f64_slice(ptr %s, i64 %len, ptr %out_end, ptr %out_val)
 ```
 
 - Never reads at or past `%s + %len`; returns `0` if `%s == null` or `%len <= 0`.
 - Skips leading ASCII whitespace (` `, `\t`, `\n`, `\r`) strictly within `[%s, %s + %len)`.
-- `@lml_parse_i64` / `@lml_parse_i64_n`: strict signed 64-bit overflow check (`INT64_MIN..INT64_MAX`, returns `0` on overflow).
-- `@lml_parse_f64` / `@lml_parse_f64_n`: preserves IEEE-754 subnormals down to `5e-324` (`0x0000000000000001`), and accepts case-insensitive `NaN`, `Inf`, and `Infinity` with optional `+`/`-` sign.
+- `@lml_parse_i64` / `@lml_parse_i64_slice`: strict signed 64-bit overflow check (`INT64_MIN..INT64_MAX`, returns `0` on overflow).
+- `@lml_parse_f64` / `@lml_parse_f64_slice`: preserves IEEE-754 subnormals down to `5e-324` (`0x0000000000000001`), and accepts case-insensitive `NaN`, `Inf`, and `Infinity` with optional `+`/`-` sign.
 
 ## Option tables and command lines (`lml/cli`)
 
@@ -88,9 +90,9 @@ The option index is an `i32` cursor. Only a positive result advances it. The opt
 
 ```llvm
 declare i32 @lml_fs_get_cwd(ptr %out, i32 %cap)
-declare i32 @lml_path_resolve(ptr %base, ptr %rel, ptr %out, i32 %cap)
+declare i32 @lml_path_resolve_lexical(ptr %base, ptr %rel, ptr %out, i32 %cap)
 declare i32 @lml_path_is_absolute(ptr %path)
-declare void @lml_path_normalize_separators(ptr %path)
+declare void @lml_path_normalize_separators_inplace(ptr %path)
 declare void @lml_path_basename_into(ptr %path, ptr %out, i32 %cap)
 declare void @lml_path_stem_into(ptr %path, ptr %out, i32 %cap)
 declare i32 @lml_fs_is_file(ptr %path)
@@ -118,9 +120,9 @@ declare i32 @lml_fs_close(i64 %fd)
 
 ## Linux Syscall Table (`lml/core`, Indices `0..34`)
 
-`@lml_sys1..6(i32 %id, i64 ...)` bounds-checks `%id < 35` (unsigned) and returns `-38` (`-ENOSYS`) for out-of-range IDs. `@lml_sys_o_directory() -> i32` returns `65536` (`0200000`) on `x86_64` and `16384` (`040000`) on `aarch64` (`O_NOFOLLOW` is `O_DIRECTORY << 1` on both).
+`@lml_linux_syscall{1..6}_by_id(i32 %id, i64 ...)` bounds-checks `%id < 35` (unsigned) and returns `-38` (`-ENOSYS`) for out-of-range IDs. `@lml_sys_o_directory() -> i32` returns `65536` (`0200000`) on `x86_64` and `16384` (`040000`) on `aarch64` (`O_NOFOLLOW` is `O_DIRECTORY << 1` on both).
 
-`@lml_sys5` and `@lml_sys6` reject `clone` (ID 6) with a nonzero child stack (second syscall argument), returning `-22` (`-EINVAL`). Use an architecture-specific trampoline to enter the child on a new stack.
+`@lml_linux_syscall5_by_id` and `@lml_linux_syscall6_by_id` reject `clone` (ID 6) with a nonzero child stack (second syscall argument), returning `-22` (`-EINVAL`). Use an architecture-specific trampoline to enter the child on a new stack.
 
 | ID | Syscall | `x86_64` | `aarch64` | ID | Syscall | `x86_64` | `aarch64` |
 |---:|---|---:|---:|---:|---|---:|---:|
@@ -158,7 +160,7 @@ Additional IDs (x86_64 / AArch64): 30 `madvise` (28 / 233), 31 `socket`
 take two intervals and return one. Scalar `lml_{add,sub,mul,div}_round_{up,down}`
 take and return `float` (two operands). See [math](../math/README.md) for edge cases.
 
-`lml/core`: `ptr @lml_alloc_dense(i64)` returns `lml_free`-owned zeroed storage;
+`lml/core`: `ptr @lml_alloc_zero_with_hugepage_hint(i64)` returns `lml_free`-owned zeroed storage;
 `void @lml_advise_hugepage(ptr, i64)` is optional advice only.
 
 `lml/net`: see [network ABI](../net/README.md) for the portable IPv4 parser and

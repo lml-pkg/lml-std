@@ -9,7 +9,7 @@ declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg)
 @s_slash = private constant [2 x i8] c"/\00"
 
 ; A backslash is an ordinary POSIX filename byte.
-define dso_local void @lml_path_normalize_separators(ptr captures(none) %p) nounwind memory(argmem: readwrite) {
+define dso_local void @lml_path_normalize_separators_inplace(ptr captures(none) %p) nounwind memory(argmem: readwrite) {
 entry:
   br label %loop
 loop:
@@ -53,7 +53,7 @@ entry:
 
 ; Resolve a relative base against the working directory. Absolute paths
 ; ignore the base. No partial result is returned on failure.
-define dso_local i32 @lml_path_resolve(ptr %base, ptr %rel, ptr %out, i32 %cap) nounwind {
+define dso_local i32 @lml_path_resolve_lexical(ptr %base, ptr %rel, ptr %out, i32 %cap) nounwind {
 entry:
   %cwd = alloca [1024 x i8], align 1
   %raw = alloca [2048 x i8], align 1
@@ -137,7 +137,7 @@ ju_cp:
   br label %norm_raw
 
 norm_raw:
-  call void @lml_path_normalize_separators(ptr %raw)
+  call void @lml_path_normalize_separators_inplace(ptr %raw)
   %rlen = call i32 @lml_str_len(ptr %raw)
   br label %scan_loop
 

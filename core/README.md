@@ -8,17 +8,17 @@ Cross-platform runtime primitives, memory allocators, growable byte buffer, math
 ## Platform Backends
 
 - **Windows** (`core_win.ll`, `core_win_x64.ll` / `core_win_arm64.ll`): `ProcessHeap` allocators, `WriteFile` stdout/stderr, `ExitProcess`, `_fltused`, `__chkstk`. Links `kernel32.lib`.
-- **Linux** (`core_linux.ll`, `core_linux_x64.ll` / `core_linux_arm64.ll`): lock-safe slab + `mmap` allocator, direct `syscall`/`svc #0` wrappers (`@lml_sys1..6`), startup `argc`/`argv`/`envp`.
+- **Linux** (`core_linux.ll`, `core_linux_x64.ll` / `core_linux_arm64.ll`): lock-safe slab + `mmap` allocator, direct `syscall`/`svc #0` wrappers (`@lml_linux_syscall{1..6}_by_id`), startup `argc`/`argv`/`envp`.
 - **macOS** (`core_macos.ll`, `core_macos_arm64.ll`): `libSystem.B.dylib` `calloc`/`realloc`/`free`, `EINTR`-safe `write`, `_exit`, `@lml_macos_stat`, startup `argc`/`argv`/`envp`.
 
 ## Key Types & APIs
 
 - **Memory & Arena**: `@memset`, `@memcpy`, `@memmove` (`no-builtins`), `@lml_alloc_zero` (zero-filled), `@lml_realloc` (newly grown bytes uninitialized across all OSes), `@lml_free`, `@lml_arena_init`, `@lml_arena_alloc`, `@lml_arena_alloc_zero`, `@lml_arena_reset`, `@lml_arena_free`
-- **ByteBuf & Fmt** (`%struct.LmlByteBuf = { ptr, i32, i32 }`): `@lml_buf_init`, `@lml_buf_clear`, `@lml_buf_free`, `@lml_buf_reserve`, `@lml_buf_push_u8`, `@lml_buf_push_bytes`, `@lml_buf_push_cstr`, `@lml_buf_push_u32_dec`, `@lml_buf_push_u64_hex16`, `@lml_parse_i64`, `@lml_parse_i64_n`, `@lml_parse_f64`, `@lml_parse_f64_n`, `@lml_parse_f32`, `@lml_fmt_u64`, `@lml_fmt_i64`, `@lml_fmt_f64`, `@lml_fmt_f64_general`, `@lml_fmt_f32`
+- **ByteBuf & Fmt** (`%struct.LmlByteBuf = { ptr, i32, i32 }`): `@lml_buf_init`, `@lml_buf_clear`, `@lml_buf_free`, `@lml_buf_reserve_additional`, `@lml_buf_push_u8`, `@lml_buf_push_bytes`, `@lml_buf_push_cstr`, `@lml_buf_push_u32_dec`, `@lml_buf_push_u64_hex16`, `@lml_parse_i64`, `@lml_parse_i64_slice`, `@lml_parse_f64`, `@lml_parse_f64_slice`, `@lml_parse_f32`, `@lml_fmt_u64`, `@lml_fmt_i64`, `@lml_fmt_f64`, `@lml_fmt_f64_general`, `@lml_fmt_f32`
 - **Hash & RNG**: `@lml_murmur_hash64a`, `@lml_mix_bits`, `@lml_hash_u64`, `@lml_hash_f32`, `@lml_rng_init_default`, `@lml_rng_set_sequence`, `@lml_rng_uniform_u32`, `@lml_rng_uniform_u32_below`, `@lml_rng_uniform_f32`, `@lml_rng_uniform_f64`, `@lml_rng_advance`
-- **Math**: `@lml_fmin`, `@lml_fmax`, `@lml_fclamp`, `@lml_iclamp`, `@lml_floor_i32`, `@lml_ceil_i32`, `@lml_round_i32`, `@lml_pack_win32_point`
-- **UTF-8 / ASCII strings**: `@lml_str_len`, `@lml_str_eq`, `@lml_str_eq_icase`, `@lml_str_cmp`, `@lml_str_cmp_icase`, `@lml_str_starts_with`, `@lml_str_ends_with`, `@lml_str_find`, `@lml_str_copy`, `@lml_str_append`, `@lml_str_trim_inplace`
-- **UTF-16 strings & codec**: `@lml_wstr_*`, `@lml_wstr_tolower_buf`, `@lml_utf8_to_utf16_buf` / `_alloc`, `@lml_utf16_to_utf8_buf` / `_alloc`
+- **Math**: `@lml_fmin`, `@lml_fmax`, `@lml_fclamp`, `@lml_iclamp`, `@lml_floor_f32_to_i32_saturating`, `@lml_ceil_f32_to_i32_saturating`, `@lml_round_f32_to_i32_saturating`, `@lml_pack_win32_point`
+- **UTF-8 / ASCII strings**: `@lml_str_len`, `@lml_str_eq`, `@lml_str_eq_ascii_icase`, `@lml_str_cmp`, `@lml_str_cmp_ascii_icase`, `@lml_str_starts_with`, `@lml_str_ends_with`, `@lml_str_find`, `@lml_str_copy`, `@lml_str_append`, `@lml_str_trim_inplace`
+- **UTF-16 strings & codec**: `@lml_wstr_*`, `@lml_wstr_lower_bmp_into`, `@lml_utf8_to_utf16_buf` / `_alloc`, `@lml_utf16_to_utf8_buf` / `_alloc`
 - **Process / I/O**: `@lml_stdout_write`, `@lml_stderr_write`, `@lml_exit`, `@lml_arch_name`
 
 Run `lml decls` in your project to generate exact LLVM IR `declare` signatures.
@@ -37,9 +37,9 @@ Run `lml decls` in your project to generate exact LLVM IR `declare` signatures.
 - String copies and appends support overlap and truncate valid UTF-8 and UTF-16 at character boundaries. Capacity includes the terminator. Append returns 0 for nonpositive capacity and returns the capacity unchanged if the destination has no terminator within it. Neither case writes to the destination.
 - `lml_str_len` and `lml_wstr_len` return `-1` above `INT32_MAX` code units. For oversized NUL-terminated inputs, searches return `-1`, suffix tests return false, and UTF conversion returns `-1` for buffer calls or null for allocating calls. Allocating conversions also reject output longer than `INT32_MAX`.
 - UTF-16 case-insensitive comparison and search share locale-independent single-unit BMP folding. Search offsets count original UTF-16 units. Lowercasing writes at most `cap` units without adding a terminator or splitting a surrogate pair. Multi-unit case expansions and supplementary case mappings are unsupported.
-- On Linux, `lml_sys5` and `lml_sys6` return `-EINVAL` for `clone` (ID 6) with a nonzero child stack. Use an architecture-specific trampoline for that case. Fork-like calls with a zero child stack are passed through.
+- On Linux, `lml_linux_syscall5_by_id` and `lml_linux_syscall6_by_id` return `-EINVAL` for `clone` (ID 6) with a nonzero child stack. Use an architecture-specific trampoline for that case. Fork-like calls with a zero child stack are passed through.
 
-Use `lml_alloc_dense(i64 bytes)` for large buffers expected to be fully
+Use `lml_alloc_zero_with_hugepage_hint(i64 bytes)` for large buffers expected to be fully
 populated. It has exactly the zero-initialization and `lml_free`/`lml_realloc`
 contract of `lml_alloc_zero`. `lml_advise_hugepage(ptr, i64 bytes)` is a hint
 for a valid private range, not an alignment or allocation guarantee. Linux

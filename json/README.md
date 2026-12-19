@@ -9,10 +9,10 @@ Streaming RFC 8259 JSON cursor parser and string escaper.
 ## Key Types & APIs
 
 - **Type**: `%struct.LmlJsonCursor = { ptr, i32, i32 }` (`data`, `len`, `pos`)
-- **Cursor navigation**: `@lml_json_init`, `@lml_json_peek`, `@lml_json_advance_byte`, `@lml_json_skip_ws`, `@lml_json_expect_char`, `@lml_json_match_literal`
+- **Cursor navigation**: `@lml_json_init`, `@lml_json_peek_byte`, `@lml_json_advance_byte`, `@lml_json_skip_ws`, `@lml_json_consume_if_byte`, `@lml_json_match_literal`
   - `lml_json_advance_byte` stops at the end of the buffer. `lml_json_match_literal` consumes an exact byte prefix and restores the cursor on mismatch; it does not check the token delimiter.
 - **Parsing**:
-  - `@lml_json_parse_string` / `@lml_json_parse_string_cstr` (supports `\uXXXX` and UTF-16 surrogate pairs; rolls back cursor and `out_buf` on failure; `@lml_json_parse_string_cstr` rejects `dst == null`, `cap <= 0`, truncation `len >= cap`, and embedded NUL `\u0000`)
+  - `@lml_json_parse_string_append_to_buf` / `@lml_json_parse_string_cstr` (supports `\uXXXX` and UTF-16 surrogate pairs; rolls back cursor and `out_buf` on failure; `@lml_json_parse_string_cstr` rejects `dst == null`, `cap <= 0`, truncation `len >= cap`, and embedded NUL `\u0000`)
   - `@lml_json_parse_bool`, `@lml_json_parse_i64` (require valid JSON value delimiter after the token; roll back cursor on failure)
   - `@lml_json_skip_value` (unsigned recursion depth cap `0..32`, delimiter-enforced)
 - **Serialization**: `@lml_json_append_escaped_string` (escapes control bytes `0x00..0x1F`, `"`, `\`; rejects `len < 0` or `len > 0 && utf8 == null`)

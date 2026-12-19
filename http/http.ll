@@ -154,7 +154,7 @@ ret_null:
 
 ; Acquires the session's WinHttpRef*, creating one lazily if needed.
 ; Loads HINTERNET into *out_h (if non-null) BEFORE releasing @g_win_http_lock so
-; @lml_http_session_get never dereferences WinHttpRef after unlock.
+; @lml_http_session_borrow_handle never dereferences WinHttpRef after unlock.
 ; When add_ref != 0, bumps the atomic refcount under the lock; caller releases via @win_ref_release().
 define internal ptr @win_session_acquire(ptr captures(address_is_null) %sess, ptr %user_agent_w, i32 %add_ref, ptr captures(address_is_null) %out_h, ptr captures(none) %err) nounwind {
 entry:
@@ -241,7 +241,7 @@ ret_null:
 
 ; Returns a borrowed HINTERNET session handle (NOT refcount-pinned; caller must not race
 ; external use of the returned handle against @lml_http_session_close).
-define dso_local ptr @lml_http_session_get(ptr captures(address_is_null) %sess, ptr %user_agent_w) nounwind {
+define dso_local ptr @lml_http_session_borrow_handle(ptr captures(address_is_null) %sess, ptr %user_agent_w) nounwind {
 entry:
   %session_err = alloca i32, align 4
   %h_slot = alloca ptr, align 8
@@ -844,7 +844,7 @@ free:
 ; - out_win_err: optional ptr to i32 Win32 error code on failure
 ; Automatic redirects are disabled (WINHTTP_OPTION_REDIRECT_POLICY_NEVER).
 ; Returns 1 if an HTTP response was received, 0 on transport/parameter error.
-define dso_local i32 @lml_http_request(ptr captures(address_is_null) %sess, ptr %user_agent_w, ptr %verb_w, ptr %host_w, i16 %port, i32 %secure, ptr %path_w, ptr %headers_w, ptr %req_body, i32 %req_len, i32 %recv_timeout_ms, ptr %out_body, ptr captures(address_is_null) %out_status, ptr captures(address_is_null) %out_win_err) #0 {
+define dso_local i32 @lml_http_request_w(ptr captures(address_is_null) %sess, ptr %user_agent_w, ptr %verb_w, ptr %host_w, i16 %port, i32 %secure, ptr %path_w, ptr %headers_w, ptr %req_body, i32 %req_len, i32 %recv_timeout_ms, ptr %out_body, ptr captures(address_is_null) %out_status, ptr captures(address_is_null) %out_win_err) #0 {
 entry:
   %st = alloca i32, align 4
   %st_sz = alloca i32, align 4

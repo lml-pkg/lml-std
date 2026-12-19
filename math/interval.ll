@@ -9,56 +9,56 @@
 declare float @lml_next_float_up(float) nounwind memory(none)
 declare float @lml_next_float_down(float) nounwind memory(none)
 
-define dso_local float @lml_add_round_up(float %a, float %b) nounwind memory(none) {
+define dso_local float @lml_add_then_next_up(float %a, float %b) nounwind memory(none) {
 entry:
   %s = fadd float %a, %b
   %r = call float @lml_next_float_up(float %s)
   ret float %r
 }
 
-define dso_local float @lml_add_round_down(float %a, float %b) nounwind memory(none) {
+define dso_local float @lml_add_then_next_down(float %a, float %b) nounwind memory(none) {
 entry:
   %s = fadd float %a, %b
   %r = call float @lml_next_float_down(float %s)
   ret float %r
 }
 
-define dso_local float @lml_sub_round_up(float %a, float %b) nounwind memory(none) {
+define dso_local float @lml_sub_then_next_up(float %a, float %b) nounwind memory(none) {
 entry:
   %s = fsub float %a, %b
   %r = call float @lml_next_float_up(float %s)
   ret float %r
 }
 
-define dso_local float @lml_sub_round_down(float %a, float %b) nounwind memory(none) {
+define dso_local float @lml_sub_then_next_down(float %a, float %b) nounwind memory(none) {
 entry:
   %s = fsub float %a, %b
   %r = call float @lml_next_float_down(float %s)
   ret float %r
 }
 
-define dso_local float @lml_mul_round_up(float %a, float %b) nounwind memory(none) {
+define dso_local float @lml_mul_then_next_up(float %a, float %b) nounwind memory(none) {
 entry:
   %s = fmul float %a, %b
   %r = call float @lml_next_float_up(float %s)
   ret float %r
 }
 
-define dso_local float @lml_mul_round_down(float %a, float %b) nounwind memory(none) {
+define dso_local float @lml_mul_then_next_down(float %a, float %b) nounwind memory(none) {
 entry:
   %s = fmul float %a, %b
   %r = call float @lml_next_float_down(float %s)
   ret float %r
 }
 
-define dso_local float @lml_div_round_up(float %a, float %b) nounwind memory(none) {
+define dso_local float @lml_div_then_next_up(float %a, float %b) nounwind memory(none) {
 entry:
   %s = fdiv float %a, %b
   %r = call float @lml_next_float_up(float %s)
   ret float %r
 }
 
-define dso_local float @lml_div_round_down(float %a, float %b) nounwind memory(none) {
+define dso_local float @lml_div_then_next_down(float %a, float %b) nounwind memory(none) {
 entry:
   %s = fdiv float %a, %b
   %r = call float @lml_next_float_down(float %s)
@@ -74,8 +74,8 @@ exact:
   %e1 = insertvalue %struct.LmlInterval %e0, float %v, 1
   ret %struct.LmlInterval %e1
 spread:
-  %lo = call float @lml_sub_round_down(float %v, float %err)
-  %hi = call float @lml_add_round_up(float %v, float %err)
+  %lo = call float @lml_sub_then_next_down(float %v, float %err)
+  %hi = call float @lml_add_then_next_up(float %v, float %err)
   %s0 = insertvalue %struct.LmlInterval poison, float %lo, 0
   %s1 = insertvalue %struct.LmlInterval %s0, float %hi, 1
   ret %struct.LmlInterval %s1
@@ -87,8 +87,8 @@ entry:
   %ah = extractvalue %struct.LmlInterval %a, 1
   %bl = extractvalue %struct.LmlInterval %b, 0
   %bh = extractvalue %struct.LmlInterval %b, 1
-  %lo = call float @lml_add_round_down(float %al, float %bl)
-  %hi = call float @lml_add_round_up(float %ah, float %bh)
+  %lo = call float @lml_add_then_next_down(float %al, float %bl)
+  %hi = call float @lml_add_then_next_up(float %ah, float %bh)
   %r0 = insertvalue %struct.LmlInterval poison, float %lo, 0
   %r1 = insertvalue %struct.LmlInterval %r0, float %hi, 1
   ret %struct.LmlInterval %r1
@@ -100,8 +100,8 @@ entry:
   %ah = extractvalue %struct.LmlInterval %a, 1
   %bl = extractvalue %struct.LmlInterval %b, 0
   %bh = extractvalue %struct.LmlInterval %b, 1
-  %lo = call float @lml_sub_round_down(float %al, float %bh)
-  %hi = call float @lml_sub_round_up(float %ah, float %bl)
+  %lo = call float @lml_sub_then_next_down(float %al, float %bh)
+  %hi = call float @lml_sub_then_next_up(float %ah, float %bl)
   %r0 = insertvalue %struct.LmlInterval poison, float %lo, 0
   %r1 = insertvalue %struct.LmlInterval %r0, float %hi, 1
   ret %struct.LmlInterval %r1
@@ -113,14 +113,14 @@ entry:
   %ah = extractvalue %struct.LmlInterval %a, 1
   %bl = extractvalue %struct.LmlInterval %b, 0
   %bh = extractvalue %struct.LmlInterval %b, 1
-  %l0 = call float @lml_mul_round_down(float %al, float %bl)
-  %l1 = call float @lml_mul_round_down(float %ah, float %bl)
-  %l2 = call float @lml_mul_round_down(float %al, float %bh)
-  %l3 = call float @lml_mul_round_down(float %ah, float %bh)
-  %h0 = call float @lml_mul_round_up(float %al, float %bl)
-  %h1 = call float @lml_mul_round_up(float %ah, float %bl)
-  %h2 = call float @lml_mul_round_up(float %al, float %bh)
-  %h3 = call float @lml_mul_round_up(float %ah, float %bh)
+  %l0 = call float @lml_mul_then_next_down(float %al, float %bl)
+  %l1 = call float @lml_mul_then_next_down(float %ah, float %bl)
+  %l2 = call float @lml_mul_then_next_down(float %al, float %bh)
+  %l3 = call float @lml_mul_then_next_down(float %ah, float %bh)
+  %h0 = call float @lml_mul_then_next_up(float %al, float %bl)
+  %h1 = call float @lml_mul_then_next_up(float %ah, float %bl)
+  %h2 = call float @lml_mul_then_next_up(float %al, float %bh)
+  %h3 = call float @lml_mul_then_next_up(float %ah, float %bh)
   %mna = call float @llvm.minimum.f32(float %l0, float %l1)
   %mnb = call float @llvm.minimum.f32(float %l2, float %l3)
   %lo = call float @llvm.minimum.f32(float %mna, float %mnb)

@@ -35,12 +35,12 @@ define dso_local void @lml_test_reset() nounwind {
   ret void
 }
 
-define dso_local i32 @lml_test_passed() nounwind {
+define dso_local i32 @lml_test_passed_count() nounwind {
   %v = load atomic i32, ptr @g_lml_test_pass monotonic, align 4
   ret i32 %v
 }
 
-define dso_local i32 @lml_test_failed() nounwind {
+define dso_local i32 @lml_test_failed_count() nounwind {
   %v = load atomic i32, ptr @g_lml_test_fail monotonic, align 4
   ret i32 %v
 }

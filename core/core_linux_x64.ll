@@ -44,7 +44,7 @@ entry:
   ret void
 }
 
-define dso_local i64 @lml_sys1(i32 %id, i64 %a1) nounwind {
+define dso_local i64 @lml_linux_syscall1_by_id(i32 %id, i64 %a1) nounwind {
 entry:
   %ok = icmp ult i32 %id, 35
   br i1 %ok, label %do_sys, label %enosys
@@ -58,7 +58,7 @@ enosys:
   ret i64 -38
 }
 
-define dso_local i64 @lml_sys2(i32 %id, i64 %a1, i64 %a2) nounwind {
+define dso_local i64 @lml_linux_syscall2_by_id(i32 %id, i64 %a1, i64 %a2) nounwind {
 entry:
   %ok = icmp ult i32 %id, 35
   br i1 %ok, label %do_sys, label %enosys
@@ -72,7 +72,7 @@ enosys:
   ret i64 -38
 }
 
-define dso_local i64 @lml_sys3(i32 %id, i64 %a1, i64 %a2, i64 %a3) nounwind {
+define dso_local i64 @lml_linux_syscall3_by_id(i32 %id, i64 %a1, i64 %a2, i64 %a3) nounwind {
 entry:
   %ok = icmp ult i32 %id, 35
   br i1 %ok, label %do_sys, label %enosys
@@ -86,7 +86,7 @@ enosys:
   ret i64 -38
 }
 
-define dso_local i64 @lml_sys4(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4) nounwind {
+define dso_local i64 @lml_linux_syscall4_by_id(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4) nounwind {
 entry:
   %ok = icmp ult i32 %id, 35
   br i1 %ok, label %do_sys, label %enosys
@@ -100,7 +100,7 @@ enosys:
   ret i64 -38
 }
 
-define dso_local i64 @lml_sys5(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5) nounwind {
+define dso_local i64 @lml_linux_syscall5_by_id(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5) nounwind {
 entry:
   ; clone with a new child stack cannot return through this frame.
   ; Use an architecture-specific trampoline. Fork-like clone keeps a2 zero.
@@ -123,7 +123,7 @@ enosys:
   ret i64 -38
 }
 
-define dso_local i64 @lml_sys6(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5, i64 %a6) nounwind {
+define dso_local i64 @lml_linux_syscall6_by_id(i32 %id, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5, i64 %a6) nounwind {
 entry:
   ; clone with a new child stack cannot return through this frame.
   ; Use an architecture-specific trampoline. Fork-like clone keeps a2 zero.

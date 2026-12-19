@@ -11,7 +11,7 @@ declare void @lml_free(ptr)
 declare void @lml_buf_init(ptr)
 declare void @lml_buf_clear(ptr)
 declare void @lml_buf_free(ptr)
-declare i32 @lml_buf_reserve(ptr, i32)
+declare i32 @lml_buf_reserve_additional(ptr, i32)
 declare i32 @lml_buf_push_u8(ptr, i8)
 declare i32 @lml_buf_push_bytes(ptr, ptr, i32)
 declare i32 @lml_buf_push_cstr(ptr, ptr)
@@ -19,7 +19,7 @@ declare i32 @lml_buf_push_u32_dec(ptr, i32)
 declare void @lml_buf64_init(ptr)
 declare void @lml_buf64_free(ptr)
 declare i32 @lml_buf64_push_u8(ptr, i8)
-declare i32 @lml_buf64_reserve(ptr, i64)
+declare i32 @lml_buf64_reserve_additional(ptr, i64)
 declare i32 @lml_str_len(ptr)
 declare i32 @lml_str_copy(ptr, i32, ptr)
 declare i32 @lml_macos_stat(ptr, ptr)
@@ -258,7 +258,7 @@ unknown:
   ret i64 -1
 }
 
-define dso_local i32 @lml_fs_read_file(ptr %path_u8, ptr %out_buf, i32 %max_bytes, ptr captures(address_is_null) %out_err) nounwind {
+define dso_local i32 @lml_fs_read_file_append_to_buf(ptr %path_u8, ptr %out_buf, i32 %max_bytes, ptr captures(address_is_null) %out_err) nounwind {
 entry:
   %probe = alloca i8, align 1
   call void @fs_store_err(ptr %out_err, i32 0)
@@ -298,7 +298,7 @@ reg_chk_cap:
 
 reg_reserve:
   %fsz32 = trunc i64 %fsz to i32
-  %res_ok = call i32 @lml_buf_reserve(ptr %out_buf, i32 %fsz32)
+  %res_ok = call i32 @lml_buf_reserve_additional(ptr %out_buf, i32 %fsz32)
   %res_good = icmp ne i32 %res_ok, 0
   br i1 %res_good, label %rinit_reg, label %fail_oom
 
@@ -355,7 +355,7 @@ check_full:
 grow_space:
   %gt_rem = icmp sgt i32 %chunk_lim, %rem
   %want_g = select i1 %gt_rem, i32 %rem, i32 %chunk_lim
-  %gok = call i32 @lml_buf_reserve(ptr %out_buf, i32 %want_g)
+  %gok = call i32 @lml_buf_reserve_additional(ptr %out_buf, i32 %want_g)
   %ggood = icmp ne i32 %gok, 0
   br i1 %ggood, label %do_read_prep, label %fail_oom
 
@@ -947,7 +947,7 @@ set_hint:
   store i64 %bytes, ptr %b64_cp, align 8
   br label %stream_loop
 small:
-  %r0 = call i32 @lml_buf64_reserve(ptr %buf64, i64 4096)
+  %r0 = call i32 @lml_buf64_reserve_additional(ptr %buf64, i64 4096)
   %r0_ok = icmp ne i32 %r0, 0
   br i1 %r0_ok, label %stream_loop, label %stream_fail
 stream_loop:
@@ -998,7 +998,8 @@ ret_null:
   ret ptr null
 }
 
-define dso_local i32 @lml_fs_write_file_raw(ptr %path, ptr %data, i64 %len) nounwind {
+; Writes directly, not via replacement. Success is 0, unlike the atomic writer.
+define dso_local i32 @lml_fs_write_file_direct_status(ptr %path, ptr %data, i64 %len) nounwind {
 entry:
   %path_null = icmp eq ptr %path, null
   %neg_len = icmp slt i64 %len, 0

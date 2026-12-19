@@ -135,7 +135,7 @@ plain:
 }
 
 ; Return a heap-allocated parent, preserving roots and bare drive prefixes.
-define dso_local ptr @lml_path_dirname(ptr captures(address_is_null) %path) #1 {
+define dso_local ptr @lml_path_dirname_alloc(ptr captures(address_is_null) %path) #1 {
 entry:
   %l = call i64 @path_strlen64(ptr %path)
   %empty = icmp eq i64 %l, 0
@@ -176,7 +176,7 @@ ret_dot:
 
 ; Rooted paths replace the base. A drive-relative component can be joined
 ; to its own drive, but cannot be resolved relative to a different drive.
-define dso_local ptr @lml_path_join(ptr captures(address_is_null) %dir, ptr captures(address_is_null) %rel) #1 {
+define dso_local ptr @lml_path_join_alloc(ptr captures(address_is_null) %dir, ptr captures(address_is_null) %rel) #1 {
 entry:
   %no_rel = icmp eq ptr %rel, null
   br i1 %no_rel, label %ret_null, label %chk_abs

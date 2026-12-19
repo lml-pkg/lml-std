@@ -8,12 +8,12 @@ Initialize the 8-byte `%struct.LmlHttpSession = { ptr }` with `@lml_http_session
 
 - Windows uses a global spinlock to protect the cached session and acquire a reference before connecting. It tries automatic proxy settings first and falls back to the default proxy. A plain request without a session opens a temporary handle.
 - Linux plain HTTP skips session acquisition. HTTPS acquires a reference to the cached `SSL_CTX` under a spinlock **after TCP connects**. The new `SSL` object holds its own context reference. TLS requires version 1.2 or later.
-- `@lml_http_session_get` returns a borrowed `HINTERNET` or `SSL_CTX*`. Synchronize both the call and all use of its result with `@lml_http_session_close`.
+- `@lml_http_session_borrow_handle` returns a borrowed `HINTERNET` or `SSL_CTX*`. Synchronize both the call and all use of its result with `@lml_http_session_close`.
 - `@lml_http_session_close` detaches the current handle. Requests that already hold references can finish. A concurrent request can still install a new handle after close returns. **For final shutdown**, stop starting requests, wait for in-flight requests and borrowed-handle users to finish, then call `@lml_http_session_close` before releasing session storage.
 
 ## Requests
 
-Use `@lml_http_request` for UTF-16 on either platform or `@lml_http_request_u8` for UTF-8 on Linux. Run `lml decls` to generate the exact LLVM IR declarations.
+Use `@lml_http_request_w` for UTF-16 on either platform or `@lml_http_request_u8` for UTF-8 on Linux. Run `lml decls` to generate the exact LLVM IR declarations.
 
 Invalid request arguments return error `87`. Pass the host, nonzero port, secure flag and request target separately.
 

@@ -26,8 +26,8 @@ declare i32 @lml_adler32(ptr, i64)
 declare i32 @lml_inflate_raw(ptr, i64, ptr, i64, ptr)
 declare i32 @lml_deflate_raw(ptr, i64, ptr, i64, ptr)
 declare i32 @lml_zlib_decompress(ptr, i64, ptr, i64, ptr)
-declare i32 @lml_gzip_decompress(ptr, i64, ptr, ptr)
-declare i32 @lml_gzip_decompress_capped(ptr, i64, i64, ptr, ptr)
+declare i32 @lml_gzip_decompress_alloc(ptr, i64, ptr, ptr)
+declare i32 @lml_gzip_decompress_capped_alloc(ptr, i64, i64, ptr, ptr)
 
 ; lml/math
 declare double @lml_cbrt(double)
@@ -45,10 +45,10 @@ declare double @llvm.fabs.f64(double)
 
 ; lml/http
 declare void @lml_http_session_init(ptr)
-declare ptr @lml_http_session_get(ptr, ptr)
+declare ptr @lml_http_session_borrow_handle(ptr, ptr)
 declare void @lml_http_session_close(ptr)
 declare i32 @lml_http_request_u8(ptr, ptr, ptr, ptr, i16, i32, ptr, ptr, ptr, i32, i32, ptr, ptr, ptr)
-declare i32 @lml_http_request(ptr, ptr, ptr, ptr, i16, i32, ptr, ptr, ptr, i32, i32, ptr, ptr, ptr)
+declare i32 @lml_http_request_w(ptr, ptr, ptr, ptr, i16, i32, ptr, ptr, ptr, i32, i32, ptr, ptr, ptr)
 
 ; POSIX libc (for loopback mock HTTP server & SIGPIPE disposition verification)
 declare ptr @memset(ptr, i32, i64)
@@ -269,7 +269,7 @@ define internal i1 @gzip_cap(i64 %cap, i32 %expected) nounwind {
 entry:
   %data = alloca ptr, align 8
   %size = alloca i64, align 8
-  %rc = call i32 @lml_gzip_decompress_capped(ptr @gz64, i64 24, i64 %cap, ptr %data, ptr %size)
+  %rc = call i32 @lml_gzip_decompress_capped_alloc(ptr @gz64, i64 24, i64 %cap, ptr %data, ptr %size)
   %p = load ptr, ptr %data, align 8
   %n = load i64, ptr %size, align 8
   %success = icmp ne i32 %expected, 0
@@ -301,11 +301,11 @@ entry:
   %gz_cap_i = zext i1 %gz_cap_2 to i32
   call void @lml_test_record(ptr @t_gz_cap, i32 %gz_cap_i)
   ; C1c: ISIZE mismatch rejected + valid 0-byte empty gzip succeeds
-  %r_mis = call i32 @lml_gzip_decompress(ptr @gz_isize_bad, i64 25, ptr %out_p, ptr %out_l)
+  %r_mis = call i32 @lml_gzip_decompress_alloc(ptr @gz_isize_bad, i64 25, ptr %out_p, ptr %out_l)
   %mis_ok = icmp eq i32 %r_mis, 0
   store ptr null, ptr %out_p, align 8
   store i64 99, ptr %out_l, align 8
-  %r_emp = call i32 @lml_gzip_decompress(ptr @gz_empty_ok, i64 20, ptr %out_p, ptr %out_l)
+  %r_emp = call i32 @lml_gzip_decompress_alloc(ptr @gz_empty_ok, i64 20, ptr %out_p, ptr %out_l)
   %emp_p = load ptr, ptr %out_p, align 8
   %emp_l = load i64, ptr %out_l, align 8
   %emp_ok0 = icmp ne i32 %r_emp, 0
@@ -1028,7 +1028,7 @@ run_client:
   %proto_i = zext i1 %proto_ok to i32
   call void @lml_test_record(ptr @t_http_proto, i32 %proto_i)
 
-  ; 3. Long UTF-16 path (>1024 chars: "/" + 1100*'a' + "Z") via lml_http_request + SIGPIPE disposition check
+  ; 3. Long UTF-16 path (>1024 chars: "/" + 1100*'a' + "Z") via lml_http_request_w + SIGPIPE disposition check
   store i16 47, ptr %long_w, align 2 ; '/'
   br label %fill_w
 fill_w:
@@ -1045,7 +1045,7 @@ fin_w:
   store i16 0, ptr %wp_0, align 2
 
   call void @lml_buf_init(ptr %buf)
-  %r_u16 = call i32 @lml_http_request(ptr %sess, ptr @w_ua, ptr @w_get, ptr @w_127, i16 %port, i32 0, ptr %long_w, ptr null, ptr null, i32 0, i32 3000, ptr %buf, ptr %st, ptr %err)
+  %r_u16 = call i32 @lml_http_request_w(ptr %sess, ptr @w_ua, ptr @w_get, ptr @w_127, i16 %port, i32 0, ptr %long_w, ptr null, ptr null, i32 0, i32 3000, ptr %buf, ptr %st, ptr %err)
   %st_u16 = load i32, ptr %st, align 4
   %dp_u16 = load ptr, ptr %buf, align 8
   %eq_u16 = call i32 @lml_str_eq(ptr %dp_u16, ptr @s_exp_long)
@@ -1065,7 +1065,7 @@ fin_w:
   %child_ok = call i1 @child_ok(i32 %pid)
 
   ; Initialize OpenSSL session & verify process-wide SIGPIPE disposition was NOT mutated
-  %sctx = call ptr @lml_http_session_get(ptr %sess, ptr null)
+  %sctx = call ptr @lml_http_session_borrow_handle(ptr %sess, ptr null)
   call void @lml_http_session_close(ptr %sess)
   %z_sa = call ptr @memset(ptr %sa_after, i32 0, i64 200)
   %sg1 = call i32 @sigaction(i32 13, ptr null, ptr %sa_after)
@@ -1476,7 +1476,7 @@ s2_run:
   call void @lml_test_record(ptr @t_http_std2_io, i32 %io_i)
 
   ; 3. STD2-L2 TLS min proto version == 0x0303 + ERR_peek_error == 0 + STD2-M1 IPv6 Host brackets
-  %ctx = call ptr @lml_http_session_get(ptr %sess, ptr null)
+  %ctx = call ptr @lml_http_session_borrow_handle(ptr %sess, ptr null)
   %ctx_ok = icmp ne ptr %ctx, null
   br i1 %ctx_ok, label %protocol, label %no_ctx
 no_ctx:

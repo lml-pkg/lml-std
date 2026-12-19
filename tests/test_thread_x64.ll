@@ -12,23 +12,23 @@
 %struct.ExtCtx = type { ptr, ptr, ptr, i64 } ; last field is the start barrier
 
 declare void @lml_test_record(ptr, i32)
-declare i32 @lml_thread_num_cpus()
-declare i64 @lml_time_now_ns()
-declare double @lml_time_now_sec()
+declare i32 @lml_thread_affinity_cpu_count()
+declare i64 @lml_time_monotonic_ns()
+declare double @lml_time_monotonic_sec()
 declare void @lml_time_sleep_ns(i64)
 declare void @lml_thread_yield()
 declare i32 @lml_thread_spawn(ptr, ptr, ptr, i64)
 declare void @lml_thread_join(ptr)
 declare void @lml_exit(i32)
-declare i64 @lml_sys4(i32, i64, i64, i64, i64)
+declare i64 @lml_linux_syscall4_by_id(i32, i64, i64, i64, i64)
 declare void @lml_futex_wake(ptr, i32)
 declare void @lml_parallel_init(i32)
 declare void @lml_parallel_cleanup()
 declare i32 @lml_parallel_num_threads()
 declare void @lml_parallel_for(i64, i64, i64, ptr, ptr)
 declare void @lml_parallel_for_2d(i32, i32, i32, i32, ptr, ptr)
-declare i64 @lml_sys1(i32, i64)
-declare i64 @lml_sys5(i32, i64, i64, i64, i64, i64)
+declare i64 @lml_linux_syscall1_by_id(i32, i64)
+declare i64 @lml_linux_syscall5_by_id(i32, i64, i64, i64, i64, i64)
 declare void @lml_buf_init(ptr)
 declare void @lml_buf_free(ptr)
 declare i32 @lml_str_copy(ptr, i32, ptr)
@@ -39,7 +39,7 @@ declare i32 @lml_str_eq(ptr, ptr)
 declare i32 @lml_fs_mkdir_p(ptr, i32)
 declare i32 @lml_fs_exists(ptr)
 declare i32 @lml_fs_remove(ptr)
-declare i32 @lml_fs_read_file(ptr, ptr, i32, ptr)
+declare i32 @lml_fs_read_file_append_to_buf(ptr, ptr, i32, ptr)
 declare i32 @lml_fs_write_file_atomic(ptr, ptr, i32, i32, ptr)
 declare i64 @lml_fs_open(ptr, i32, i32)
 declare i64 @lml_fs_read(i64, ptr, i64)
@@ -182,7 +182,7 @@ add_cnt:
 ; Wait for a participant without making a missing worker hang the suite.
 define internal i1 @await_count(ptr %p, i64 %target) nounwind {
 entry:
-  %start = call i64 @lml_time_now_ns()
+  %start = call i64 @lml_time_monotonic_ns()
   br label %check
 check:
   %seen = load atomic i64, ptr %p acquire, align 8
@@ -190,7 +190,7 @@ check:
   br i1 %ready, label %done, label %pause
 pause:
   call void @lml_thread_yield()
-  %now = call i64 @lml_time_now_ns()
+  %now = call i64 @lml_time_monotonic_ns()
   %elapsed = sub i64 %now, %start
   %expired = icmp uge i64 %elapsed, 2000000000
   br i1 %expired, label %done, label %check
@@ -381,7 +381,7 @@ paths:
   %wt = call i32 @lml_fs_write_file_atomic(ptr %tgt, ptr @s_h1_safe, i32 4, i32 384, ptr %err)
 
   call void @lml_buf_init(ptr %rb1)
-  %rv = call i32 @lml_fs_read_file(ptr %vic, ptr %rb1, i32 64, ptr null)
+  %rv = call i32 @lml_fs_read_file_append_to_buf(ptr %vic, ptr %rb1, i32 64, ptr null)
   %p1 = getelementptr %struct.LmlByteBuf, ptr %rb1, i64 0, i32 0
   %s1 = load ptr, ptr %p1, align 8
   %v_intact = call i32 @lml_str_eq(ptr %s1, ptr @s_h1_orig)
@@ -410,7 +410,7 @@ do_long:
   %wfail = call i32 @lml_fs_write_file_atomic(ptr %lfile, ptr inttoptr (i64 16 to ptr), i32 4, i32 384, ptr %err)
   %efault = load i32, ptr %err, align 4
   call void @lml_buf_init(ptr %rb2)
-  %rk = call i32 @lml_fs_read_file(ptr %lfile, ptr %rb2, i32 64, ptr null)
+  %rk = call i32 @lml_fs_read_file_append_to_buf(ptr %lfile, ptr %rb2, i32 64, ptr null)
   %p2 = getelementptr %struct.LmlByteBuf, ptr %rb2, i64 0, i32 0
   %s2 = load ptr, ptr %p2, align 8
   %k_intact = call i32 @lml_str_eq(ptr %s2, ptr @s_h1_keep)
@@ -524,8 +524,8 @@ entry:
   %s1i = ptrtoint ptr %stx1 to i64
   %s2i = ptrtoint ptr %stx2 to i64
   ; sys 19 = statx(AT_FDCWD=-100, path, 0, STATX_MODE=2, stx)
-  %sr1 = call i64 @lml_sys5(i32 19, i64 -100, i64 %ui, i64 0, i64 2, i64 %s1i)
-  %sr2 = call i64 @lml_sys5(i32 19, i64 -100, i64 %mi, i64 0, i64 2, i64 %s2i)
+  %sr1 = call i64 @lml_linux_syscall5_by_id(i32 19, i64 -100, i64 %ui, i64 0, i64 2, i64 %s1i)
+  %sr2 = call i64 @lml_linux_syscall5_by_id(i32 19, i64 -100, i64 %mi, i64 0, i64 2, i64 %s2i)
   %mp1 = getelementptr i8, ptr %stx1, i64 28
   %mp2 = getelementptr i8, ptr %stx2, i64 28
   %m1_raw = load i16, ptr %mp1, align 2
@@ -620,11 +620,11 @@ entry:
   %ext_ctx = alloca %struct.ExtCtx, align 8
 
   ; 1. num_cpus + monotonic clock + sleep
-  %nc = call i32 @lml_thread_num_cpus()
-  %t0 = call i64 @lml_time_now_ns()
+  %nc = call i32 @lml_thread_affinity_cpu_count()
+  %t0 = call i64 @lml_time_monotonic_ns()
   call void @lml_time_sleep_ns(i64 2000000) ; 2 ms
-  %t1 = call i64 @lml_time_now_ns()
-  %ts = call double @lml_time_now_sec()
+  %t1 = call i64 @lml_time_monotonic_ns()
+  %ts = call double @lml_time_monotonic_sec()
   %c_ok = icmp sge i32 %nc, 1
   %dt = sub i64 %t1, %t0
   %t_ok = icmp sgt i64 %dt, 0
@@ -637,7 +637,7 @@ entry:
   ; 2. spawn + futex_wait + yield + join
   store atomic i32 0, ptr %val release, align 4
   %sp = call i32 @lml_thread_spawn(ptr %th, ptr @worker_inc, ptr %val, i64 0)
-  %start_wait = call i64 @lml_time_now_ns()
+  %start_wait = call i64 @lml_time_monotonic_ns()
   %sp_ok = icmp ne i32 %sp, 0
   br i1 %sp_ok, label %wait_val, label %spawn_failed
 spawn_failed:
@@ -648,7 +648,7 @@ wait_val:
   %ready = icmp ne i32 %cur_v, 0
   br i1 %ready, label %after_wait, label %check_time
 check_time:
-  %now = call i64 @lml_time_now_ns()
+  %now = call i64 @lml_time_monotonic_ns()
   %elapsed = sub i64 %now, %start_wait
   %late = icmp uge i64 %elapsed, 2000000000
   br i1 %late, label %timed_out, label %do_fwait
@@ -657,7 +657,7 @@ do_fwait:
   store [2 x i64] [i64 0, i64 100000000], ptr %timeout, align 8
   %addr = ptrtoint ptr %val to i64
   %ts_addr = ptrtoint ptr %timeout to i64
-  %wait = call i64 @lml_sys4(i32 26, i64 %addr, i64 128, i64 0, i64 %ts_addr)
+  %wait = call i64 @lml_linux_syscall4_by_id(i32 26, i64 %addr, i64 128, i64 0, i64 %ts_addr)
   br label %wait_val
 timed_out:
   ; The handle and argument are still live. Do not unwind or join a stuck thread.
@@ -807,8 +807,8 @@ cleanup:
   call void @lml_parallel_for(i64 0, i64 100, i64 10, ptr @pf1d_cb, ptr %acc1)
   call void @lml_parallel_cleanup()
   %re_sum = load atomic i64, ptr %acc1 acquire, align 8
-  %sys_hi = call i64 @lml_sys1(i32 35, i64 0)
-  %sys_neg = call i64 @lml_sys1(i32 -1, i64 0)
+  %sys_hi = call i64 @lml_linux_syscall1_by_id(i32 35, i64 0)
+  %sys_neg = call i64 @lml_linux_syscall1_by_id(i32 -1, i64 0)
   %l1_1 = icmp eq i32 %nt2, 2
   %l1_2 = icmp eq i64 %re_sum, 4950
   %l1_3 = icmp eq i64 %sys_hi, -38

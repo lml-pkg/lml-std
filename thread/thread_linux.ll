@@ -1,13 +1,13 @@
 ; lml/thread (Linux backend) -- Zero-libc OS threads (clone + CLONE_CHILD_CLEARTID),
-; futex wait/wake, CPU affinity count, monotonic clock, and sleep via @lml_sys1..6.
+; futex wait/wake, CPU affinity count, monotonic clock, and sleep via @lml_linux_syscall{1..6}_by_id.
 
 %struct.LmlThread = type { ptr, i64, i32, i32 }
 ; 0: stack_base (ptr), 1: stack_size (i64), 2: ctid_futex (i32), 3: ptid (i32)
 
-declare i64 @lml_sys1(i32, i64)
-declare i64 @lml_sys2(i32, i64, i64)
-declare i64 @lml_sys3(i32, i64, i64, i64)
-declare i64 @lml_sys6(i32, i64, i64, i64, i64, i64, i64)
+declare i64 @lml_linux_syscall1_by_id(i32, i64)
+declare i64 @lml_linux_syscall2_by_id(i32, i64, i64)
+declare i64 @lml_linux_syscall3_by_id(i32, i64, i64, i64)
+declare i64 @lml_linux_syscall6_by_id(i32, i64, i64, i64, i64, i64, i64)
 declare i64 @lml_x64_clone_thread(i64, ptr, ptr, ptr, ptr, ptr)
 declare i64 @llvm.ctpop.i64(i64)
 
@@ -15,7 +15,7 @@ declare i64 @llvm.ctpop.i64(i64)
 ; Monotonic clock & sleep (syscalls 28=clock_gettime, 29=nanosleep)
 ; ---------------------------------------------------------------------------
 
-define dso_local i64 @lml_time_now_ns() nounwind {
+define dso_local i64 @lml_time_monotonic_ns() nounwind {
 entry:
   %ts = alloca [2 x i64], align 8
   %p0 = getelementptr [2 x i64], ptr %ts, i64 0, i64 0
@@ -24,7 +24,7 @@ entry:
   store i64 0, ptr %p1, align 8
   %tp = ptrtoint ptr %ts to i64
   ; CLOCK_MONOTONIC = 1
-  %r = call i64 @lml_sys2(i32 28, i64 1, i64 %tp)
+  %r = call i64 @lml_linux_syscall2_by_id(i32 28, i64 1, i64 %tp)
   %sec = load i64, ptr %p0, align 8
   %nsec = load i64, ptr %p1, align 8
   %s_ns = mul i64 %sec, 1000000000
@@ -32,9 +32,9 @@ entry:
   ret i64 %tot
 }
 
-define dso_local double @lml_time_now_sec() nounwind {
+define dso_local double @lml_time_monotonic_sec() nounwind {
 entry:
-  %ns = call i64 @lml_time_now_ns()
+  %ns = call i64 @lml_time_monotonic_ns()
   %d = sitofp i64 %ns to double
   %s = fmul double %d, 0x3E112E0BE826D695 ; 1e-9
   ret double %s
@@ -46,7 +46,7 @@ entry:
   %nonpos = icmp sle i64 %ns, 0
   br i1 %nonpos, label %done, label %prep
 prep:
-  %start = call i64 @lml_time_now_ns()
+  %start = call i64 @lml_time_monotonic_ns()
   %p1 = getelementptr [2 x i64], ptr %req, i64 0, i64 1
   %reqi = ptrtoint ptr %req to i64
   br label %loop
@@ -56,12 +56,12 @@ loop:
   %nsec = urem i64 %left, 1000000000
   store i64 %sec, ptr %req, align 8
   store i64 %nsec, ptr %p1, align 8
-  %r = call i64 @lml_sys2(i32 29, i64 %reqi, i64 0)
+  %r = call i64 @lml_linux_syscall2_by_id(i32 29, i64 %reqi, i64 0)
   %eintr = icmp eq i64 %r, -4
   br i1 %eintr, label %interrupted, label %done
 interrupted:
   ; Compare elapsed time to the original duration to avoid deadline overflow.
-  %now = call i64 @lml_time_now_ns()
+  %now = call i64 @lml_time_monotonic_ns()
   %elapsed = sub i64 %now, %start
   %remaining = sub i64 %ns, %elapsed
   %before_deadline = icmp ult i64 %elapsed, %ns
@@ -74,7 +74,7 @@ done:
 ; CPU count, yield, futex wait/wake (syscalls 25=sched_yield, 26=futex, 27=sched_getaffinity)
 ; ---------------------------------------------------------------------------
 
-define dso_local i32 @lml_thread_num_cpus() nounwind {
+define dso_local i32 @lml_thread_affinity_cpu_count() nounwind {
 entry:
   %mask = alloca [128 x i64], align 8
   br label %zloop
@@ -88,7 +88,7 @@ zloop:
 try_sys:
   %sz = phi i64 [ 128, %zloop ], [ %sz2, %retry_sz ]
   %mp = ptrtoint ptr %mask to i64
-  %r = call i64 @lml_sys3(i32 27, i64 0, i64 %sz, i64 %mp)
+  %r = call i64 @lml_linux_syscall3_by_id(i32 27, i64 0, i64 %sz, i64 %mp)
   %is_einval = icmp eq i64 %r, -22
   %can_grow = icmp ult i64 %sz, 1024
   %do_retry = and i1 %is_einval, %can_grow
@@ -126,7 +126,7 @@ ret1:
 
 define dso_local void @lml_thread_yield() nounwind {
 entry:
-  %r = call i64 @lml_sys1(i32 25, i64 0)
+  %r = call i64 @lml_linux_syscall1_by_id(i32 25, i64 0)
   ret void
 }
 
@@ -135,7 +135,7 @@ entry:
   %ai = ptrtoint ptr %addr to i64
   %ev = zext i32 %expected to i64
   ; FUTEX_WAIT_PRIVATE = 128
-  %r = call i64 @lml_sys6(i32 26, i64 %ai, i64 128, i64 %ev, i64 0, i64 0, i64 0)
+  %r = call i64 @lml_linux_syscall6_by_id(i32 26, i64 %ai, i64 128, i64 %ev, i64 0, i64 0, i64 0)
   ret void
 }
 
@@ -144,7 +144,7 @@ entry:
   %ai = ptrtoint ptr %addr to i64
   %cv = zext i32 %count to i64
   ; FUTEX_WAKE_PRIVATE = 129
-  %r = call i64 @lml_sys6(i32 26, i64 %ai, i64 129, i64 %cv, i64 0, i64 0, i64 0)
+  %r = call i64 @lml_linux_syscall6_by_id(i32 26, i64 %ai, i64 129, i64 %cv, i64 0, i64 0, i64 0)
   ret void
 }
 
@@ -177,13 +177,13 @@ do_mmap:
   %req_pg = and i64 %req1, -4096
   %total = add i64 %req_pg, 4096
   ; 3 = mmap(0, total, PROT_READ|PROT_WRITE=3, MAP_PRIVATE|MAP_ANONYMOUS=34, -1, 0)
-  %raw = call i64 @lml_sys6(i32 3, i64 0, i64 %total, i64 3, i64 34, i64 -1, i64 0)
+  %raw = call i64 @lml_linux_syscall6_by_id(i32 3, i64 0, i64 %total, i64 3, i64 34, i64 -1, i64 0)
   %bad_m = icmp ugt i64 %raw, -4096
   br i1 %bad_m, label %fail, label %got_stack
 got_stack:
   %stk = inttoptr i64 %raw to ptr
   ; 24 = mprotect(stk, 4096, PROT_NONE=0) guard page
-  %mp = call i64 @lml_sys3(i32 24, i64 %raw, i64 4096, i64 0)
+  %mp = call i64 @lml_linux_syscall3_by_id(i32 24, i64 %raw, i64 4096, i64 0)
   %guard_ok = icmp eq i64 %mp, 0
   br i1 %guard_ok, label %spawn, label %fail_unmap
 spawn:
@@ -200,7 +200,7 @@ spawn:
 ret_ok:
   ret i32 1
 fail_unmap:
-  %u = call i64 @lml_sys2(i32 4, i64 %raw, i64 %total)
+  %u = call i64 @lml_linux_syscall2_by_id(i32 4, i64 %raw, i64 %total)
   store ptr null, ptr %f0, align 8
   store i64 0, ptr %f1, align 8
   store atomic i32 0, ptr %f2 release, align 4
@@ -231,12 +231,12 @@ do_wait:
   ; so join MUST wait with FUTEX_WAIT (op=0), not FUTEX_WAIT_PRIVATE (128).
   %ct_addr = ptrtoint ptr %f2 to i64
   %ct_val = zext i32 %cur to i64
-  %fw = call i64 @lml_sys6(i32 26, i64 %ct_addr, i64 0, i64 %ct_val, i64 0, i64 0, i64 0)
+  %fw = call i64 @lml_linux_syscall6_by_id(i32 26, i64 %ct_addr, i64 0, i64 %ct_val, i64 0, i64 0, i64 0)
   br label %wait_loop
 cleanup:
   %sz = load i64, ptr %f1, align 8
   %si = ptrtoint ptr %stk0 to i64
-  %u = call i64 @lml_sys2(i32 4, i64 %si, i64 %sz)
+  %u = call i64 @lml_linux_syscall2_by_id(i32 4, i64 %si, i64 %sz)
   store i64 0, ptr %f1, align 8
   br label %done
 done:

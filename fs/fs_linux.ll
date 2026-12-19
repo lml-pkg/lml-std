@@ -1,5 +1,5 @@
 ; lml/fs (Linux backend) -- Zero-libc filesystem, atomic file I/O, environment,
-; and standard user directories via direct Linux kernel syscalls (@lml_sys1..5).
+; and standard user directories via direct Linux kernel syscalls (@lml_linux_syscall1_by_id..5).
 ; Works identically in both static zero-libc and dynamic allowCrt binaries
 ; (env lookup uses @lml_os_envp first, falling back to /proc/self/environ).
 
@@ -14,7 +14,7 @@ declare void @lml_free(ptr)
 declare void @lml_buf_init(ptr)
 declare void @lml_buf_clear(ptr)
 declare void @lml_buf_free(ptr)
-declare i32 @lml_buf_reserve(ptr, i32)
+declare i32 @lml_buf_reserve_additional(ptr, i32)
 declare i32 @lml_buf_push_u8(ptr, i8)
 declare i32 @lml_buf_push_bytes(ptr, ptr, i32)
 declare i32 @lml_buf_push_cstr(ptr, ptr)
@@ -22,17 +22,17 @@ declare i32 @lml_buf_push_u32_dec(ptr, i32)
 declare void @lml_buf64_init(ptr)
 declare void @lml_buf64_free(ptr)
 declare i32 @lml_buf64_push_u8(ptr, i8)
-declare i32 @lml_buf64_reserve(ptr, i64)
+declare i32 @lml_buf64_reserve_additional(ptr, i64)
 declare i32 @lml_str_len(ptr)
 declare i32 @lml_str_copy(ptr, i32, ptr)
 declare ptr @lml_os_envp()
 @environ = extern_weak global ptr
 declare i32 @lml_sys_o_directory()
-declare i64 @lml_sys1(i32, i64)
-declare i64 @lml_sys2(i32, i64, i64)
-declare i64 @lml_sys3(i32, i64, i64, i64)
-declare i64 @lml_sys4(i32, i64, i64, i64, i64)
-declare i64 @lml_sys5(i32, i64, i64, i64, i64, i64)
+declare i64 @lml_linux_syscall1_by_id(i32, i64)
+declare i64 @lml_linux_syscall2_by_id(i32, i64, i64)
+declare i64 @lml_linux_syscall3_by_id(i32, i64, i64, i64)
+declare i64 @lml_linux_syscall4_by_id(i32, i64, i64, i64, i64)
+declare i64 @lml_linux_syscall5_by_id(i32, i64, i64, i64, i64, i64)
 
 @g_fs_tmp_seq = internal global i32 0, align 4
 
@@ -70,7 +70,7 @@ entry:
   %m1 = sub i32 %cap, 1
   %m64 = zext i32 %m1 to i64
   ; sys 21 = readlinkat(AT_FDCWD=-100, "/proc/self", buf, cap-1)
-  %n = call i64 @lml_sys4(i32 21, i64 -100, i64 %pi, i64 %bi, i64 %m64)
+  %n = call i64 @lml_linux_syscall4_by_id(i32 21, i64 -100, i64 %pi, i64 %bi, i64 %m64)
   %err = icmp ugt i64 %n, -4096
   %pos = icmp sgt i64 %n, 0
   %not_err = xor i1 %err, true
@@ -139,7 +139,7 @@ do_stat:
   %pi = ptrtoint ptr %path_u8 to i64
   %si = ptrtoint ptr %stx to i64
   ; sys 19 = statx(AT_FDCWD=-100, path, flags=0, mask=STATX_TYPE(1), stx)
-  %r = call i64 @lml_sys5(i32 19, i64 -100, i64 %pi, i64 0, i64 1, i64 %si)
+  %r = call i64 @lml_linux_syscall5_by_id(i32 19, i64 -100, i64 %pi, i64 0, i64 1, i64 %si)
   %ok = icmp eq i64 %r, 0
   %res = zext i1 %ok to i32
   ret i32 %res
@@ -156,7 +156,7 @@ do_stat:
   %z = call ptr @memset(ptr %stx, i32 0, i64 256)
   %pi = ptrtoint ptr %path_u8 to i64
   %si = ptrtoint ptr %stx to i64
-  %r = call i64 @lml_sys5(i32 19, i64 -100, i64 %pi, i64 0, i64 1, i64 %si)
+  %r = call i64 @lml_linux_syscall5_by_id(i32 19, i64 -100, i64 %pi, i64 0, i64 1, i64 %si)
   %ok = icmp eq i64 %r, 0
   br i1 %ok, label %chk_mode, label %ret0
 chk_mode:
@@ -236,7 +236,7 @@ inspect:
 do_mk:
   store i8 0, ptr %cp, align 1
   ; sys 14 = mkdirat(AT_FDCWD=-100, path, mode)
-  %mr = call i64 @lml_sys3(i32 14, i64 -100, i64 %bi, i64 %use_m)
+  %mr = call i64 @lml_linux_syscall3_by_id(i32 14, i64 -100, i64 %bi, i64 %use_m)
   store i8 %c, ptr %cp, align 1
   br label %next
 next:
@@ -263,7 +263,7 @@ entry:
 do_ul:
   %pi = ptrtoint ptr %path_u8 to i64
   ; sys 15 = unlinkat(AT_FDCWD=-100, path, flags=0)
-  %r = call i64 @lml_sys3(i32 15, i64 -100, i64 %pi, i64 0)
+  %r = call i64 @lml_linux_syscall3_by_id(i32 15, i64 -100, i64 %pi, i64 0)
   %ok = icmp eq i64 %r, 0
   br i1 %ok, label %ret1, label %chk_dir
 chk_dir:
@@ -271,7 +271,7 @@ chk_dir:
   %is_dir = icmp eq i64 %r, -21
   br i1 %is_dir, label %do_rmdir, label %ret0
 do_rmdir:
-  %r2 = call i64 @lml_sys3(i32 15, i64 -100, i64 %pi, i64 512)
+  %r2 = call i64 @lml_linux_syscall3_by_id(i32 15, i64 -100, i64 %pi, i64 512)
   %ok2 = icmp eq i64 %r2, 0
   %res2 = zext i1 %ok2 to i32
   ret i32 %res2
@@ -291,7 +291,7 @@ do_rn:
   %si = ptrtoint ptr %src_u8 to i64
   %di = ptrtoint ptr %dst_u8 to i64
   ; sys 18 = renameat2(AT_FDCWD, src, AT_FDCWD, dst, flags=0)
-  %r = call i64 @lml_sys5(i32 18, i64 -100, i64 %si, i64 -100, i64 %di, i64 0)
+  %r = call i64 @lml_linux_syscall5_by_id(i32 18, i64 -100, i64 %si, i64 -100, i64 %di, i64 0)
   %good = icmp eq i64 %r, 0
   %res = zext i1 %good to i32
   ret i32 %res
@@ -312,7 +312,7 @@ entry:
   %zst = call ptr @memset(ptr %stx, i32 0, i64 256)
   %ei = ptrtoint ptr @s_fs_empty to i64
   %si = ptrtoint ptr %stx to i64
-  %sr = call i64 @lml_sys5(i32 19, i64 %fdr, i64 %ei, i64 4096, i64 513, i64 %si)
+  %sr = call i64 @lml_linux_syscall5_by_id(i32 19, i64 %fdr, i64 %ei, i64 4096, i64 513, i64 %si)
   %sr_ok = icmp eq i64 %sr, 0
   br i1 %sr_ok, label %chk_reg, label %unknown
 
@@ -339,7 +339,7 @@ unknown:
   ret i64 -1
 }
 
-define dso_local i32 @lml_fs_read_file(ptr %path_u8, ptr %out_buf, i32 %max_bytes, ptr captures(address_is_null) %out_err) nounwind {
+define dso_local i32 @lml_fs_read_file_append_to_buf(ptr %path_u8, ptr %out_buf, i32 %max_bytes, ptr captures(address_is_null) %out_err) nounwind {
 entry:
   %probe = alloca i8, align 1
   call void @fs_store_err(ptr %out_err, i32 0)
@@ -357,7 +357,7 @@ do_open:
   br label %open_loop
 open_loop:
   ; sys 13 = openat(AT_FDCWD=-100, path, O_RDONLY|O_CLOEXEC=524288, 0)
-  %fdr = call i64 @lml_sys4(i32 13, i64 -100, i64 %pi, i64 524288, i64 0)
+  %fdr = call i64 @lml_linux_syscall4_by_id(i32 13, i64 -100, i64 %pi, i64 524288, i64 0)
   %is_oin = icmp eq i64 %fdr, -4 ; -EINTR
   br i1 %is_oin, label %open_loop, label %open_chk
 open_chk:
@@ -379,7 +379,7 @@ reg_chk_cap:
   %too_big = icmp ugt i64 %fsz, %cap64
   %hint = select i1 %too_big, i64 %cap64, i64 %fsz
   %fsz32 = trunc i64 %hint to i32
-  %res_ok = call i32 @lml_buf_reserve(ptr %out_buf, i32 %fsz32)
+  %res_ok = call i32 @lml_buf_reserve_additional(ptr %out_buf, i32 %fsz32)
   %res_good = icmp ne i32 %res_ok, 0
   br i1 %res_good, label %rinit_reg, label %rinit_stream
 
@@ -404,7 +404,7 @@ rloop:
   br i1 %at_cap, label %probe_eof, label %ensure_space
 
 probe_eof:
-  %pn = call i64 @lml_sys3(i32 0, i64 %fdr, i64 %probe_i, i64 1)
+  %pn = call i64 @lml_linux_syscall3_by_id(i32 0, i64 %fdr, i64 %probe_i, i64 1)
   %p_eof = icmp eq i64 %pn, 0
   br i1 %p_eof, label %ok_close, label %chk_perr
 chk_perr:
@@ -439,7 +439,7 @@ check_full:
 grow_space:
   %gt_rem = icmp sgt i32 %chunk_lim, %rem
   %want_g = select i1 %gt_rem, i32 %rem, i32 %chunk_lim
-  %gok = call i32 @lml_buf_reserve(ptr %out_buf, i32 %want_g)
+  %gok = call i32 @lml_buf_reserve_additional(ptr %out_buf, i32 %want_g)
   %ggood = icmp ne i32 %gok, 0
   br i1 %ggood, label %do_read_prep, label %fail_oom
 
@@ -459,7 +459,7 @@ do_read_prep:
   br label %read_retry
 
 read_retry:
-  %nr = call i64 @lml_sys3(i32 0, i64 %fdr, i64 %di, i64 %tr64)
+  %nr = call i64 @lml_linux_syscall3_by_id(i32 0, i64 %fdr, i64 %di, i64 %tr64)
   %is_eof = icmp eq i64 %nr, 0
   br i1 %is_eof, label %eof_term, label %chk_rerr
 chk_rerr:
@@ -485,14 +485,14 @@ eof_term:
   br label %ok_close
 
 ok_close:
-  %c1 = call i64 @lml_sys1(i32 2, i64 %fdr)
+  %c1 = call i64 @lml_linux_syscall1_by_id(i32 2, i64 %fdr)
   ret i32 1
 fail_big:
-  %c2 = call i64 @lml_sys1(i32 2, i64 %fdr)
+  %c2 = call i64 @lml_linux_syscall1_by_id(i32 2, i64 %fdr)
   call void @fs_store_err(ptr %out_err, i32 27) ; EFBIG
   ret i32 0
 fail_oom:
-  %c3 = call i64 @lml_sys1(i32 2, i64 %fdr)
+  %c3 = call i64 @lml_linux_syscall1_by_id(i32 2, i64 %fdr)
   call void @fs_store_err(ptr %out_err, i32 12) ; ENOMEM
   ret i32 0
 fail_read_p:
@@ -501,7 +501,7 @@ fail_read_r:
   br label %fail_read
 fail_read:
   %er_fin = phi i32 [ %pe, %fail_read_p ], [ %er, %fail_read_r ]
-  %c4 = call i64 @lml_sys1(i32 2, i64 %fdr)
+  %c4 = call i64 @lml_linux_syscall1_by_id(i32 2, i64 %fdr)
   call void @fs_store_err(ptr %out_err, i32 %er_fin)
   ret i32 0
 }
@@ -566,7 +566,7 @@ open_go:
   %ti = ptrtoint ptr %tmp to i64
   br label %open_eintr
 open_eintr:
-  %fdr = call i64 @lml_sys4(i32 13, i64 -100, i64 %ti, i64 %oflags, i64 %use_m)
+  %fdr = call i64 @lml_linux_syscall4_by_id(i32 13, i64 -100, i64 %ti, i64 %oflags, i64 %use_m)
   %is_oin = icmp eq i64 %fdr, -4 ; -EINTR
   br i1 %is_oin, label %open_eintr, label %open_chk
 open_chk:
@@ -597,7 +597,7 @@ do_wr:
   %dp = getelementptr i8, ptr %data, i64 %o64
   %di = ptrtoint ptr %dp to i64
   ; sys 1 = write(fd, ptr, rem)
-  %wr = call i64 @lml_sys3(i32 1, i64 %fdr, i64 %di, i64 %r64)
+  %wr = call i64 @lml_linux_syscall3_by_id(i32 1, i64 %fdr, i64 %di, i64 %r64)
   %w_err = icmp ugt i64 %wr, -4096
   br i1 %w_err, label %chk_werr, label %chk_wpos
 chk_wpos:
@@ -621,7 +621,7 @@ chk_chmod:
   br i1 %has_m, label %do_chmod, label %close_mv
 do_chmod:
   ; sys 20 = fchmod(fd, mode)
-  %cm = call i64 @lml_sys2(i32 20, i64 %fdr, i64 %use_m)
+  %cm = call i64 @lml_linux_syscall2_by_id(i32 20, i64 %fdr, i64 %use_m)
   %cm_ok = icmp eq i64 %cm, 0
   br i1 %cm_ok, label %close_mv, label %fail_chmod
 fail_chmod:
@@ -634,10 +634,10 @@ fail_wr:
   br label %fail_wr_close
 fail_wr_close:
   %w_code = phi i32 [ 28, %fail_w0 ], [ %ew, %fail_wr ], [ %cm_err, %fail_chmod ] ; ENOSPC = 28
-  %c_f = call i64 @lml_sys1(i32 2, i64 %fdr)
+  %c_f = call i64 @lml_linux_syscall1_by_id(i32 2, i64 %fdr)
   br label %unlink_fail
 close_mv:
-  %c_ok = call i64 @lml_sys1(i32 2, i64 %fdr)
+  %c_ok = call i64 @lml_linux_syscall1_by_id(i32 2, i64 %fdr)
   %c_bad = icmp ugt i64 %c_ok, -4096
   br i1 %c_bad, label %fail_close, label %do_rename
 fail_close:
@@ -647,7 +647,7 @@ fail_close:
 do_rename:
   %pi = ptrtoint ptr %path_u8 to i64
   ; sys 18 = renameat2(AT_FDCWD, tmp, AT_FDCWD, path, 0)
-  %rn = call i64 @lml_sys5(i32 18, i64 -100, i64 %ti, i64 -100, i64 %pi, i64 0)
+  %rn = call i64 @lml_linux_syscall5_by_id(i32 18, i64 -100, i64 %ti, i64 -100, i64 %pi, i64 0)
   %rok = icmp eq i64 %rn, 0
   br i1 %rok, label %ret1, label %fail_rn
 fail_rn:
@@ -656,7 +656,7 @@ fail_rn:
   br label %unlink_fail
 unlink_fail:
   %saved = phi i32 [ %w_code, %fail_wr_close ], [ %ec, %fail_close ], [ %er, %fail_rn ]
-  %ul = call i64 @lml_sys3(i32 15, i64 -100, i64 %ti, i64 0)
+  %ul = call i64 @lml_linux_syscall3_by_id(i32 15, i64 -100, i64 %ti, i64 0)
   call void @lml_buf_free(ptr %tbuf)
   call void @fs_store_err(ptr %out_err, i32 %saved)
   ret i32 0
@@ -705,7 +705,7 @@ ep_next:
 
 read_proc:
   ; Fallback for allowCrt dynamic binaries where glibc _start ran instead of lml_linux_start
-  %rok = call i32 @lml_fs_read_file(ptr @s_fs_proc_env, ptr %ebuf, i32 1048576, ptr null)
+  %rok = call i32 @lml_fs_read_file_append_to_buf(ptr @s_fs_proc_env, ptr %ebuf, i32 1048576, ptr null)
   %r_good = icmp ne i32 %rok, 0
   br i1 %r_good, label %scan_init, label %ret0
 scan_init:
@@ -839,7 +839,7 @@ do_sys:
   %p_i = ptrtoint ptr %out_u8 to i64
   %c64 = zext i32 %cap to i64
   ; sys id 9 = getcwd(buf, size)
-  %r = call i64 @lml_sys2(i32 9, i64 %p_i, i64 %c64)
+  %r = call i64 @lml_linux_syscall2_by_id(i32 9, i64 %p_i, i64 %c64)
   %ok = icmp sgt i64 %r, 0
   br i1 %ok, label %good, label %fail
 good:
@@ -867,7 +867,7 @@ do_rl:
   %oi = ptrtoint ptr %out_u8 to i64
   %cap64 = zext i32 %cap to i64
   ; sys 21 = readlinkat(AT_FDCWD=-100, "/proc/self/exe", out, cap)
-  %n = call i64 @lml_sys4(i32 21, i64 -100, i64 %pi, i64 %oi, i64 %cap64)
+  %n = call i64 @lml_linux_syscall4_by_id(i32 21, i64 -100, i64 %pi, i64 %oi, i64 %cap64)
   %bad = icmp ugt i64 %n, -4096
   %pos = icmp sgt i64 %n, 0
   %fits = icmp slt i64 %n, %cap64
@@ -917,7 +917,7 @@ sel_flags:
   br label %retry
 retry:
   ; 13 = openat(AT_FDCWD=-100, path, oflags, mode)
-  %r = call i64 @lml_sys4(i32 13, i64 -100, i64 %pi, i64 %of, i64 %m64)
+  %r = call i64 @lml_linux_syscall4_by_id(i32 13, i64 -100, i64 %pi, i64 %of, i64 %m64)
   %eintr = icmp eq i64 %r, -4
   br i1 %eintr, label %retry, label %done
 done:
@@ -968,7 +968,7 @@ prep:
   %bi = ptrtoint ptr %buf to i64
   br label %loop
 loop:
-  %r = call i64 @lml_sys3(i32 0, i64 %fd, i64 %bi, i64 %len)
+  %r = call i64 @lml_linux_syscall3_by_id(i32 0, i64 %fd, i64 %bi, i64 %len)
   %eintr = icmp eq i64 %r, -4
   br i1 %eintr, label %loop, label %done
 done:
@@ -1002,7 +1002,7 @@ do_wr:
   %p = getelementptr i8, ptr %buf, i64 %off
   %pi = ptrtoint ptr %p to i64
   %rem = sub i64 %len, %off
-  %r = call i64 @lml_sys3(i32 1, i64 %fd, i64 %pi, i64 %rem)
+  %r = call i64 @lml_linux_syscall3_by_id(i32 1, i64 %fd, i64 %pi, i64 %rem)
   %eintr = icmp eq i64 %r, -4
   br i1 %eintr, label %retry, label %chk_err
 retry:
@@ -1049,7 +1049,7 @@ bad_w_ret:
 do_seek:
   %w64 = sext i32 %whence to i64
   ; 23 = lseek
-  %r = call i64 @lml_sys3(i32 23, i64 %fd, i64 %offset, i64 %w64)
+  %r = call i64 @lml_linux_syscall3_by_id(i32 23, i64 %fd, i64 %offset, i64 %w64)
   ret i64 %r
 }
 
@@ -1062,7 +1062,7 @@ entry:
 ret_bad:
   ret i32 -9 ; -EBADF
 do_cl:
-  %r = call i64 @lml_sys1(i32 2, i64 %fd)
+  %r = call i64 @lml_linux_syscall1_by_id(i32 2, i64 %fd)
   %r32 = trunc i64 %r to i32
   ret i32 %r32
 }
@@ -1110,7 +1110,7 @@ set_hint:
   store i64 %bytes, ptr %b64_cp, align 8
   br label %stream_loop
 small:
-  %r0 = call i32 @lml_buf64_reserve(ptr %buf64, i64 4096)
+  %r0 = call i32 @lml_buf64_reserve_additional(ptr %buf64, i64 4096)
   %r0_ok = icmp ne i32 %r0, 0
   br i1 %r0_ok, label %stream_loop, label %stream_fail
 stream_loop:
@@ -1163,7 +1163,8 @@ ret_null:
 
 ; Write arbitrary 64-bit buffer to file (truncating/creating with 0644).
 ; Returns 0 on success, negative -errno on failure.
-define dso_local i32 @lml_fs_write_file_raw(ptr %path, ptr %data, i64 %len) nounwind {
+; Writes directly, not via replacement. Success is 0, unlike the atomic writer.
+define dso_local i32 @lml_fs_write_file_direct_status(ptr %path, ptr %data, i64 %len) nounwind {
 entry:
   %path_null = icmp eq ptr %path, null
   %neg_len = icmp slt i64 %len, 0
@@ -1216,7 +1217,7 @@ open_prep:
   %pi = ptrtoint ptr %dir_path to i64
   br label %open_retry
 open_retry:
-  %fd = call i64 @lml_sys4(i32 13, i64 -100, i64 %pi, i64 %oflags, i64 0)
+  %fd = call i64 @lml_linux_syscall4_by_id(i32 13, i64 -100, i64 %pi, i64 %oflags, i64 0)
   %oin = icmp eq i64 %fd, -4
   br i1 %oin, label %open_retry, label %open_chk
 open_chk:
@@ -1230,7 +1231,7 @@ alloc_buf:
   %db_null = icmp eq ptr %dbuf, null
   br i1 %db_null, label %oom_close, label %gd_prep
 oom_close:
-  %cl_o = call i64 @lml_sys1(i32 2, i64 %fd)
+  %cl_o = call i64 @lml_linux_syscall1_by_id(i32 2, i64 %fd)
   ret i32 -12 ; -ENOMEM
 gd_prep:
   %dbi = ptrtoint ptr %dbuf to i64
@@ -1238,7 +1239,7 @@ gd_prep:
   br label %gd_loop
 gd_loop:
   ; sys 11 = getdents64(fd, dbuf, 32768)
-  %nread = call i64 @lml_sys3(i32 11, i64 %fd, i64 %dbi, i64 32768)
+  %nread = call i64 @lml_linux_syscall3_by_id(i32 11, i64 %fd, i64 %dbi, i64 32768)
   %is_eintr = icmp eq i64 %nread, -4
   br i1 %is_eintr, label %gd_loop, label %gd_chk
 gd_chk:
@@ -1298,7 +1299,7 @@ stat_unk:
   %ni = ptrtoint ptr %dname to i64
   br label %stat_retry
 stat_retry:
-  %sr = call i64 @lml_sys5(i32 19, i64 %fd, i64 %ni, i64 256, i64 1, i64 %si)
+  %sr = call i64 @lml_linux_syscall5_by_id(i32 19, i64 %fd, i64 %ni, i64 256, i64 1, i64 %si)
   %sr_ok = icmp eq i64 %sr, 0
   br i1 %sr_ok, label %stat_mask, label %stat_error
 stat_error:
@@ -1325,12 +1326,12 @@ ent_next:
   br label %ent_loop
 done_ok:
   call void @lml_free(ptr %dbuf)
-  %cl_ok = call i64 @lml_sys1(i32 2, i64 %fd)
+  %cl_ok = call i64 @lml_linux_syscall1_by_id(i32 2, i64 %fd)
   ret i32 0
 done_err:
   %error = phi i64 [ %nread, %gd_chk_err ], [ %sr, %stat_error ], [ -5, %stat_mask ]
   %er32 = trunc i64 %error to i32
   call void @lml_free(ptr %dbuf)
-  %cl_er = call i64 @lml_sys1(i32 2, i64 %fd)
+  %cl_er = call i64 @lml_linux_syscall1_by_id(i32 2, i64 %fd)
   ret i32 %er32
 }

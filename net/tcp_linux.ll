@@ -7,14 +7,14 @@
 ; struct timeval (16 bytes): tv_sec (i64), tv_usec (i64)
 %struct.TimeVal = type { i64, i64 }
 
-declare i64 @lml_sys1(i32, i64)
-declare i64 @lml_sys3(i32, i64, i64, i64)
-declare i64 @lml_sys5(i32, i64, i64, i64, i64, i64)
-declare i64 @lml_sys6(i32, i64, i64, i64, i64, i64, i64)
+declare i64 @lml_linux_syscall1_by_id(i32, i64)
+declare i64 @lml_linux_syscall3_by_id(i32, i64, i64, i64)
+declare i64 @lml_linux_syscall5_by_id(i32, i64, i64, i64, i64, i64)
+declare i64 @lml_linux_syscall6_by_id(i32, i64, i64, i64, i64, i64, i64)
 
 define dso_local i64 @lml_tcp_close(i64 %fd) nounwind {
 entry:
-  %rc = call i64 @lml_sys1(i32 2, i64 %fd)
+  %rc = call i64 @lml_linux_syscall1_by_id(i32 2, i64 %fd)
   ret i64 %rc
 }
 
@@ -30,7 +30,7 @@ entry:
 
 open_sock:
   ; AF_INET=2, SOCK_STREAM|SOCK_CLOEXEC = 1 | 0x80000 = 524289
-  %fd = call i64 @lml_sys3(i32 31, i64 2, i64 524289, i64 0)
+  %fd = call i64 @lml_linux_syscall3_by_id(i32 31, i64 2, i64 524289, i64 0)
   %bad_fd = icmp slt i64 %fd, 0
   br i1 %bad_fd, label %fail, label %set_timeo
 
@@ -42,7 +42,7 @@ set_timeo:
   store i64 %seconds, ptr %tv0, align 8
   store i64 0, ptr %tv1, align 8
   %optaddr = ptrtoint ptr %tv to i64
-  %rc = call i64 @lml_sys5(i32 32, i64 %fd, i64 1, i64 21, i64 %optaddr, i64 16)
+  %rc = call i64 @lml_linux_syscall5_by_id(i32 32, i64 %fd, i64 1, i64 21, i64 %optaddr, i64 16)
   %set = icmp eq i64 %rc, 0
   br i1 %set, label %do_conn, label %close_fail
 
@@ -63,7 +63,7 @@ do_conn:
 
 conn_loop:
   %addr = ptrtoint ptr %sa to i64
-  %cr = call i64 @lml_sys3(i32 33, i64 %fd, i64 %addr, i64 16)
+  %cr = call i64 @lml_linux_syscall3_by_id(i32 33, i64 %fd, i64 %addr, i64 16)
   %is_eintr_c = icmp eq i64 %cr, -4
   br i1 %is_eintr_c, label %conn_loop, label %chk_conn
 chk_conn:
@@ -92,7 +92,7 @@ step:
   %rem = sub i64 %len, %off
   ; MSG_NOSIGNAL prevents a disconnected peer from raising SIGPIPE.
   %addr = ptrtoint ptr %p to i64
-  %n = call i64 @lml_sys6(i32 34, i64 %fd, i64 %addr, i64 %rem, i64 16384, i64 0, i64 0)
+  %n = call i64 @lml_linux_syscall6_by_id(i32 34, i64 %fd, i64 %addr, i64 %rem, i64 16384, i64 0, i64 0)
   %is_eintr = icmp eq i64 %n, -4
   br i1 %is_eintr, label %retry_eintr, label %chk_n
 retry_eintr:
