@@ -12,6 +12,7 @@ declare i32 @std_test_run()
 
 define dso_local void @test_std_platform_extra() nounwind {
 entry:
+  call void @macos_contract()
   %p_sm = call ptr @lml_alloc_zero(i64 48)
   %sm_ok = icmp ne ptr %p_sm, null
   br i1 %sm_ok, label %grow1, label %fail
@@ -62,4 +63,57 @@ entry:
   %rc = call i32 @mkdir(ptr %path, i16 zeroext 448)
   %ok = icmp eq i32 %rc, 0
   ret i1 %ok
+}
+
+declare ptr @lml_arch_macos_triple()
+declare i32 @lml_macos_fstat(i32, ptr)
+declare ptr @lml_macos_opendir(ptr)
+declare ptr @lml_macos_readdir(ptr)
+declare i32 @lml_macos_stat(ptr, ptr)
+declare i32 @lml_os_argc()
+declare ptr @lml_os_argv()
+declare ptr @lml_os_envp()
+declare i32 @lml_str_find(ptr, ptr)
+@t_macos = private unnamed_addr constant [25 x i8] c"macos/platform contracts\00"
+@suffix = private unnamed_addr constant [20 x i8] c"arm64-apple-macos11\00"
+@dot = private unnamed_addr constant [2 x i8] c".\00"
+declare i32 @closedir(ptr)
+declare i32 @dirfd(ptr)
+
+define internal void @macos_contract() nounwind {
+entry:
+  %st = alloca [256 x i8], align 16
+  %triple = call ptr @lml_arch_macos_triple()
+  %index = call i32 @lml_str_find(ptr %triple, ptr @suffix)
+  %abi = icmp eq i32 %index, 0
+  %count = call i32 @lml_os_argc()
+  %args = call ptr @lml_os_argv()
+  %env = call ptr @lml_os_envp()
+  %started = icmp sgt i32 %count, 0
+  %argv = icmp ne ptr %args, null
+  %envp = icmp ne ptr %env, null
+  %a = and i1 %started, %argv
+  %b = and i1 %envp, %abi
+  %startup = and i1 %a, %b
+  %rc = call i32 @lml_macos_stat(ptr @dot, ptr %st)
+  %exists = icmp eq i32 %rc, 0
+  %dir = call ptr @lml_macos_opendir(ptr @dot)
+  %open = icmp ne ptr %dir, null
+  br i1 %open, label %read, label %done
+read:
+  %fd = call i32 @dirfd(ptr %dir)
+  %fs = call i32 @lml_macos_fstat(i32 %fd, ptr %st)
+  %valid = icmp eq i32 %fs, 0
+  %item = call ptr @lml_macos_readdir(ptr %dir)
+  %found = icmp ne ptr %item, null
+  %closed = call i32 @closedir(ptr %dir)
+  %ok = and i1 %found, %valid
+  %both = and i1 %exists, %ok
+  %all = and i1 %startup, %both
+  br label %done
+done:
+  %passed = phi i1 [ false, %entry ], [ %all, %read ]
+  %result = zext i1 %passed to i32
+  call void @lml_test_record(ptr @t_macos, i32 %result)
+  ret void
 }

@@ -4,6 +4,7 @@
   "platforms": ["windows", "linux", "macos"],
   "testSources": [
     "tests/test_std.ll",
+    "tests/test_core_math.ll",
     "tests/test_math_compress.ll"
   ],
   "devDependencies": {

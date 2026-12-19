@@ -54,6 +54,7 @@ declare void @lml_http_session_close(ptr)
 
 define dso_local void @test_std_platform_extra() nounwind {
 entry:
+  call void @win_contract()
   %sess = alloca %struct.LmlHttpSession, align 8
   %wout = alloca [4 x i16], align 2
 
@@ -149,4 +150,19 @@ entry:
   %rc = call i32 @std_test_run()
   call void @lml_exit(i32 %rc)
   unreachable
+}
+
+declare ptr @lml_arch_win_triple()
+declare i32 @lml_str_find(ptr, ptr)
+@t_win = private unnamed_addr constant [23 x i8] c"win/platform contracts\00"
+@suffix = private unnamed_addr constant [17 x i8] c"-pc-windows-msvc\00"
+
+define internal void @win_contract() nounwind {
+entry:
+  %triple = call ptr @lml_arch_win_triple()
+  %index = call i32 @lml_str_find(ptr %triple, ptr @suffix)
+  %passed = icmp sgt i32 %index, 0
+  %result = zext i1 %passed to i32
+  call void @lml_test_record(ptr @t_win, i32 %result)
+  ret void
 }

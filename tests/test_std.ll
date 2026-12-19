@@ -8,6 +8,7 @@
 %struct.LmlRng = type { i64, i64 }
 
 ; lml/test
+declare void @test_core_math()
 declare void @lml_test_reset()
 declare void @lml_test_record(ptr, i32)
 declare i32 @lml_test_finish()
@@ -1642,6 +1643,7 @@ entry:
   call void @test_quotes()
   call void @test_path()
   call void @test_native_path()
+  call void @test_core_math()
   call void @test_math_compress_all()
   %created = call i1 @setup_temp()
   br i1 %created, label %run, label %finish

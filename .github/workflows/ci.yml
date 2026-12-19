@@ -89,7 +89,7 @@ jobs:
               "cli\cli.ll", "cli\argv.ll",
               "http\http.ll",
               "test\test.ll",
-              "tests\test_std.ll", "tests\test_math_compress.ll", "tests\test_win.ll"
+              "tests\test_std.ll", "tests\test_core_math.ll", "tests\test_math_compress.ll", "tests\test_win.ll"
             )
             $bcs = @()
             for ($i = 0; $i -lt $srcs.Count; $i++) {
@@ -222,7 +222,7 @@ jobs:
             mkdir -p "build/obj-$tag"
             local bcs=""
             local idx=0
-            for src in core/core.ll core/fmt.ll core/arena.ll core/hash.ll core/rng.ll core/core_linux.ll "$core_arch" math/libm_f64.ll math/libm_f32.ll math/float_bits.ll math/interval.ll net/ipv4.ll net/tcp_linux.ll compress/deflate.ll json/json.ll fs/path.ll fs/fs_linux.ll fs/path_posix.ll cli/cli.ll cli/argv.ll test/test.ll tests/test_std.ll tests/test_math_compress.ll tests/test_linux.ll "$test_arch" $extra_srcs; do
+            for src in core/core.ll core/fmt.ll core/arena.ll core/hash.ll core/rng.ll core/core_linux.ll "$core_arch" math/libm_f64.ll math/libm_f32.ll math/float_bits.ll math/interval.ll net/ipv4.ll net/tcp_linux.ll compress/deflate.ll json/json.ll fs/path.ll fs/fs_linux.ll fs/path_posix.ll cli/cli.ll cli/argv.ll test/test.ll tests/test_std.ll tests/test_core_math.ll tests/test_math_compress.ll tests/test_linux.ll "$test_arch" $extra_srcs; do
               local bc="build/obj-$tag/${idx}_$(basename "$src" .ll).bc"
               clang -target "$triple" "$opt" -flto -fno-stack-protector -Wno-override-module -c "$src" -o "$bc"
               bcs="$bcs $bc"
@@ -306,7 +306,7 @@ jobs:
             mkdir -p "build/obj-$tag"
             local bcs=""
             local idx=0
-            for src in core/core.ll core/fmt.ll core/arena.ll core/hash.ll core/rng.ll core/core_macos.ll "$core_arch" math/libm_f64.ll math/libm_f32.ll math/float_bits.ll math/interval.ll net/ipv4.ll compress/deflate.ll json/json.ll fs/path.ll fs/fs_macos.ll fs/path_posix.ll cli/cli.ll cli/argv.ll test/test.ll tests/test_std.ll tests/test_math_compress.ll tests/test_macos.ll; do
+            for src in core/core.ll core/fmt.ll core/arena.ll core/hash.ll core/rng.ll core/core_macos.ll "$core_arch" math/libm_f64.ll math/libm_f32.ll math/float_bits.ll math/interval.ll net/ipv4.ll compress/deflate.ll json/json.ll fs/path.ll fs/fs_macos.ll fs/path_posix.ll cli/cli.ll cli/argv.ll test/test.ll tests/test_std.ll tests/test_core_math.ll tests/test_math_compress.ll tests/test_macos.ll; do
               local bc="build/obj-$tag/${idx}_$(basename "$src" .ll).bc"
               clang -target "$triple" "$opt" -flto -fno-stack-protector -Wno-override-module -c "$src" -o "$bc"
               bcs="$bcs $bc"

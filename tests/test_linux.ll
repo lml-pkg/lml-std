@@ -157,6 +157,7 @@ declare i64 @lml_linux_syscall6_by_id(i32, i64, i64, i64, i64, i64, i64)
 
 define dso_local void @test_std_platform_extra() nounwind {
 entry:
+  call void @linux_contract()
   %bad_id = call i64 @lml_linux_syscall6_by_id(i32 -1, i64 0, i64 0, i64 0, i64 0, i64 0, i64 0)
   %enosys = icmp eq i64 %bad_id, -38
   %id_rc = zext i1 %enosys to i32
@@ -202,4 +203,39 @@ entry:
   %rc = call i32 @std_test_run()
   call void @lml_exit(i32 %rc)
   unreachable
+}
+
+declare ptr @lml_arch_linux_triple()
+declare void @lml_cpu_relax()
+declare i32 @lml_os_argc()
+declare ptr @lml_os_argv()
+declare ptr @lml_os_envp()
+declare i32 @lml_str_find(ptr, ptr)
+declare i32 @lml_sys_o_directory()
+@t_linux = private unnamed_addr constant [25 x i8] c"linux/platform contracts\00"
+@suffix = private unnamed_addr constant [19 x i8] c"-unknown-linux-gnu\00"
+
+define internal void @linux_contract() nounwind {
+entry:
+  %triple = call ptr @lml_arch_linux_triple()
+  %index = call i32 @lml_str_find(ptr %triple, ptr @suffix)
+  %abi = icmp sgt i32 %index, 0
+  %count = call i32 @lml_os_argc()
+  %args = call ptr @lml_os_argv()
+  %env = call ptr @lml_os_envp()
+  %started = icmp sgt i32 %count, 0
+  %argv = icmp ne ptr %args, null
+  %envp = icmp ne ptr %env, null
+  %a = and i1 %started, %argv
+  %b = and i1 %envp, %abi
+  %startup = and i1 %a, %b
+  %flag = call i32 @lml_sys_o_directory()
+  %arm = icmp eq i32 %flag, 16384
+  %x64 = icmp eq i32 %flag, 65536
+  %known = or i1 %arm, %x64
+  call void @lml_cpu_relax()
+  %passed = and i1 %startup, %known
+  %result = zext i1 %passed to i32
+  call void @lml_test_record(ptr @t_linux, i32 %result)
+  ret void
 }

@@ -596,6 +596,7 @@ entry:
 
 define dso_local void @test_linux_arch_extra() nounwind {
 entry:
+  call void @thread_x64_contract()
   %th = alloca %struct.LmlThread, align 8
   %th_ext = alloca %struct.LmlThread, align 8
   %val = alloca i32, align 4
@@ -820,5 +821,25 @@ cleanup:
   call void @lml_test_record(ptr @t_thr_l1, i32 %l1_i)
   call void @test_linux_fs_h1()
   call void @test_linux_std1_regress()
+  ret void
+}
+
+declare void @lml_futex_wait(ptr, i32)
+declare i32 @lml_x64_gettid()
+@t_thread_x64 = private unnamed_addr constant [30 x i8] c"thread_x64/platform contracts\00"
+
+define internal void @thread_x64_contract() nounwind {
+entry:
+  %word = alloca i32, align 4
+  store atomic i32 1, ptr %word release, align 4
+  ; Mismatched expected value must return without a waker or a timeout.
+  call void @lml_futex_wait(ptr %word, i32 0)
+  %after = load atomic i32, ptr %word acquire, align 4
+  %unchanged = icmp eq i32 %after, 1
+  %tid = call i32 @lml_x64_gettid()
+  %positive = icmp sgt i32 %tid, 0
+  %passed = and i1 %unchanged, %positive
+  %result = zext i1 %passed to i32
+  call void @lml_test_record(ptr @t_thread_x64, i32 %result)
   ret void
 }

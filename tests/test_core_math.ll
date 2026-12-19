@@ -1,0 +1,486 @@
+; Core and math contracts shared by all platform test runners.
+
+%Buf = type { ptr, i32, i32 }
+%Buf64 = type { ptr, i64, i64 }
+@knots = private constant [5 x float] [float 0.0, float 0.25, float 0.25, float 0.75, float 1.0]
+@wide = private constant [2 x i16] [i16 65, i16 0]
+@blank = private constant [3 x i16] [i16 32, i16 9, i16 0]
+@ascii = private constant [2 x i8] c"A\00"
+@empty = private constant [1 x i8] zeroinitializer
+@json = private constant [4 x i8] c" \09\0A0"
+@decimal = private constant [26 x i8] c"18446744073709551615:1.12\00"
+
+@label_pcg = private unnamed_addr constant [53 x i8] c"core/PCG reference seed, jump and double consumption\00"
+
+@label_bytes = private unnamed_addr constant [32 x i8] c"core/hash width and signed zero\00"
+
+@label_format = private unnamed_addr constant [36 x i8] c"core/u64 max and fixed ties to even\00"
+
+@label_text = private unnamed_addr constant [53 x i8] c"core/byte order, bounds, wide trim and owned strings\00"
+
+@label_memory = private unnamed_addr constant [54 x i8] c"core/64-bit append, allocation and zero-length writes\00"
+
+@label_cursor = private unnamed_addr constant [43 x i8] c"json/skip whitespace on unterminated slice\00"
+
+@label_search = private unnamed_addr constant [47 x i8] c"math/rightmost duplicate and clamped intervals\00"
+
+@label_edges = private unnamed_addr constant [42 x i8] c"math/NaN, signed zero and clamped domains\00"
+
+@label_float32 = private unnamed_addr constant [36 x i8] c"math/float32 exact values and signs\00"
+
+@label_float64 = private unnamed_addr constant [36 x i8] c"math/float64 exact values and signs\00"
+
+@label_lanes = private unnamed_addr constant [47 x i8] c"math/frexp reconstruction and mixed SIMD lanes\00"
+
+declare double @lml_acos(double)
+declare float @lml_acosf(float)
+declare void @lml_advise_hugepage(ptr, i64)
+declare ptr @lml_alloc(i64)
+declare ptr @lml_arch_name()
+declare i8 @lml_ascii_lower(i8)
+declare i8 @lml_ascii_upper(i8)
+declare double @lml_asin(double)
+declare float @lml_asinf(float)
+declare double @lml_atan(double)
+declare float @lml_atanf(float)
+declare void @lml_buf64_free(ptr)
+declare void @lml_buf64_init(ptr)
+declare i32 @lml_buf64_push_bytes(ptr, ptr, i64)
+declare void @lml_buf_free(ptr)
+declare void @lml_buf_init(ptr)
+declare i32 @lml_buf_push_u8(ptr, i8)
+declare float @lml_cbrtf(float)
+declare double @lml_ceil(double)
+declare float @lml_ceilf(float)
+declare float @lml_coshf(float)
+declare double @lml_erf(double)
+declare float @lml_erff(float)
+declare double @lml_exp2(double)
+declare float @lml_exp2f(float)
+declare <4 x float> @lml_exp4f(<4 x float>)
+declare float @lml_expm1f(float)
+declare float @lml_fclamp(float, float, float)
+declare i32 @lml_find_interval_f32(i32, ptr, float)
+declare double @lml_floor(double)
+declare float @lml_floorf(float)
+declare float @lml_fmax(float, float)
+declare float @lml_fmin(float, float)
+declare double @lml_fmod(double, double)
+declare float @lml_fmodf(float, float)
+declare void @lml_fmt_f32_fixed(ptr, float, i32)
+declare void @lml_fmt_u64(ptr, i64)
+declare void @lml_free(ptr)
+declare float @lml_frexpf(float, ptr)
+declare i64 @lml_hash_f32(float, i64)
+declare i64 @lml_hash_u64(i64, i64)
+declare void @lml_json_init(ptr, ptr, i32)
+declare i32 @lml_json_peek_byte(ptr)
+declare void @lml_json_skip_ws(ptr)
+declare float @lml_ldexpf(float, i32)
+declare float @lml_log1pf(float)
+declare float @lml_log2f(float)
+declare i64 @lml_murmur_hash64a(ptr, i64, i64)
+declare float @lml_next_float_down(float)
+declare float @lml_next_float_up(float)
+declare float @lml_powf(float, float)
+declare double @lml_rint(double)
+declare void @lml_rng_advance(ptr, i64)
+declare void @lml_rng_set_sequence(ptr, i64, i64)
+declare double @lml_rng_uniform_f64(ptr)
+declare i32 @lml_rng_uniform_u32(ptr)
+declare float @lml_safe_acosf(float)
+declare float @lml_safe_asinf(float)
+declare float @lml_safe_sqrtf(float)
+declare void @lml_sincos(double, ptr, ptr)
+declare void @lml_sincos4f(<4 x float>, ptr, ptr)
+declare void @lml_sincosf(float, ptr, ptr)
+declare float @lml_sinhf(float)
+declare void @lml_stderr_write(ptr, i32)
+declare void @lml_stdout_write(ptr, i32)
+declare i32 @lml_str_cmp(ptr, ptr)
+declare i32 @lml_str_eq(ptr, ptr)
+declare i32 @lml_str_len(ptr)
+declare ptr @lml_strdup(ptr)
+declare i64 @lml_strnlen(ptr, i64)
+declare float @lml_tanhf(float)
+declare void @lml_test_print(ptr)
+declare void @lml_test_record(ptr, i32)
+declare double @lml_trunc(double)
+declare ptr @lml_utf16_to_utf8_alloc(ptr, ptr)
+declare i16 @lml_wch_upper_ascii(i16)
+declare i32 @lml_wstr_cmp(ptr, ptr)
+declare i32 @lml_wstr_eq(ptr, ptr)
+declare i32 @lml_wstr_is_blank(ptr)
+declare i32 @lml_wstr_len(ptr)
+declare void @lml_wstr_trim_inplace(ptr)
+
+define dso_local void @test_core_math() nounwind {
+entry:
+  %pcg = call i1 @check_pcg()
+  %rc_pcg = zext i1 %pcg to i32
+  call void @lml_test_record(ptr @label_pcg, i32 %rc_pcg)
+  %bytes = call i1 @check_bytes()
+  %rc_bytes = zext i1 %bytes to i32
+  call void @lml_test_record(ptr @label_bytes, i32 %rc_bytes)
+  %format = call i1 @check_format()
+  %rc_format = zext i1 %format to i32
+  call void @lml_test_record(ptr @label_format, i32 %rc_format)
+  %text = call i1 @check_text()
+  %rc_text = zext i1 %text to i32
+  call void @lml_test_record(ptr @label_text, i32 %rc_text)
+  %memory = call i1 @check_memory()
+  %rc_memory = zext i1 %memory to i32
+  call void @lml_test_record(ptr @label_memory, i32 %rc_memory)
+  %cursor = call i1 @check_cursor()
+  %rc_cursor = zext i1 %cursor to i32
+  call void @lml_test_record(ptr @label_cursor, i32 %rc_cursor)
+  %search = call i1 @check_search()
+  %rc_search = zext i1 %search to i32
+  call void @lml_test_record(ptr @label_search, i32 %rc_search)
+  %edges = call i1 @check_edges()
+  %rc_edges = zext i1 %edges to i32
+  call void @lml_test_record(ptr @label_edges, i32 %rc_edges)
+  %float32 = call i1 @check_float32()
+  %rc_float32 = zext i1 %float32 to i32
+  call void @lml_test_record(ptr @label_float32, i32 %rc_float32)
+  %float64 = call i1 @check_float64()
+  %rc_float64 = zext i1 %float64 to i32
+  call void @lml_test_record(ptr @label_float64, i32 %rc_float64)
+  %lanes = call i1 @check_lanes()
+  %rc_lanes = zext i1 %lanes to i32
+  call void @lml_test_record(ptr @label_lanes, i32 %rc_lanes)
+  ret void
+}
+
+define internal i1 @check_pcg() nounwind {
+entry:
+  %a = alloca [2 x i64], align 8
+  %b = alloca [2 x i64], align 8
+  ; PCG32 reference vector: initstate 42, initseq 54.
+  call void @lml_rng_set_sequence(ptr %a, i64 54, i64 42)
+  call void @lml_rng_set_sequence(ptr %b, i64 54, i64 42)
+  %first = call i32 @lml_rng_uniform_u32(ptr %a)
+  %reference = icmp eq i32 %first, 2707161783
+  br label %walk
+walk:
+  %n = phi i32 [ 1, %entry ], [ %next, %walk ]
+  %draw = call i32 @lml_rng_uniform_u32(ptr %a)
+  %next = add i32 %n, 1
+  %more = icmp ult i32 %next, 257
+  br i1 %more, label %walk, label %compare
+compare:
+  call void @lml_rng_advance(ptr %b, i64 257)
+  %lo = call i32 @lml_rng_uniform_u32(ptr %a)
+  %hi = call i32 @lml_rng_uniform_u32(ptr %a)
+  %l = zext i32 %lo to i64
+  %h = zext i32 %hi to i64
+  %low = lshr i64 %l, 11
+  %high = shl i64 %h, 21
+  %bits = add i64 %low, %high
+  %f = uitofp i64 %bits to double
+  %expected = fdiv double %f, 9007199254740992.0
+  %actual = call double @lml_rng_uniform_f64(ptr %b)
+  %same = fcmp oeq double %actual, %expected
+  %d1 = call i32 @lml_rng_uniform_u32(ptr %a)
+  %d2 = call i32 @lml_rng_uniform_u32(ptr %b)
+  %aligned = icmp eq i32 %d1, %d2
+  %pass1 = and i1 %aligned, %same
+  %pass2 = and i1 %pass1, %reference
+  ret i1 %pass2
+}
+
+define internal i1 @check_bytes() nounwind {
+entry:
+  %slot = alloca i64, align 8
+  store i64 4294967297, ptr %slot, align 8
+  %raw = call i64 @lml_murmur_hash64a(ptr %slot, i64 8, i64 19)
+  %hash = call i64 @lml_hash_u64(i64 4294967297, i64 19)
+  %width = icmp eq i64 %raw, %hash
+  %lhs = call i64 @lml_hash_f32(float -0.0, i64 7)
+  %rhs = call i64 @lml_hash_f32(float 0.0, i64 7)
+  %zero = icmp eq i64 %lhs, %rhs
+  %both = and i1 %width, %zero
+  ret i1 %both
+}
+
+define internal i1 @check_format() nounwind {
+entry:
+  %b = alloca %Buf, align 8
+  call void @lml_buf_init(ptr %b)
+  call void @lml_fmt_u64(ptr %b, i64 -1)
+  %ok = call i32 @lml_buf_push_u8(ptr %b, i8 58)
+  call void @lml_fmt_f32_fixed(ptr %b, float 1.125, i32 2)
+  %data = load ptr, ptr %b, align 8
+  %same = call i32 @lml_str_eq(ptr %data, ptr @decimal)
+  call void @lml_buf_free(ptr %b)
+  %success = and i32 %ok, %same
+  %pass = icmp eq i32 %success, 1
+  ret i1 %pass
+}
+
+define internal i1 @check_text() nounwind {
+entry:
+  %w = alloca [4 x i16], align 2
+  %len = alloca i32, align 4
+  store [4 x i16] [i16 32, i16 65, i16 9, i16 0], ptr %w, align 2
+  call void @lml_wstr_trim_inplace(ptr %w)
+  %n = call i32 @lml_wstr_len(ptr %w)
+  %size = icmp eq i32 %n, 1
+  %we = call i32 @lml_wstr_eq(ptr %w, ptr @wide)
+  %equal = icmp eq i32 %we, 1
+  %cmp = call i32 @lml_wstr_cmp(ptr @wide, ptr @blank)
+  %order = icmp sgt i32 %cmp, 0
+  %blank = call i32 @lml_wstr_is_blank(ptr @blank)
+  %ws = icmp eq i32 %blank, 1
+  %wc = call i16 @lml_wch_upper_ascii(i16 97)
+  %upper = icmp eq i16 %wc, 65
+  %lc = call i8 @lml_ascii_lower(i8 65)
+  %uc = call i8 @lml_ascii_upper(i8 %lc)
+  %case = icmp eq i8 %uc, 65
+  %short = call i64 @lml_strnlen(ptr @decimal, i64 2)
+  %limit = icmp eq i64 %short, 2
+  %lt = call i32 @lml_str_cmp(ptr @empty, ptr @ascii)
+  %before = icmp slt i32 %lt, 0
+  %dup = call ptr @lml_strdup(ptr @ascii)
+  %str = call ptr @lml_utf16_to_utf8_alloc(ptr %w, ptr %len)
+  %distinct = icmp ne ptr %dup, @ascii
+  %ascii = call i32 @lml_str_eq(ptr %str, ptr @ascii)
+  %check = call i32 @lml_str_eq(ptr %dup, ptr @ascii)
+  %matches = and i32 %check, %ascii
+  %utf = icmp eq i32 %matches, 1
+  call void @lml_free(ptr %dup)
+  call void @lml_free(ptr %str)
+  %pass1 = and i1 %size, %equal
+  %pass2 = and i1 %pass1, %order
+  %pass3 = and i1 %pass2, %ws
+  %pass4 = and i1 %pass3, %upper
+  %pass5 = and i1 %pass4, %case
+  %pass6 = and i1 %pass5, %limit
+  %pass7 = and i1 %pass6, %before
+  %pass8 = and i1 %pass7, %distinct
+  %pass9 = and i1 %pass8, %utf
+  ret i1 %pass9
+}
+
+define internal i1 @check_memory() nounwind {
+entry:
+  %b = alloca %Buf64, align 8
+  call void @lml_buf64_init(ptr %b)
+  %ok = call i32 @lml_buf64_push_bytes(ptr %b, ptr @ascii, i64 1)
+  %data = load ptr, ptr %b, align 8
+  %same = call i32 @lml_str_eq(ptr %data, ptr @ascii)
+  call void @lml_buf64_free(ptr %b)
+  %buf = and i32 %ok, %same
+  %bytes = icmp eq i32 %buf, 1
+  %mem = call ptr @lml_alloc(i64 32)
+  %allocated = icmp ne ptr %mem, null
+  call void @lml_advise_hugepage(ptr %mem, i64 32)
+  call void @lml_free(ptr %mem)
+  %arch = call ptr @lml_arch_name()
+  %n = call i32 @lml_str_len(ptr %arch)
+  %named = icmp sgt i32 %n, 0
+  call void @lml_stdout_write(ptr @ascii, i32 0)
+  call void @lml_stderr_write(ptr @ascii, i32 0)
+  call void @lml_test_print(ptr @empty)
+  %pass1 = and i1 %bytes, %allocated
+  %pass2 = and i1 %pass1, %named
+  ret i1 %pass2
+}
+
+define internal i1 @check_cursor() nounwind {
+entry:
+  %j = alloca {ptr, i32, i32}, align 8
+  call void @lml_json_init(ptr %j, ptr @json, i32 4)
+  call void @lml_json_skip_ws(ptr %j)
+  %v = call i32 @lml_json_peek_byte(ptr %j)
+  %ok = icmp eq i32 %v, 48
+  ret i1 %ok
+}
+
+define internal i1 @check_search() nounwind {
+entry:
+  %a = call i32 @lml_find_interval_f32(i32 5, ptr @knots, float 0.25)
+  %b = call i32 @lml_find_interval_f32(i32 5, ptr @knots, float -1.0)
+  %c = call i32 @lml_find_interval_f32(i32 5, ptr @knots, float 1.0)
+  %d = call i32 @lml_find_interval_f32(i32 1, ptr null, float 0.0)
+  %dup = icmp eq i32 %a, 2
+  %low = icmp eq i32 %b, 0
+  %high = icmp eq i32 %c, 3
+  %bad = icmp eq i32 %d, 0
+  %pass1 = and i1 %dup, %low
+  %pass2 = and i1 %pass1, %high
+  %pass3 = and i1 %pass2, %bad
+  ret i1 %pass3
+}
+
+define internal i1 @check_edges() nounwind {
+entry:
+  %min = call float @lml_fmin(float 0.0, float -0.0)
+  %max = call float @lml_fmax(float +qnan, float 3.0)
+  %v = call float @lml_fclamp(float 10.0, float 0.0, float 2.0)
+  %bits = bitcast float %min to i32
+  %negative = icmp eq i32 %bits, -2147483648
+  %number = fcmp oeq float %max, 3.0
+  %sat = fcmp oeq float %v, 2.0
+  %sqrt = call float @lml_safe_sqrtf(float -1.0)
+  %nan = call float @lml_safe_sqrtf(float +qnan)
+  %domain = fcmp oeq float %sqrt, 0.0
+  %propagate = fcmp uno float %nan, %nan
+  %cos = call float @lml_safe_acosf(float 2.0)
+  %sin = call float @lml_safe_asinf(float -2.0)
+  %hi = fcmp oeq float %cos, 0.0
+  %lo = fcmp oeq float %sin, 0xBFF921FB60000000
+  %up = call float @lml_next_float_up(float -0.0)
+  %down = call float @lml_next_float_down(float 0.0)
+  %u = bitcast float %up to i32
+  %d = bitcast float %down to i32
+  %positive = icmp eq i32 %u, 1
+  %tiny = icmp eq i32 %d, -2147483647
+  %pass1 = and i1 %negative, %number
+  %pass2 = and i1 %pass1, %sat
+  %pass3 = and i1 %pass2, %domain
+  %pass4 = and i1 %pass3, %propagate
+  %pass5 = and i1 %pass4, %hi
+  %pass6 = and i1 %pass5, %lo
+  %pass7 = and i1 %pass6, %positive
+  %pass8 = and i1 %pass7, %tiny
+  ret i1 %pass8
+}
+
+define internal i1 @check_float32() nounwind {
+entry:
+  %sn = alloca float, align 8
+  %cs = alloca float, align 8
+  call void @lml_sincosf(float 0.0, ptr %sn, ptr %cs)
+  %sin = load float, ptr %sn, align 8
+  %cos = load float, ptr %cs, align 8
+  %s0 = fcmp oeq float %sin, 0.0
+  %c1 = fcmp oeq float %cos, 1.0
+  %floorf = call float @lml_floorf(float -1.25)
+  %floorf_ok = fcmp oeq float %floorf, -2.0
+  %ceilf = call float @lml_ceilf(float -1.25)
+  %ceilf_ok = fcmp oeq float %ceilf, -1.0
+  %acosf = call float @lml_acosf(float 1.0)
+  %acosf_ok = fcmp oeq float %acosf, 0.0
+  %asinf = call float @lml_asinf(float 0.0)
+  %asinf_ok = fcmp oeq float %asinf, 0.0
+  %atanf = call float @lml_atanf(float 0.0)
+  %atanf_ok = fcmp oeq float %atanf, 0.0
+  %coshf = call float @lml_coshf(float 0.0)
+  %coshf_ok = fcmp oeq float %coshf, 1.0
+  %sinhf = call float @lml_sinhf(float 0.0)
+  %sinhf_ok = fcmp oeq float %sinhf, 0.0
+  %tanhf = call float @lml_tanhf(float 0.0)
+  %tanhf_ok = fcmp oeq float %tanhf, 0.0
+  %erff = call float @lml_erff(float +inf)
+  %erff_ok = fcmp oeq float %erff, 1.0
+  %exp2f = call float @lml_exp2f(float 3.0)
+  %exp2f_ok = fcmp oeq float %exp2f, 8.0
+  %expm1f = call float @lml_expm1f(float 0.0)
+  %expm1f_ok = fcmp oeq float %expm1f, 0.0
+  %log2f = call float @lml_log2f(float 8.0)
+  %log2f_ok = fcmp oeq float %log2f, 3.0
+  %log1pf = call float @lml_log1pf(float 0.0)
+  %log1pf_ok = fcmp oeq float %log1pf, 0.0
+  %powf = call float @lml_powf(float -2.0, float 3.0)
+  %powf_ok = fcmp oeq float %powf, -8.0
+  %cbrtf = call float @lml_cbrtf(float -8.0)
+  %cbrtf_ok = fcmp oeq float %cbrtf, -2.0
+  %fmodf = call float @lml_fmodf(float -5.5, float 2.0)
+  %fmodf_ok = fcmp oeq float %fmodf, -1.5
+  %ldexpf = call float @lml_ldexpf(float 0.75, i32 3)
+  %ldexpf_ok = fcmp oeq float %ldexpf, 6.0
+  %pass1 = and i1 %s0, %c1
+  %pass2 = and i1 %pass1, %floorf_ok
+  %pass3 = and i1 %pass2, %ceilf_ok
+  %pass4 = and i1 %pass3, %acosf_ok
+  %pass5 = and i1 %pass4, %asinf_ok
+  %pass6 = and i1 %pass5, %atanf_ok
+  %pass7 = and i1 %pass6, %coshf_ok
+  %pass8 = and i1 %pass7, %sinhf_ok
+  %pass9 = and i1 %pass8, %tanhf_ok
+  %pass10 = and i1 %pass9, %erff_ok
+  %pass11 = and i1 %pass10, %exp2f_ok
+  %pass12 = and i1 %pass11, %expm1f_ok
+  %pass13 = and i1 %pass12, %log2f_ok
+  %pass14 = and i1 %pass13, %log1pf_ok
+  %pass15 = and i1 %pass14, %powf_ok
+  %pass16 = and i1 %pass15, %cbrtf_ok
+  %pass17 = and i1 %pass16, %fmodf_ok
+  %pass18 = and i1 %pass17, %ldexpf_ok
+  ret i1 %pass18
+}
+
+define internal i1 @check_float64() nounwind {
+entry:
+  %sn = alloca double, align 8
+  %cs = alloca double, align 8
+  call void @lml_sincos(double 0.0, ptr %sn, ptr %cs)
+  %sin = load double, ptr %sn, align 8
+  %cos = load double, ptr %cs, align 8
+  %s0 = fcmp oeq double %sin, 0.0
+  %c1 = fcmp oeq double %cos, 1.0
+  %floor = call double @lml_floor(double -1.25)
+  %floor_ok = fcmp oeq double %floor, -2.0
+  %ceil = call double @lml_ceil(double -1.25)
+  %ceil_ok = fcmp oeq double %ceil, -1.0
+  %trunc = call double @lml_trunc(double -1.75)
+  %trunc_ok = fcmp oeq double %trunc, -1.0
+  %rint = call double @lml_rint(double 2.5)
+  %rint_ok = fcmp oeq double %rint, 2.0
+  %exp2 = call double @lml_exp2(double 4.0)
+  %exp2_ok = fcmp oeq double %exp2, 16.0
+  %asin = call double @lml_asin(double 0.0)
+  %asin_ok = fcmp oeq double %asin, 0.0
+  %acos = call double @lml_acos(double 1.0)
+  %acos_ok = fcmp oeq double %acos, 0.0
+  %atan = call double @lml_atan(double 0.0)
+  %atan_ok = fcmp oeq double %atan, 0.0
+  %erf = call double @lml_erf(double +inf)
+  %erf_ok = fcmp oeq double %erf, 1.0
+  %fmod = call double @lml_fmod(double -5.5, double 2.0)
+  %fmod_ok = fcmp oeq double %fmod, -1.5
+  %pass1 = and i1 %s0, %c1
+  %pass2 = and i1 %pass1, %floor_ok
+  %pass3 = and i1 %pass2, %ceil_ok
+  %pass4 = and i1 %pass3, %trunc_ok
+  %pass5 = and i1 %pass4, %rint_ok
+  %pass6 = and i1 %pass5, %exp2_ok
+  %pass7 = and i1 %pass6, %asin_ok
+  %pass8 = and i1 %pass7, %acos_ok
+  %pass9 = and i1 %pass8, %atan_ok
+  %pass10 = and i1 %pass9, %erf_ok
+  %pass11 = and i1 %pass10, %fmod_ok
+  ret i1 %pass11
+}
+
+define internal i1 @check_lanes() nounwind {
+entry:
+  %s = alloca <4 x float>, align 16
+  %c = alloca <4 x float>, align 16
+  %e = alloca i32, align 4
+  %m = call float @lml_frexpf(float -6.0, ptr %e)
+  %exponent = load i32, ptr %e, align 4
+  %exp_ok = icmp eq i32 %exponent, 3
+  %mantissa = fcmp oeq float %m, -0.75
+  %a = call <4 x float> @lml_exp4f(<4 x float> <float 0.0, float 1.0, float -inf, float +inf>)
+  %correct = fcmp oeq <4 x float> %a, <float 1.0, float 0x4005BF0A80000000, float 0.0, float +inf>
+  %mask = bitcast <4 x i1> %correct to i4
+  %all = icmp eq i4 %mask, -1
+  call void @lml_sincos4f(<4 x float> <float 0.0, float 0.5, float -0.5, float 0.0>, ptr %s, ptr %c)
+  %sv = load <4 x float>, ptr %s, align 16
+  %cv = load <4 x float>, ptr %c, align 16
+  %s1 = extractelement <4 x float> %sv, i32 1
+  %s2 = extractelement <4 x float> %sv, i32 2
+  %c0 = extractelement <4 x float> %cv, i32 0
+  %sum = fadd float %s1, %s2
+  %odd = fcmp oeq float %sum, 0.0
+  %nonzero = fcmp ogt float %s1, 0.375
+  %one = fcmp oeq float %c0, 1.0
+  %pass1 = and i1 %exp_ok, %mantissa
+  %pass2 = and i1 %pass1, %all
+  %pass3 = and i1 %pass2, %odd
+  %pass4 = and i1 %pass3, %nonzero
+  %pass5 = and i1 %pass4, %one
+  ret i1 %pass5
+}
