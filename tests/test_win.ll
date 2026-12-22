@@ -52,9 +52,17 @@ declare void @lml_http_session_close(ptr)
 @s_rel_sub = private unnamed_addr constant [5 x i8] c"a/b\00\00", align 1
 @s_rel_a = private unnamed_addr constant [2 x i8] c"a\00", align 1
 
+declare void @test_thread_common()
+declare void @lml_win_save_startup(i32, ptr)
+declare i32 @lml_os_argc()
+declare ptr @lml_os_argv()
+declare i64 @lml_tcp_connect_ipv4(i32, i32, i32)
+declare i32 @lml_tcp_send_all(i64, ptr, i64)
+
 define dso_local void @test_std_platform_extra() nounwind {
 entry:
   call void @win_contract()
+  call void @test_thread_common()
   %sess = alloca %struct.LmlHttpSession, align 8
   %wout = alloca [4 x i16], align 2
 
@@ -147,6 +155,7 @@ finish:
 define dso_local void @mainCRTStartup() nounwind {
 entry:
   %cp = call i32 @SetConsoleOutputCP(i32 65001)
+  call void @lml_win_save_startup(i32 0, ptr null)
   %rc = call i32 @std_test_run()
   call void @lml_exit(i32 %rc)
   unreachable
@@ -161,7 +170,19 @@ define internal void @win_contract() nounwind {
 entry:
   %triple = call ptr @lml_arch_win_triple()
   %index = call i32 @lml_str_find(ptr %triple, ptr @suffix)
-  %passed = icmp sgt i32 %index, 0
+  %ac = call i32 @lml_os_argc()
+  %av = call ptr @lml_os_argv()
+  %bad_tcp = call i64 @lml_tcp_connect_ipv4(i32 0, i32 0, i32 1)
+  %bad_send = call i32 @lml_tcp_send_all(i64 -1, ptr null, i64 -1)
+  %c1 = icmp sgt i32 %index, 0
+  %c2 = icmp eq i32 %ac, 0
+  %c3 = icmp eq ptr %av, null
+  %c4 = icmp eq i64 %bad_tcp, -1
+  %c5 = icmp eq i32 %bad_send, 0
+  %a0 = and i1 %c1, %c2
+  %a1 = and i1 %c3, %c4
+  %a2 = and i1 %a0, %a1
+  %passed = and i1 %a2, %c5
   %result = zext i1 %passed to i32
   call void @lml_test_record(ptr @t_win, i32 %result)
   ret void

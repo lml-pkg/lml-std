@@ -13,8 +13,10 @@ declare void @lml_futex_wait(ptr %addr, i32 %expected)
 
 Wait on an aligned i32 while it matches expected. Recheck the condition after every return.
 
-- [Implementation](../../thread/thread_linux.ll#L139): linux-x86_64
-- [Direct test](../../tests/test_thread_x64.ll#L836)
+- [Implementation](../../thread/thread_linux.ll#L139): linux-aarch64, linux-x86_64
+- [Implementation](../../thread/thread_macos.ll#L156): macos-aarch64
+- [Implementation](../../thread/thread_win.ll#L151): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_thread_common.ll#L323)
 
 ## lml_futex_wake
 
@@ -24,8 +26,10 @@ declare void @lml_futex_wake(ptr %addr, i32 %count)
 
 Wake up to count waiters on an aligned futex word. Publish the condition separately with atomic ordering.
 
-- [Implementation](../../thread/thread_linux.ll#L149): linux-x86_64
-- [Direct test](../../tests/test_thread_x64.ll#L82)
+- [Implementation](../../thread/thread_linux.ll#L149): linux-aarch64, linux-x86_64
+- [Implementation](../../thread/thread_macos.ll#L181): macos-aarch64
+- [Implementation](../../thread/thread_win.ll#L176): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_thread_common.ll#L43)
 
 ## lml_parallel_cleanup
 
@@ -35,8 +39,8 @@ declare void @lml_parallel_cleanup()
 
 Stop shared workers. Call only after jobs finish and before releasing worker resources.
 
-- [Implementation](../../thread/thread_pool.ll#L266): linux-x86_64
-- [Direct test](../../tests/test_thread_x64.ll#L240)
+- [Implementation](../../thread/thread_pool.ll#L303): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_thread_common.ll#L180)
 
 ## lml_parallel_for
 
@@ -46,8 +50,8 @@ declare void @lml_parallel_for(i64 %start, i64 %end, i64 %chunk_req, ptr %fn, pt
 
 Divide [start,end) into callback ranges; keep context alive until completion. Scheduling order is unspecified.
 
-- [Implementation](../../thread/thread_pool.ll#L326): linux-x86_64
-- [Direct test](../../tests/test_thread_x64.ll#L297)
+- [Implementation](../../thread/thread_pool.ll#L366): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_thread_common.ll#L188)
 
 ## lml_parallel_for_2d
 
@@ -57,8 +61,8 @@ declare void @lml_parallel_for_2d(i32 %x0, i32 %y0, i32 %x1, i32 %y1, ptr %fn, p
 
 Dispatch the half-open rectangle to workers. Synchronize shared outputs and keep the context live until return.
 
-- [Implementation](../../thread/thread_pool.ll#L449): linux-x86_64
-- [Direct test](../../tests/test_thread_x64.ll#L685)
+- [Implementation](../../thread/thread_pool.ll#L489): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_thread_common.ll#L377)
 
 ## lml_parallel_init
 
@@ -68,8 +72,8 @@ declare void @lml_parallel_init(i32 %nthreads_req)
 
 Set up the shared worker pool before concurrent work. Request a count including the calling thread; clean up after use.
 
-- [Implementation](../../thread/thread_pool.ll#L204): linux-x86_64
-- [Direct test](../../tests/test_thread_x64.ll#L254)
+- [Implementation](../../thread/thread_pool.ll#L222): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_thread_common.ll#L181)
 
 ## lml_parallel_num_threads
 
@@ -79,8 +83,8 @@ declare i32 @lml_parallel_num_threads()
 
 Return the configured thread count including the caller, not the maximum OS CPU count.
 
-- [Implementation](../../thread/thread_pool.ll#L313): linux-x86_64
-- [Direct test](../../tests/test_thread_x64.ll#L255)
+- [Implementation](../../thread/thread_pool.ll#L353): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_thread_common.ll#L285)
 
 ## lml_thread_affinity_cpu_count
 
@@ -90,8 +94,24 @@ declare i32 @lml_thread_affinity_cpu_count()
 
 Return the available logical CPU count for this thread, not the number of physical cores.
 
-- [Implementation](../../thread/thread_linux.ll#L81): linux-x86_64
-- [Direct test](../../tests/test_thread_x64.ll#L624)
+- [Implementation](../../thread/thread_linux.ll#L81): linux-aarch64, linux-x86_64
+- [Implementation](../../thread/thread_macos.ll#L96): macos-aarch64
+- [Implementation](../../thread/thread_win.ll#L107): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_thread_common.ll#L333)
+
+## lml_thread_current_id
+
+```llvm
+declare i64 @lml_thread_current_id()
+```
+
+Return the calling thread's OS thread identifier as an i64, not a pool worker index.
+
+- [Implementation](../../thread/thread_linux_arm64.ll#L32): linux-aarch64
+- [Implementation](../../thread/thread_linux_x64.ll#L50): linux-x86_64
+- [Implementation](../../thread/thread_macos.ll#L116): macos-aarch64
+- [Implementation](../../thread/thread_win.ll#L134): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_thread_common.ll#L326)
 
 ## lml_thread_join
 
@@ -101,8 +121,10 @@ declare void @lml_thread_join(ptr %handle)
 
 Wait for a spawned thread and reclaim its stack. Join once, never from the target thread itself.
 
-- [Implementation](../../thread/thread_linux.ll#L222): linux-x86_64
-- [Direct test](../../tests/test_thread_x64.ll#L553)
+- [Implementation](../../thread/thread_linux.ll#L222): linux-aarch64, linux-x86_64
+- [Implementation](../../thread/thread_macos.ll#L269): macos-aarch64
+- [Implementation](../../thread/thread_win.ll#L255): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_thread_common.ll#L363)
 
 ## lml_thread_spawn
 
@@ -112,8 +134,10 @@ declare i32 @lml_thread_spawn(ptr %out_thread, ptr %fn_ptr, ptr %arg_ptr, i64 %s
 
 Start a callback on a separate stack. Keep the output handle and argument alive through join; stack size is bytes.
 
-- [Implementation](../../thread/thread_linux.ll#L163): linux-x86_64
-- [Direct test](../../tests/test_thread_x64.ll#L552)
+- [Implementation](../../thread/thread_linux.ll#L163): linux-aarch64, linux-x86_64
+- [Implementation](../../thread/thread_macos.ll#L211): macos-aarch64
+- [Implementation](../../thread/thread_win.ll#L206): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_thread_common.ll#L349)
 
 ## lml_thread_yield
 
@@ -123,8 +147,10 @@ declare void @lml_thread_yield()
 
 Yield to the scheduler. No memory ordering or fairness guarantee.
 
-- [Implementation](../../thread/thread_linux.ll#L132): linux-x86_64
-- [Direct test](../../tests/test_thread_x64.ll#L192)
+- [Implementation](../../thread/thread_linux.ll#L132): linux-aarch64, linux-x86_64
+- [Implementation](../../thread/thread_macos.ll#L109): macos-aarch64
+- [Implementation](../../thread/thread_win.ll#L127): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_thread_common.ll#L130)
 
 ## lml_time_monotonic_ns
 
@@ -134,8 +160,10 @@ declare i64 @lml_time_monotonic_ns()
 
 Read the monotonic clock in nanoseconds, not a calendar or Unix timestamp.
 
-- [Implementation](../../thread/thread_linux.ll#L19): linux-x86_64
-- [Direct test](../../tests/test_thread_x64.ll#L185)
+- [Implementation](../../thread/thread_linux.ll#L19): linux-aarch64, linux-x86_64
+- [Implementation](../../thread/thread_macos.ll#L36): macos-aarch64
+- [Implementation](../../thread/thread_win.ll#L50): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_thread_common.ll#L123)
 
 ## lml_time_monotonic_sec
 
@@ -145,8 +173,10 @@ declare double @lml_time_monotonic_sec()
 
 Read the monotonic clock in fractional seconds. Use differences, not absolute dates.
 
-- [Implementation](../../thread/thread_linux.ll#L37): linux-x86_64
-- [Direct test](../../tests/test_thread_x64.ll#L628)
+- [Implementation](../../thread/thread_linux.ll#L37): linux-aarch64, linux-x86_64
+- [Implementation](../../thread/thread_macos.ll#L53): macos-aarch64
+- [Implementation](../../thread/thread_win.ll#L67): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_thread_common.ll#L337)
 
 ## lml_time_sleep_ns
 
@@ -156,8 +186,10 @@ declare void @lml_time_sleep_ns(i64 %ns)
 
 Request a relative delay in nanoseconds. Scheduling can extend the elapsed time.
 
-- [Implementation](../../thread/thread_linux.ll#L46): linux-x86_64
-- [Direct test](../../tests/test_thread_x64.ll#L626)
+- [Implementation](../../thread/thread_linux.ll#L46): linux-aarch64, linux-x86_64
+- [Implementation](../../thread/thread_macos.ll#L62): macos-aarch64
+- [Implementation](../../thread/thread_win.ll#L76): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_thread_common.ll#L335)
 
 ## lml_x64_gettid
 
@@ -167,5 +199,5 @@ declare i32 @lml_x64_gettid()
 
 Return the kernel thread ID, not a process handle or worker index.
 
-- [Implementation](../../thread/thread_linux_x64.ll#L33): linux-x86_64
+- [Implementation](../../thread/thread_linux_x64.ll#L35): linux-x86_64
 - [Direct test](../../tests/test_thread_x64.ll#L839)

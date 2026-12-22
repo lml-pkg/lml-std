@@ -15,7 +15,7 @@ Best-effort large-page hint for a live region. Does not transfer ownership or pr
 
 - [Implementation](../../core/core_linux.ll#L542): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L154): macos-aarch64
-- [Implementation](../../core/core_win.ll#L136): windows-aarch64, windows-x86_64
+- [Implementation](../../core/core_win.ll#L162): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_core_math.ll#L323)
 
 ## lml_alloc
@@ -76,7 +76,7 @@ declare ptr @lml_arch_macos_triple()
 Borrow this backend’s static target triple. Do not free it or assume that it describes a cross-compilation target.
 
 - [Implementation](../../core/core_macos_arm64.ll#L18): macos-aarch64
-- [Direct test](../../tests/test_macos.ll#L86)
+- [Direct test](../../tests/test_macos.ll#L91)
 
 ## lml_arch_name
 
@@ -103,7 +103,7 @@ Borrow this backend’s static target triple. Do not free it or assume that it d
 
 - [Implementation](../../core/core_win_arm64.ll#L36): windows-aarch64
 - [Implementation](../../core/core_win_x64.ll#L36): windows-x86_64
-- [Direct test](../../tests/test_win.ll#L162)
+- [Direct test](../../tests/test_win.ll#L171)
 
 ## lml_arena_alloc
 
@@ -357,6 +357,9 @@ Issue a spin-loop hint. Not a memory barrier, mutex or scheduling guarantee.
 
 - [Implementation](../../core/core_linux_arm64.ll#L45): linux-aarch64
 - [Implementation](../../core/core_linux_x64.ll#L45): linux-x86_64
+- [Implementation](../../core/core_macos_arm64.ll#L24): macos-aarch64
+- [Implementation](../../core/core_win_arm64.ll#L42): windows-aarch64
+- [Implementation](../../core/core_win_x64.ll#L42): windows-x86_64
 - [Direct test](../../tests/test_linux.ll#L236)
 
 ## lml_dclamp
@@ -663,8 +666,8 @@ declare i32 @lml_macos_fstat(i32 %fd, ptr %st64)
 
 Query descriptor metadata into native Darwin stat storage. Return 0 on success, without closing the descriptor.
 
-- [Implementation](../../core/core_macos_arm64.ll#L32): macos-aarch64
-- [Direct test](../../tests/test_macos.ll#L105)
+- [Implementation](../../core/core_macos_arm64.ll#L39): macos-aarch64
+- [Direct test](../../tests/test_macos.ll#L116)
 
 ## lml_macos_opendir
 
@@ -674,8 +677,8 @@ declare ptr @lml_macos_opendir(ptr %path)
 
 Open a Darwin directory stream. On success call closedir after enumeration; null means failure.
 
-- [Implementation](../../core/core_macos_arm64.ll#L40): macos-aarch64
-- [Direct test](../../tests/test_macos.ll#L100)
+- [Implementation](../../core/core_macos_arm64.ll#L47): macos-aarch64
+- [Direct test](../../tests/test_macos.ll#L111)
 
 ## lml_macos_readdir
 
@@ -685,8 +688,8 @@ declare ptr @lml_macos_readdir(ptr %dirp)
 
 Borrow the next directory entry until the next read or close; null signals end or error.
 
-- [Implementation](../../core/core_macos_arm64.ll#L47): macos-aarch64
-- [Direct test](../../tests/test_macos.ll#L107)
+- [Implementation](../../core/core_macos_arm64.ll#L54): macos-aarch64
+- [Direct test](../../tests/test_macos.ll#L118)
 
 ## lml_macos_save_startup
 
@@ -697,7 +700,7 @@ declare void @lml_macos_save_startup(i32 %argc, ptr %argv, ptr %envp)
 Record startup arguments and environment before use. Keep the original storage alive for the process; do not race readers.
 
 - [Implementation](../../core/core_macos.ll#L19): macos-aarch64
-- [Direct test](../../tests/test_macos.ll#L45)
+- [Direct test](../../tests/test_macos.ll#L50)
 
 ## lml_macos_stat
 
@@ -707,8 +710,8 @@ declare i32 @lml_macos_stat(ptr %path, ptr %st64)
 
 Query path metadata using the Darwin stat ABI. Supply writable native storage and check for return 0.
 
-- [Implementation](../../core/core_macos_arm64.ll#L25): macos-aarch64
-- [Direct test](../../tests/test_macos.ll#L98)
+- [Implementation](../../core/core_macos_arm64.ll#L32): macos-aarch64
+- [Direct test](../../tests/test_macos.ll#L109)
 
 ## lml_mix_bits
 
@@ -742,6 +745,7 @@ Return the saved process argument count. Initialize startup state first.
 
 - [Implementation](../../core/core_linux.ll#L33): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L28): macos-aarch64
+- [Implementation](../../core/core_win.ll#L147): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_linux.ll#L223)
 
 ## lml_os_argv
@@ -754,6 +758,7 @@ Borrow the saved process argument vector, valid for the startup storage lifetime
 
 - [Implementation](../../core/core_linux.ll#L40): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L35): macos-aarch64
+- [Implementation](../../core/core_win.ll#L154): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_linux.ll#L224)
 
 ## lml_os_envp
@@ -1170,6 +1175,17 @@ Uppercase a single ASCII letter stored in i16. Non-ASCII code units are unchange
 
 - [Implementation](../../core/core.ll#L1569): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_core_math.ll#L281)
+
+## lml_win_save_startup
+
+```llvm
+declare void @lml_win_save_startup(i32 %argc, ptr %argv)
+```
+
+Record startup arguments before use. Keep the original storage alive for the process; do not race readers.
+
+- [Implementation](../../core/core_win.ll#L139): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_win.ll#L158)
 
 ## lml_wstr_append
 

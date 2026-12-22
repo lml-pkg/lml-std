@@ -28,6 +28,8 @@ module asm "  ud2"
 module asm "1:"
 module asm "  ret"
 
+declare i64 @lml_x64_clone_thread(i64, ptr, ptr, ptr, ptr, ptr)
+
 ; Linux x86_64 gettid() syscall (nr=186) for identifying thread-pool callers.
 ; API: Return the kernel thread ID, not a process handle or worker index.
 define dso_local i32 @lml_x64_gettid() nounwind {
@@ -35,4 +37,19 @@ entry:
   %r = call i64 asm sideeffect "syscall", "={rax},{rax},~{rcx},~{r11},~{memory}"(i64 186)
   %t = trunc i64 %r to i32
   ret i32 %t
+}
+
+; API: Spawn a Linux clone() thread on a new stack via architecture trampoline.
+define hidden i64 @lml_linux_clone_thread(i64 %flags, ptr %stack_top, ptr %ptid, ptr %ctid, ptr %fn, ptr %arg) nounwind {
+entry:
+  %r = call i64 @lml_x64_clone_thread(i64 %flags, ptr %stack_top, ptr %ptid, ptr %ctid, ptr %fn, ptr %arg)
+  ret i64 %r
+}
+
+; API: Return the calling thread's OS thread identifier as an i64, not a pool worker index.
+define dso_local i64 @lml_thread_current_id() nounwind {
+entry:
+  %t = call i32 @lml_x64_gettid()
+  %t64 = zext i32 %t to i64
+  ret i64 %t64
 }

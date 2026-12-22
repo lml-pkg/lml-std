@@ -131,6 +131,32 @@ entry:
   unreachable
 }
 
+; Startup argc / argv captured from mainCRTStartup
+@g_lml_argc = internal global i32 0, align 4
+@g_lml_argv = internal global ptr null, align 8
+
+; API: Record startup arguments before use. Keep the original storage alive for the process; do not race readers.
+define dso_local void @lml_win_save_startup(i32 %argc, ptr %argv) nounwind {
+entry:
+  store i32 %argc, ptr @g_lml_argc, align 4
+  store ptr %argv, ptr @g_lml_argv, align 8
+  ret void
+}
+
+; API: Return the saved process argument count. Initialize startup state first.
+define dso_local i32 @lml_os_argc() nounwind memory(read) {
+entry:
+  %v = load i32, ptr @g_lml_argc, align 4
+  ret i32 %v
+}
+
+; API: Borrow the saved process argument vector, valid for the startup storage lifetime; do not free it.
+define dso_local ptr @lml_os_argv() nounwind memory(read) {
+entry:
+  %v = load ptr, ptr @g_lml_argv, align 8
+  ret ptr %v
+}
+
 ; Transparent hugepage advice is optional.
 ; API: Best-effort large-page hint for a live region. Does not transfer ownership or promise a page size.
 define dso_local void @lml_advise_hugepage(ptr captures(none) %p, i64 %bytes) nounwind memory(none) {

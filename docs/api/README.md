@@ -10,12 +10,12 @@ See [usage notes](../API.md) and [ABI layouts](../ABI.md).
 |---|---:|
 | [cli](cli.md) | 10 |
 | [compress](compress.md) | 8 |
-| [core](core.md) | 115 |
+| [core](core.md) | 116 |
 | [fs](fs.md) | 29 |
 | [http](http.md) | 5 |
 | [json](json.md) | 12 |
 | [math](math.md) | 111 |
 | [net](net.md) | 4 |
 | [test](test.md) | 6 |
-| [thread](thread.md) | 15 |
-| **Total** | **315** |
+| [thread](thread.md) | 16 |
+| **Total** | **317** |

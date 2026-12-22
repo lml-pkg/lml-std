@@ -3,7 +3,7 @@
 Zero-CRT / zero-libc OS threads, futex wait/wake, monotonic clock, CPU count, and a `ParallelFor` / `ParallelFor2D` worker pool with lock-free chunk allocation.
 
 - **Spec**: `github:lml-pkg/lml-std@main#thread`
-- **Platforms**: Linux (`x86_64`) — Windows, macOS, and Linux `aarch64` backends planned
+- **Platforms**: Linux (`x86_64`, `aarch64`), Windows (`x64`, `arm64`), macOS (`arm64`) — Windows, macOS, and Linux `aarch64` backends planned
 - **Dependencies**: [`lml/core`](../core/README.md)
 
 ## Key Types & APIs

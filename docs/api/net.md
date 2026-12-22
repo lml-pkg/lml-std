@@ -25,6 +25,8 @@ declare i64 @lml_tcp_close(i64 %fd)
 Release the socket once; return 0 or negative errno. Do not retry with a possibly reused descriptor.
 
 - [Implementation](../../net/tcp_linux.ll#L16): linux-aarch64, linux-x86_64
+- [Implementation](../../net/tcp_macos.ll#L16): macos-aarch64
+- [Implementation](../../net/tcp_win.ll#L56): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_netmath_regress.ll#L1652)
 
 ## lml_tcp_connect_ipv4
@@ -36,7 +38,9 @@ declare i64 @lml_tcp_connect_ipv4(i32 %ip_be, i32 %port_h, i32 %timeout_seconds)
 Connect to a network-order IPv4 address and host-order port. Timeout is per operation in seconds. Returns -1 or a socket to close with tcp_close.
 
 - [Implementation](../../net/tcp_linux.ll#L23): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_netmath_regress.ll#L1650)
+- [Implementation](../../net/tcp_macos.ll#L25): macos-aarch64
+- [Implementation](../../net/tcp_win.ll#L64): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_macos.ll#L102)
 
 ## lml_tcp_send_all
 
@@ -47,4 +51,6 @@ declare i32 @lml_tcp_send_all(i64 %fd, ptr %buf, i64 %len)
 Return 1 after sending all bytes, 0 on failure even after partial progress. Socket remains caller-owned.
 
 - [Implementation](../../net/tcp_linux.ll#L85): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_netmath_regress.ll#L1651)
+- [Implementation](../../net/tcp_macos.ll#L90): macos-aarch64
+- [Implementation](../../net/tcp_win.ll#L117): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_macos.ll#L103)

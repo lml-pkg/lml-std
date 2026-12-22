@@ -5,7 +5,7 @@
 writes two i32s (network-order address, host-order port 1–65535), or 0 and
 leaves both outputs untouched. Works on all LML targets (little-endian).
 
-Linux x86-64 and AArch64 only, no libc:
+Windows (`ws2_32.dll`), Linux (no libc, `x86_64` and `aarch64`), and macOS (`libSystem.B.dylib`, `arm64`):
 
 * `i64 @lml_tcp_connect_ipv4(i32 ip, i32 port, i32 seconds)` opens a blocking
   close-on-exec socket using that address convention. The positive timeout is

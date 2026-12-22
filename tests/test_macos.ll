@@ -10,9 +10,14 @@ declare i32 @std_test_run()
 
 @t_mac_mem = private unnamed_addr constant [23 x i8] c"macos/alloc_realloc_ok\00", align 1
 
+declare void @test_thread_common()
+declare i64 @lml_tcp_connect_ipv4(i32, i32, i32)
+declare i32 @lml_tcp_send_all(i64, ptr, i64)
+
 define dso_local void @test_std_platform_extra() nounwind {
 entry:
   call void @macos_contract()
+  call void @test_thread_common()
   %p_sm = call ptr @lml_alloc_zero(i64 48)
   %sm_ok = icmp ne ptr %p_sm, null
   br i1 %sm_ok, label %grow1, label %fail
@@ -94,7 +99,13 @@ entry:
   %envp = icmp ne ptr %env, null
   %a = and i1 %started, %argv
   %b = and i1 %envp, %abi
-  %startup = and i1 %a, %b
+  %bad_tcp = call i64 @lml_tcp_connect_ipv4(i32 0, i32 0, i32 1)
+  %bad_send = call i32 @lml_tcp_send_all(i64 -1, ptr null, i64 -1)
+  %t1 = icmp eq i64 %bad_tcp, -1
+  %t2 = icmp eq i32 %bad_send, 0
+  %tb = and i1 %t1, %t2
+  %b2 = and i1 %b, %tb
+  %startup = and i1 %a, %b2
   %rc = call i32 @lml_macos_stat(ptr @dot, ptr %st)
   %exists = icmp eq i32 %rc, 0
   %dir = call ptr @lml_macos_opendir(ptr @dot)

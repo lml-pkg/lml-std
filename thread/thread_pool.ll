@@ -14,16 +14,19 @@ declare i32 @lml_thread_spawn(ptr, ptr, ptr, i64)
 declare void @lml_thread_join(ptr)
 declare void @lml_futex_wait(ptr, i32)
 declare void @lml_futex_wake(ptr, i32)
-declare i32 @lml_x64_gettid()
+declare i64 @lml_thread_current_id()
+declare void @lml_cpu_relax()
 
 ; Global worker pool state (full 64-byte cache-line isolation for hot atomics)
 @g_pool_nthreads = internal global i32 1, align 4
 @g_pool_threads = internal global ptr null, align 8
+@g_pool_worker_ids = internal global ptr null, align 8
+@g_pool_starting = internal global [16 x i32] zeroinitializer, align 64
 @g_pool_shutdown = internal global i32 0, align 4
 ; 3-state futex mutex: 0=unlocked, 1=locked uncontended, 2=locked contended
 @g_pool_lock = internal global [16 x i32] zeroinitializer, align 64
 ; A nonzero owner pins the pool while callbacks run with the mutex released.
-@g_pool_owner_ktid = internal global i32 0, align 4
+@g_pool_owner_ktid = internal global i64 0, align 8
 ; Wait on the waiter flag itself. A late waiter can only sleep through a
 ; change of owner if the new job also owes a wake.
 @g_pool_waiters = internal global i32 0, align 4
@@ -64,23 +67,26 @@ done:
   ret void
 }
 
-; Only called under the lifecycle mutex during a job. CLONE_PARENT_SETTID
-; identifies a worker even when the callback has switched stacks.
-define internal i32 @find_worker_tid(i32 %ktid) nounwind memory(read) {
+; Only called under the lifecycle mutex during a job. Each worker publishes
+; its OS thread ID (i64) before lml_parallel_init returns.
+define internal i32 @find_worker_tid(i64 %ktid) nounwind memory(read) {
 entry:
-  %tarr = load ptr, ptr @g_pool_threads, align 8
+  %idarr = load ptr, ptr @g_pool_worker_ids, align 8
   %nt = load i32, ptr @g_pool_nthreads, align 4
+  %no_arr = icmp eq ptr %idarr, null
+  br i1 %no_arr, label %not_worker, label %prep
+prep:
   %nbg = sub i32 %nt, 1
   br label %loop
 loop:
-  %i = phi i32 [ 0, %entry ], [ %tid, %scan ]
+  %i = phi i32 [ 0, %prep ], [ %tid, %scan ]
   %more = icmp ult i32 %i, %nbg
   br i1 %more, label %scan, label %not_worker
 scan:
   %idx = zext i32 %i to i64
-  %ptid = getelementptr %struct.LmlThread, ptr %tarr, i64 %idx, i32 3
-  %worker = load i32, ptr %ptid, align 4
-  %match = icmp eq i32 %worker, %ktid
+  %idp = getelementptr i64, ptr %idarr, i64 %idx
+  %worker = load atomic i64, ptr %idp acquire, align 8
+  %match = icmp eq i64 %worker, %ktid
   %tid = add i32 %i, 1
   br i1 %match, label %found, label %loop
 found:
@@ -91,21 +97,21 @@ not_worker:
 
 ; Return -1 holding the mutex with the pool idle, or a nested callback's
 ; thread_id with the mutex released. External callers wait outside the mutex.
-define internal i32 @pool_enter(i32 %me) nounwind {
+define internal i32 @pool_enter(i64 %me) nounwind {
 entry:
   br label %retry
 retry:
   call void @pool_lock()
-  %owner = load i32, ptr @g_pool_owner_ktid, align 4
-  %idle = icmp eq i32 %owner, 0
+  %owner = load i64, ptr @g_pool_owner_ktid, align 8
+  %idle = icmp eq i64 %owner, 0
   br i1 %idle, label %acquired, label %busy
 acquired:
   ret i32 -1
 busy:
-  %caller = icmp eq i32 %owner, %me
+  %caller = icmp eq i64 %owner, %me
   br i1 %caller, label %nested, label %check_worker
 check_worker:
-  %worker = call i32 @find_worker_tid(i32 %me)
+  %worker = call i32 @find_worker_tid(i64 %me)
   %found = icmp ne i32 %worker, 0
   br i1 %found, label %nested, label %wait_job
 nested:
@@ -158,9 +164,21 @@ define internal void @worker_entry(ptr %arg) nounwind {
 entry:
   %tid_i64 = ptrtoint ptr %arg to i64
   %tid = trunc i64 %tid_i64 to i32
+  %my_os_id = call i64 @lml_thread_current_id()
+  %idarr = load ptr, ptr @g_pool_worker_ids, align 8
+  %slot_idx = sub i64 %tid_i64, 1
+  %slot_p = getelementptr i64, ptr %idarr, i64 %slot_idx
+  store atomic i64 %my_os_id, ptr %slot_p release, align 8
+  %st_prev = atomicrmw sub ptr @g_pool_starting, i32 1 acq_rel, align 4
+  %st_last = icmp eq i32 %st_prev, 1
+  br i1 %st_last, label %wake_init, label %wait_init
+wake_init:
+  call void @lml_futex_wake(ptr @g_pool_starting, i32 2147483647)
+  br label %wait_init
+wait_init:
   br label %wait_epoch
 wait_epoch:
-  %seen = phi i32 [ 0, %entry ], [ %seen_n, %after_job ], [ %seen, %sleep ]
+  %seen = phi i32 [ 0, %wait_init ], [ %seen_n, %after_job ], [ %seen, %sleep ]
   br label %spin_epoch
 spin_epoch:
   %sp_i = phi i32 [ 0, %wait_epoch ], [ %sp_n, %spin_pause ]
@@ -171,7 +189,7 @@ spin_chk:
   %sp_more = icmp ult i32 %sp_i, 1024
   br i1 %sp_more, label %spin_pause, label %chk_shut
 spin_pause:
-  call void asm sideeffect "pause", "~{dirflag},~{fpsr},~{flags}"()
+  call void @lml_cpu_relax()
   %sp_n = add i32 %sp_i, 1
   br label %spin_epoch
 chk_shut:
@@ -203,8 +221,8 @@ exit_worker:
 ; API: Set up the shared worker pool before concurrent work. Request a count including the calling thread; clean up after use.
 define dso_local void @lml_parallel_init(i32 %nthreads_req) nounwind {
 entry:
-  %me = call i32 @lml_x64_gettid()
-  %tid = call i32 @pool_enter(i32 %me)
+  %me = call i64 @lml_thread_current_id()
+  %tid = call i32 @pool_enter(i64 %me)
   %idle = icmp eq i32 %tid, -1
   br i1 %idle, label %reinit, label %ret
 reinit:
@@ -228,11 +246,19 @@ spawn_bg:
   %nbg = sub i32 %nt, 1
   %nbg64 = zext i32 %nbg to i64
   %bytes = mul i64 %nbg64, 24
+  %id_bytes = mul i64 %nbg64, 8
   %tarr = call ptr @lml_alloc_zero(i64 %bytes)
-  %ok_m = icmp ne ptr %tarr, null
-  br i1 %ok_m, label %sp_loop, label %fallback_1
+  %idarr = call ptr @lml_alloc_zero(i64 %id_bytes)
+  %ok_m1 = icmp ne ptr %tarr, null
+  %ok_m2 = icmp ne ptr %idarr, null
+  %ok_m = and i1 %ok_m1, %ok_m2
+  br i1 %ok_m, label %prep_sp, label %fallback_1
+prep_sp:
+  store ptr %idarr, ptr @g_pool_worker_ids, align 8
+  store atomic i32 %nbg, ptr @g_pool_starting release, align 4
+  br label %sp_loop
 sp_loop:
-  %i = phi i32 [ 0, %spawn_bg ], [ %i1, %sp_ok ]
+  %i = phi i32 [ 0, %prep_sp ], [ %i1, %sp_ok ]
   %i64 = zext i32 %i to i64
   %tp = getelementptr %struct.LmlThread, ptr %tarr, i64 %i64
   %wid = add i64 %i64, 1
@@ -245,14 +271,25 @@ sp_ok:
   %more = icmp slt i32 %i1, %nbg
   br i1 %more, label %sp_loop, label %save_arr
 sp_partial:
-  ; Keep only threads successfully spawned (1 + i total)
+  ; Keep only threads successfully spawned (1 + i total) and adjust starting counter
+  %failed_cnt = sub i32 %nbg, %i
+  %old_st = atomicrmw sub ptr @g_pool_starting, i32 %failed_cnt acq_rel, align 4
   %nt_part = add i32 %i, 1
   store i32 %nt_part, ptr @g_pool_nthreads, align 4
   br label %save_arr
 save_arr:
   store ptr %tarr, ptr @g_pool_threads, align 8
-  br label %done
+  br label %wait_start
+wait_start:
+  %st_rem = load atomic i32, ptr @g_pool_starting acquire, align 4
+  %st_done = icmp sle i32 %st_rem, 0
+  br i1 %st_done, label %done, label %sleep_start
+sleep_start:
+  call void @lml_futex_wait(ptr @g_pool_starting, i32 %st_rem)
+  br label %wait_start
 fallback_1:
+  call void @lml_free(ptr %tarr)
+  call void @lml_free(ptr %idarr)
   store i32 1, ptr @g_pool_nthreads, align 4
   br label %done
 done:
@@ -265,8 +302,8 @@ ret:
 ; API: Stop shared workers. Call only after jobs finish and before releasing worker resources.
 define dso_local void @lml_parallel_cleanup() nounwind {
 entry:
-  %me = call i32 @lml_x64_gettid()
-  %tid = call i32 @pool_enter(i32 %me)
+  %me = call i64 @lml_thread_current_id()
+  %tid = call i32 @pool_enter(i64 %me)
   %idle = icmp eq i32 %tid, -1
   br i1 %idle, label %cleanup, label %done
 cleanup:
@@ -301,7 +338,10 @@ jloop:
   br i1 %more, label %jloop, label %free_arr
 free_arr:
   call void @lml_free(ptr %tarr)
+  %idarr = load ptr, ptr @g_pool_worker_ids, align 8
+  call void @lml_free(ptr %idarr)
   store ptr null, ptr @g_pool_threads, align 8
+  store ptr null, ptr @g_pool_worker_ids, align 8
   store i32 1, ptr @g_pool_nthreads, align 4
   store atomic i32 0, ptr @g_pool_shutdown release, align 4
   br label %done
@@ -328,15 +368,15 @@ entry:
   %empty = icmp sge i64 %start, %end
   br i1 %empty, label %done, label %enter
 enter:
-  %me = call i32 @lml_x64_gettid()
-  %tid = call i32 @pool_enter(i32 %me)
+  %me = call i64 @lml_thread_current_id()
+  %tid = call i32 @pool_enter(i64 %me)
   %idle = icmp eq i32 %tid, -1
   br i1 %idle, label %acquired, label %nested
 nested:
   call void %fn(i64 %start, i64 %end, i32 %tid, ptr %ctx)
   br label %done
 acquired:
-  store i32 %me, ptr @g_pool_owner_ktid, align 4
+  store i64 %me, ptr @g_pool_owner_ktid, align 8
   %nt = load i32, ptr @g_pool_nthreads, align 4
   call void @pool_unlock()
   %total = sub i64 %end, %start
@@ -379,7 +419,7 @@ spin_bg_chk:
   %bg_more = icmp ult i32 %bg_i, 1024
   br i1 %bg_more, label %spin_bg_pause, label %sleep_bg
 spin_bg_pause:
-  call void asm sideeffect "pause", "~{dirflag},~{fpsr},~{flags}"()
+  call void @lml_cpu_relax()
   %bg_n = add i32 %bg_i, 1
   br label %spin_bg
 sleep_bg:
@@ -387,7 +427,7 @@ sleep_bg:
   br label %wait_bg
 unlock:
   call void @pool_lock()
-  store i32 0, ptr @g_pool_owner_ktid, align 4
+  store i64 0, ptr @g_pool_owner_ktid, align 8
   %waiters = load atomic i32, ptr @g_pool_waiters monotonic, align 4
   %waiting = icmp ne i32 %waiters, 0
   store atomic i32 0, ptr @g_pool_waiters monotonic, align 4

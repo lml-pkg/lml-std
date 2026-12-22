@@ -20,6 +20,13 @@ entry:
   ret ptr @s_macos_triple
 }
 
+; API: Issue a spin-loop hint. Not a memory barrier, mutex or scheduling guarantee.
+define dso_local void @lml_cpu_relax() nounwind {
+entry:
+  call void asm sideeffect "yield", ""()
+  ret void
+}
+
 ; Arch-uniform 64-bit inode stat/fstat (st_mode u16 @ 4, st_size i64 @ 96).
 ; API: Query path metadata using the Darwin stat ABI. Supply writable native storage and check for return 0.
 define dso_local i32 @lml_macos_stat(ptr %path, ptr %st64) nounwind {

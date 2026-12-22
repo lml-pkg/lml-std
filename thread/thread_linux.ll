@@ -8,7 +8,7 @@ declare i64 @lml_linux_syscall1_by_id(i32, i64)
 declare i64 @lml_linux_syscall2_by_id(i32, i64, i64)
 declare i64 @lml_linux_syscall3_by_id(i32, i64, i64, i64)
 declare i64 @lml_linux_syscall6_by_id(i32, i64, i64, i64, i64, i64, i64)
-declare i64 @lml_x64_clone_thread(i64, ptr, ptr, ptr, ptr, ptr)
+declare i64 @lml_linux_clone_thread(i64, ptr, ptr, ptr, ptr, ptr)
 declare i64 @llvm.ctpop.i64(i64)
 
 ; ---------------------------------------------------------------------------
@@ -202,7 +202,7 @@ spawn:
   %stk_top = getelementptr i8, ptr %stk, i64 %total
   ; CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|
   ; CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID = 0x01350F00 = 20254464
-  %tid = call i64 @lml_x64_clone_thread(i64 20254464, ptr %stk_top, ptr %f3, ptr %f2, ptr %fn_ptr, ptr %arg_ptr)
+  %tid = call i64 @lml_linux_clone_thread(i64 20254464, ptr %stk_top, ptr %f3, ptr %f2, ptr %fn_ptr, ptr %arg_ptr)
   %ok = icmp sgt i64 %tid, 0
   br i1 %ok, label %ret_ok, label %fail_unmap
 ret_ok:

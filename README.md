@@ -24,8 +24,8 @@ Omit `--write` to check for drift and missing direct tests.
 | [`lml/json`](json/README.md) | Windows, Linux, macOS | Streaming RFC 8259 JSON parser & string escaper |
 | [`lml/cli`](cli/README.md) | Windows, Linux, macOS | Typed flags, CSV lists, exact option tables and Windows argument quoting |
 | [`lml/fs`](fs/README.md) | Windows, Linux, macOS | Filesystem, atomic file I/O, streaming file handles, env vars, standard user dirs |
-| [`lml/net`](net/README.md) | All (parser); Linux (TCP) | IPv4 endpoints and blocking zero-libc TCP send |
-| [`lml/thread`](thread/README.md) | Linux (`x86_64`) | OS threads (`clone` + futex), monotonic clock, CPU count, `ParallelFor` / `ParallelFor2D` pool |
+| [`lml/net`](net/README.md) | Windows, Linux, macOS | IPv4 endpoints and blocking zero-CRT TCP client |
+| [`lml/thread`](thread/README.md) | Windows, Linux, macOS | OS threads, futex wait/wake, monotonic clock, CPU count, `ParallelFor` / `ParallelFor2D` pool |
 | [`lml/http`](http/README.md) | Windows, Linux | Thread-safe HTTP/HTTPS client (WinHTTP on Windows; OpenSSL 3 + POSIX sockets on Linux) |
 | [`lml/test`](test/README.md) | Windows, Linux, macOS | Console unit test harness |
 

@@ -5,7 +5,8 @@
   "testSources": [
     "tests/test_std.ll",
     "tests/test_core_math.ll",
-    "tests/test_math_compress.ll"
+    "tests/test_math_compress.ll",
+    "tests/test_thread_common.ll"
   ],
   "devDependencies": {
     "lml/core": "path:core",
@@ -15,6 +16,7 @@
     "lml/fs": "path:fs",
     "lml/cli": "path:cli",
     "lml/net": "path:net",
+    "lml/thread": "path:thread",
     "lml/test": "path:test"
   },
   "targets": {
@@ -23,7 +25,8 @@
         "tests/test_win.ll"
       ],
       "winLibs": [
-        "kernel32.lib"
+        "kernel32.lib",
+        "ws2_32.lib"
       ],
       "devDependencies": {
         "lml/http": "path:http"
@@ -38,10 +41,7 @@
       "testSources": [
         "tests/test_linux_x64.ll",
         "tests/test_thread_x64.ll"
-      ],
-      "devDependencies": {
-        "lml/thread": "path:thread"
-      }
+      ]
     },
     "linux-aarch64": {
       "testSources": [

@@ -37,3 +37,10 @@ define dso_local ptr @lml_arch_win_triple() nounwind memory(none) {
 entry:
   ret ptr @s_win_triple
 }
+
+; API: Issue a spin-loop hint. Not a memory barrier, mutex or scheduling guarantee.
+define dso_local void @lml_cpu_relax() nounwind {
+entry:
+  call void asm sideeffect "yield", ""()
+  ret void
+}
