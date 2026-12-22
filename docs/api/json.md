@@ -47,7 +47,7 @@ declare void @lml_json_init(ptr captures(none) %jc, ptr %data, i32 %len)
 Borrow len input bytes in a fresh JsonCursor; retain the input for its lifetime. No terminator required.
 
 - [Implementation](../../json/json.ll#L172): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L293)
+- [Direct test](../../tests/test_core_math.ll#L339)
 
 ## lml_json_match_literal
 
@@ -113,7 +113,7 @@ declare i32 @lml_json_peek_byte(ptr captures(none) %jc)
 Inspect the next byte without advancing or skipping whitespace. The end sentinel is not input data.
 
 - [Implementation](../../json/json.ll#L183): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L295)
+- [Direct test](../../tests/test_core_math.ll#L341)
 
 ## lml_json_skip_value
 
@@ -135,4 +135,4 @@ declare void @lml_json_skip_ws(ptr captures(none) %jc)
 Advance over JSON whitespace only. Leaves the next non-whitespace byte unconsumed.
 
 - [Implementation](../../json/json.ll#L245): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L294)
+- [Direct test](../../tests/test_core_math.ll#L340)

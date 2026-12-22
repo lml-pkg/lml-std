@@ -943,6 +943,45 @@ define dso_local float @lml_fclamp(float %v, float %lo, float %hi) nounwind memo
   ret float %b
 }
 
+; API: FP64: Return the numeric minimum, preferring a number over one NaN and negative zero on a zero tie.
+define dso_local double @lml_dmin(double %a, double %b) nounwind memory(none) {
+entry:
+  %better = fcmp olt double %a, %b
+  %bnan = fcmp uno double %b, %b
+  %take_a = or i1 %better, %bnan
+  %ordinary = select i1 %take_a, double %a, double %b
+  %eq = fcmp oeq double %a, %b
+  %ai = bitcast double %a to i64
+  %bi = bitcast double %b to i64
+  %bits = or i64 %ai, %bi
+  %tie = bitcast i64 %bits to double
+  %r = select i1 %eq, double %tie, double %ordinary
+  ret double %r
+}
+
+; API: FP64: Return the numeric maximum, preferring a number over one NaN and positive zero on a zero tie.
+define dso_local double @lml_dmax(double %a, double %b) nounwind memory(none) {
+entry:
+  %better = fcmp ogt double %a, %b
+  %bnan = fcmp uno double %b, %b
+  %take_a = or i1 %better, %bnan
+  %ordinary = select i1 %take_a, double %a, double %b
+  %eq = fcmp oeq double %a, %b
+  %ai = bitcast double %a to i64
+  %bi = bitcast double %b to i64
+  %bits = and i64 %ai, %bi
+  %tie = bitcast i64 %bits to double
+  %r = select i1 %eq, double %tie, double %ordinary
+  ret double %r
+}
+
+; API: FP64: Clamp a double between ordered inclusive bounds; pass finite values for ordinary saturation.
+define dso_local double @lml_dclamp(double %v, double %lo, double %hi) nounwind memory(none) {
+  %a = call double @lml_dmax(double %v, double %lo)
+  %b = call double @lml_dmin(double %a, double %hi)
+  ret double %b
+}
+
 ; API: Clamp a signed i32 to ordered inclusive limits.
 define dso_local i32 @lml_iclamp(i32 %v, i32 %lo, i32 %hi) nounwind memory(none) {
   %lt = icmp slt i32 %v, %lo

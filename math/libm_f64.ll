@@ -2273,3 +2273,110 @@ erfc_fin:
   %res3 = call double @llvm.copysign.f64(double %mag3, double %x)
   ret double %res3
 }
+
+; API: FP64: Natural exponential across four double lanes matching scalar `lml_exp` semantics.
+define dso_local <4 x double> @lml_exp4(<4 x double> %x) nounwind memory(none) {
+entry:
+  %x0 = extractelement <4 x double> %x, i64 0
+  %x1 = extractelement <4 x double> %x, i64 1
+  %x2 = extractelement <4 x double> %x, i64 2
+  %x3 = extractelement <4 x double> %x, i64 3
+  %y0 = call double @lml_exp(double %x0)
+  %y1 = call double @lml_exp(double %x1)
+  %y2 = call double @lml_exp(double %x2)
+  %y3 = call double @lml_exp(double %x3)
+  %v0 = insertelement <4 x double> poison, double %y0, i64 0
+  %v1 = insertelement <4 x double> %v0, double %y1, i64 1
+  %v2 = insertelement <4 x double> %v1, double %y2, i64 2
+  %v3 = insertelement <4 x double> %v2, double %y3, i64 3
+  ret <4 x double> %v3
+}
+
+; API: FP64: Natural logarithm across four double lanes matching scalar `lml_log` semantics.
+define dso_local <4 x double> @lml_log4(<4 x double> %x) nounwind memory(none) {
+entry:
+  %x0 = extractelement <4 x double> %x, i64 0
+  %x1 = extractelement <4 x double> %x, i64 1
+  %x2 = extractelement <4 x double> %x, i64 2
+  %x3 = extractelement <4 x double> %x, i64 3
+  %y0 = call double @lml_log(double %x0)
+  %y1 = call double @lml_log(double %x1)
+  %y2 = call double @lml_log(double %x2)
+  %y3 = call double @lml_log(double %x3)
+  %v0 = insertelement <4 x double> poison, double %y0, i64 0
+  %v1 = insertelement <4 x double> %v0, double %y1, i64 1
+  %v2 = insertelement <4 x double> %v1, double %y2, i64 2
+  %v3 = insertelement <4 x double> %v2, double %y3, i64 3
+  ret <4 x double> %v3
+}
+
+; Clamped Giles estimate followed by two binary64 Newton steps for full FP64 accuracy.
+; API: FP64: Inverse error function after clamping to [-0.99999,0.99999]. Inputs of ±1 yield finite values rather than infinities.
+define dso_local double @lml_erfinv(double %x_in) nounwind memory(none) {
+entry:
+  %is_nan = fcmp uno double %x_in, %x_in
+  br i1 %is_nan, label %ret_nan, label %clamp
+ret_nan:
+  ret double %x_in
+clamp:
+  %lo = fcmp olt double %x_in, -9.999900e-01
+  %hi = fcmp ogt double %x_in, 9.999900e-01
+  %x0 = select i1 %lo, double -9.999900e-01, double %x_in
+  %x = select i1 %hi, double 9.999900e-01, double %x0
+  %ax = call double @llvm.fabs.f64(double %x)
+  %one_m = fsub double 1.0, %ax
+  %one_p = fadd double 1.0, %ax
+  %omx2 = fmul double %one_m, %one_p
+  %lw = call double @lml_log(double %omx2)
+  %w = fneg double %lw
+  %lt5 = fcmp olt double %w, 5.0
+  br i1 %lt5, label %branch1, label %branch2
+branch1:
+  %w1 = fsub double %w, 2.5
+  %u2 = fmul double %w1, %w1
+  %u4 = fmul double %u2, %u2
+  %u8 = fmul double %u4, %u4
+  %a01 = call double @llvm.fmuladd.f64(double 0x3FCF91EC60000000, double %w1, double 0x3FF805C5E0000000)
+  %a23 = call double @llvm.fmuladd.f64(double 0xBF548A8100000000, double %w1, double 0xBF711C9DE0000000)
+  %a45 = call double @llvm.fmuladd.f64(double 0xBED26B5820000000, double %w1, double 0x3F2CA65B60000000)
+  %a67 = call double @llvm.fmuladd.f64(double 0x3E970966C0000000, double %w1, double 0xBECD8E6AE0000000)
+  %a03 = call double @llvm.fmuladd.f64(double %a23, double %u2, double %a01)
+  %a47 = call double @llvm.fmuladd.f64(double %a67, double %u2, double %a45)
+  %a07 = call double @llvm.fmuladd.f64(double %a47, double %u4, double %a03)
+  %p1 = call double @llvm.fmuladd.f64(double 0x3E5E2CB100000000, double %u8, double %a07)
+  br label %refine
+branch2:
+  %sw = call double @llvm.sqrt.f64(double %w)
+  %w2 = fsub double %sw, 3.0
+  %v2 = fmul double %w2, %w2
+  %v4 = fmul double %v2, %v2
+  %v8 = fmul double %v4, %v4
+  %b01 = call double @llvm.fmuladd.f64(double 0x3FF006DB60000000, double %w2, double 0x4006A9EFC0000000)
+  %b23 = call double @llvm.fmuladd.f64(double 0xBF7F38BAE0000000, double %w2, double 0x3F8354AFC0000000)
+  %b45 = call double @llvm.fmuladd.f64(double 0xBF6E17BCE0000000, double %w2, double 0x3F77824F60000000)
+  %b67 = call double @llvm.fmuladd.f64(double 0x3F1A76AD60000000, double %w2, double 0x3F561B8E40000000)
+  %b03 = call double @llvm.fmuladd.f64(double %b23, double %v2, double %b01)
+  %b47 = call double @llvm.fmuladd.f64(double %b67, double %v2, double %b45)
+  %b07 = call double @llvm.fmuladd.f64(double %b47, double %v4, double %b03)
+  %p2 = call double @llvm.fmuladd.f64(double 0xBF2A3E1360000000, double %v8, double %b07)
+  br label %refine
+refine:
+  %p = phi double [ %p1, %branch1 ], [ %p2, %branch2 ]
+  %y0 = fmul double %p, %ax
+  %erf0 = call double @lml_erf(double %y0)
+  %err0 = fsub double %ax, %erf0
+  %yy0 = fmul double %y0, %y0
+  %exp0 = call double @lml_exp(double %yy0)
+  %slope0 = fmul double %exp0, 0x3FEC5BF891B4EF6B ; sqrt(pi)/2
+  %delta0 = fmul double %err0, %slope0
+  %y1 = fadd double %y0, %delta0
+  %erf1 = call double @lml_erf(double %y1)
+  %err1 = fsub double %ax, %erf1
+  %yy1 = fmul double %y1, %y1
+  %exp1 = call double @lml_exp(double %yy1)
+  %slope1 = fmul double %exp1, 0x3FEC5BF891B4EF6B ; sqrt(pi)/2
+  %delta1 = fmul double %err1, %slope1
+  %y2 = fadd double %y1, %delta1
+  %res = call double @llvm.copysign.f64(double %y2, double %x)
+  ret double %res
+}

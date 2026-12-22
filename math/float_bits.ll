@@ -3,6 +3,7 @@
 ; and sRGB <-> linear transfer functions.
 
 declare i1 @llvm.is.fpclass.f32(float, i32 immarg)
+declare i1 @llvm.is.fpclass.f64(double, i32 immarg)
 declare float @llvm.sqrt.f32(float)
 declare double @llvm.sqrt.f64(double)
 declare float @llvm.fmuladd.f32(float, float, float)
@@ -10,6 +11,8 @@ declare i32 @llvm.ctlz.i32(i32, i1)
 declare float @lml_powf(float, float)
 declare float @lml_asinf(float)
 declare float @lml_acosf(float)
+declare double @lml_asin(double)
+declare double @lml_acos(double)
 
 ; ============================================================================
 ; IEEE-754 binary16 (Half) <-> binary32 (float) branchless/low-branch exact conversion
@@ -439,4 +442,329 @@ pow_b:
   %p = call float @lml_powf(float %v, float 0x3FDAAAAAA0000000) ; ^ (1/2.4)
   %r2 = call float @llvm.fmuladd.f32(float %p, float 0x3FF0E147A0000000, float 0xBFAC28F5C0000000) ; * 1.055 - 0.055
   ret float %r2
+}
+
+; ============================================================================
+; FP64 NextDoubleUp / NextDoubleDown / Lerp / Safe Math / Compensated Products
+; ============================================================================
+
+; API: FP64: Step toward positive infinity by one FP64 value. Either signed zero steps to the smallest positive subnormal.
+define dso_local double @lml_next_double_up(double %v_in) nounwind memory(none) {
+entry:
+  %is_pinf = fcmp oeq double %v_in, 0x7FF0000000000000
+  %is_nan = fcmp uno double %v_in, %v_in
+  %pass = or i1 %is_pinf, %is_nan
+  br i1 %pass, label %ret_v, label %step
+ret_v:
+  ret double %v_in
+step:
+  %is_z = fcmp oeq double %v_in, 0.0
+  %v = select i1 %is_z, double 0.0, double %v_in
+  %ui = bitcast double %v to i64
+  %ge0 = fcmp oge double %v, 0.0
+  %inc = add i64 %ui, 1
+  %dec = sub i64 %ui, 1
+  %nui = select i1 %ge0, i64 %inc, i64 %dec
+  %res = bitcast i64 %nui to double
+  ret double %res
+}
+
+; API: FP64: Step toward negative infinity by one FP64 value. Either signed zero steps to the smallest negative subnormal.
+define dso_local double @lml_next_double_down(double %v_in) nounwind memory(none) {
+entry:
+  %is_ninf = fcmp oeq double %v_in, 0xFFF0000000000000
+  %is_nan = fcmp uno double %v_in, %v_in
+  %pass = or i1 %is_ninf, %is_nan
+  br i1 %pass, label %ret_v, label %step
+ret_v:
+  ret double %v_in
+step:
+  %is_z = fcmp oeq double %v_in, 0.0
+  %v = select i1 %is_z, double -0.0, double %v_in
+  %ui = bitcast double %v to i64
+  %gt0 = fcmp ogt double %v, 0.0
+  %dec = sub i64 %ui, 1
+  %inc = add i64 %ui, 1
+  %nui = select i1 %gt0, i64 %dec, i64 %inc
+  %res = bitcast i64 %nui to double
+  ret double %res
+}
+
+; API: FP64: Interpolate from a at t=0 to b at t=1. Values outside [0,1] extrapolate.
+define dso_local double @lml_lerp_f64(double %t, double %a, double %b) nounwind memory(none) {
+entry:
+  %zero = fcmp oeq double %t, 0.0
+  %one = fcmp oeq double %t, 1.0
+  %equal = fcmp oeq double %a, %b
+  %use_a = or i1 %zero, %equal
+  %d = fsub double %b, %a
+  %step = fmul double %t, %d
+  %linear = fadd double %a, %step
+  %u = fsub double 1.0, %t
+  %left = fmul double %u, %a
+  %right = fmul double %t, %b
+  %weighted = fadd double %left, %right
+  %an = fcmp olt double %a, 0.0
+  %bn = fcmp olt double %b, 0.0
+  %cross = xor i1 %an, %bn
+  %v = select i1 %cross, double %weighted, double %linear
+  %a_or_v = select i1 %use_a, double %a, double %v
+  %r = select i1 %one, double %b, double %a_or_v
+  ret double %r
+}
+
+; API: FP64: Clamp negative input to zero before square root. NaN propagates.
+define dso_local double @lml_safe_sqrt_f64(double %x) nounwind memory(none) {
+entry:
+  %neg = fcmp olt double %x, 0.0
+  %cx = select i1 %neg, double 0.0, double %x
+  %r = call double @llvm.sqrt.f64(double %cx)
+  ret double %r
+}
+
+; API: FP64: Clamp to [-1,1] before arcsine. Returns radians.
+define dso_local double @lml_safe_asin_f64(double %x) nounwind memory(none) {
+entry:
+  %lt = fcmp olt double %x, -1.0
+  %x0 = select i1 %lt, double -1.0, double %x
+  %gt = fcmp ogt double %x0, 1.0
+  %xc = select i1 %gt, double 1.0, double %x0
+  %r = call double @lml_asin(double %xc)
+  ret double %r
+}
+
+; API: FP64: Clamp to [-1,1] before arccosine. Returns radians.
+define dso_local double @lml_safe_acos_f64(double %x) nounwind memory(none) {
+entry:
+  %lt = fcmp olt double %x, -1.0
+  %x0 = select i1 %lt, double -1.0, double %x
+  %gt = fcmp ogt double %x0, 1.0
+  %xc = select i1 %gt, double 1.0, double %x0
+  %r = call double @lml_acos(double %xc)
+  ret double %r
+}
+
+; Pure IEEE-754 TwoSum and Veltkamp/Dekker TwoProd (zero libm/CRT dependency on baseline x86_64 -O0).
+define internal { double, double } @two_sum_f64(double %a, double %b) nounwind memory(none) alwaysinline {
+entry:
+  %s = fadd double %a, %b
+  %v = fsub double %s, %a
+  %sv = fsub double %s, %v
+  %da = fsub double %a, %sv
+  %db = fsub double %b, %v
+  %e = fadd double %da, %db
+  %r0 = insertvalue { double, double } poison, double %s, 0
+  %r1 = insertvalue { double, double } %r0, double %e, 1
+  ret { double, double } %r1
+}
+
+define internal { double, double } @two_prod_f64(double %a, double %b) nounwind memory(none) alwaysinline {
+entry:
+  %p = fmul double %a, %b
+  %ca = fmul double %a, 134217729.0 ; 2^27 + 1
+  %ca_d = fsub double %ca, %a
+  %ah = fsub double %ca, %ca_d
+  %al = fsub double %a, %ah
+  %cb = fmul double %b, 134217729.0
+  %cb_d = fsub double %cb, %b
+  %bh = fsub double %cb, %cb_d
+  %bl = fsub double %b, %bh
+  %ahbh = fmul double %ah, %bh
+  %e0 = fsub double %ahbh, %p
+  %ahbl = fmul double %ah, %bl
+  %e1 = fadd double %e0, %ahbl
+  %albh = fmul double %al, %bh
+  %e2 = fadd double %e1, %albh
+  %albl = fmul double %al, %bl
+  %err0 = fadd double %e2, %albl
+  %err_nan = fcmp uno double %err0, %err0
+  %err = select i1 %err_nan, double 0.0, double %err0
+  %r0 = insertvalue { double, double } poison, double %p, 0
+  %r1 = insertvalue { double, double } %r0, double %err, 1
+  ret { double, double } %r1
+}
+
+; API: FP64: Compute a*b - c*d with double-double error compensation against catastrophic cancellation.
+define dso_local double @lml_diff_of_products_f64(double %a, double %b, double %c, double %d) nounwind memory(none) {
+entry:
+  %ab = call { double, double } @two_prod_f64(double %a, double %b)
+  %ab_h = extractvalue { double, double } %ab, 0
+  %ab_l = extractvalue { double, double } %ab, 1
+  %nc = fneg double %c
+  %cd = call { double, double } @two_prod_f64(double %nc, double %d)
+  %cd_h = extractvalue { double, double } %cd, 0
+  %cd_l = extractvalue { double, double } %cd, 1
+  %s = call { double, double } @two_sum_f64(double %ab_h, double %cd_h)
+  %sh = extractvalue { double, double } %s, 0
+  %sl = extractvalue { double, double } %s, 1
+  %tl = fadd double %ab_l, %cd_l
+  %err = fadd double %sl, %tl
+  %err_nan = fcmp uno double %err, %err
+  %res0 = fadd double %sh, %err
+  %res = select i1 %err_nan, double %sh, double %res0
+  ret double %res
+}
+
+; API: FP64: Compute a*b + c*d with double-double error compensation against catastrophic cancellation.
+define dso_local double @lml_sum_of_products_f64(double %a, double %b, double %c, double %d) nounwind memory(none) {
+entry:
+  %ab = call { double, double } @two_prod_f64(double %a, double %b)
+  %ab_h = extractvalue { double, double } %ab, 0
+  %ab_l = extractvalue { double, double } %ab, 1
+  %cd = call { double, double } @two_prod_f64(double %c, double %d)
+  %cd_h = extractvalue { double, double } %cd, 0
+  %cd_l = extractvalue { double, double } %cd, 1
+  %s = call { double, double } @two_sum_f64(double %ab_h, double %cd_h)
+  %sh = extractvalue { double, double } %s, 0
+  %sl = extractvalue { double, double } %s, 1
+  %tl = fadd double %ab_l, %cd_l
+  %err = fadd double %sl, %tl
+  %err_nan = fcmp uno double %err, %err
+  %res0 = fadd double %sh, %err
+  %res = select i1 %err_nan, double %sh, double %res0
+  ret double %res
+}
+
+; API: FP64: Solve a*x² + b*x + c = 0 with compensated discriminant. Supply two writable double slots and check success before reading roots.
+define dso_local i32 @lml_quadratic_f64(double %a, double %b, double %c, ptr captures(none) %t0, ptr captures(none) %t1) nounwind memory(argmem: write) {
+entry:
+  %bad_a = call i1 @llvm.is.fpclass.f64(double %a, i32 519)
+  %bad_b = call i1 @llvm.is.fpclass.f64(double %b, i32 519)
+  %bad_c = call i1 @llvm.is.fpclass.f64(double %c, i32 519)
+  %bad_ab = or i1 %bad_a, %bad_b
+  %bad = or i1 %bad_ab, %bad_c
+  br i1 %bad, label %ret0, label %chk_a
+chk_a:
+  %a_z = fcmp oeq double %a, 0.0
+  br i1 %a_z, label %linear, label %quad
+linear:
+  %b_z = fcmp ueq double %b, 0.0
+  br i1 %b_z, label %ret0, label %lin_ok
+lin_ok:
+  %nc = fneg double %c
+  %t_lin = fdiv double %nc, %b
+  %t_bad = call i1 @llvm.is.fpclass.f64(double %t_lin, i32 519)
+  br i1 %t_bad, label %ret0, label %lin_st
+lin_st:
+  store double %t_lin, ptr %t0, align 8
+  store double %t_lin, ptr %t1, align 8
+  ret i32 1
+quad:
+  ; Compensated discriminant: b*b - 4*a*c using pure Zero-CRT TwoProd/TwoSum
+  %bb = call { double, double } @two_prod_f64(double %b, double %b)
+  %bb_h = extractvalue { double, double } %bb, 0
+  %bb_l = extractvalue { double, double } %bb, 1
+  %ac = call { double, double } @two_prod_f64(double %a, double %c)
+  %ac_h = extractvalue { double, double } %ac, 0
+  %ac_l = extractvalue { double, double } %ac, 1
+  %w_h = fmul double -4.0, %ac_h
+  %w_l = fmul double -4.0, %ac_l
+  %ds = call { double, double } @two_sum_f64(double %bb_h, double %w_h)
+  %d_h = extractvalue { double, double } %ds, 0
+  %d_l = extractvalue { double, double } %ds, 1
+  %tl = fadd double %bb_l, %w_l
+  %err = fadd double %d_l, %tl
+  %err_nan = fcmp uno double %err, %err
+  %disc0 = fadd double %d_h, %err
+  %disc = select i1 %err_nan, double %d_h, double %disc0
+  %neg_d = fcmp ult double %disc, 0.0
+  br i1 %neg_d, label %ret0, label %solve
+solve:
+  %rd = call double @llvm.sqrt.f64(double %disc)
+  %blt0 = fcmp olt double %b, 0.0
+  %s_neg = fsub double %b, %rd
+  %s_pos = fadd double %b, %rd
+  %s = select i1 %blt0, double %s_neg, double %s_pos
+  %q = fmul double -0.5, %s
+  %t0d = fdiv double %q, %a
+  %t1d = fdiv double %c, %q
+  %q_z = fcmp oeq double %q, 0.0
+  %t1_use = select i1 %q_z, double %t0d, double %t1d
+  %swap = fcmp ogt double %t0d, %t1_use
+  %r0 = select i1 %swap, double %t1_use, double %t0d
+  %r1 = select i1 %swap, double %t0d, double %t1_use
+  %bad0 = call i1 @llvm.is.fpclass.f64(double %r0, i32 519)
+  %bad1 = call i1 @llvm.is.fpclass.f64(double %r1, i32 519)
+  %invalid = or i1 %bad0, %bad1
+  br i1 %invalid, label %ret0, label %store_roots
+store_roots:
+  store double %r0, ptr %t0, align 8
+  store double %r1, ptr %t1, align 8
+  ret i32 1
+ret0:
+  ret i32 0
+}
+
+; API: FP64: Search n nondecreasing doubles; choose the rightmost lower endpoint, clamped to [0,n-2]. Returns 0 for n below 2.
+define dso_local i32 @lml_find_interval_f64(i32 %n, ptr captures(address_is_null) %arr, double %val) nounwind memory(argmem: read) {
+entry:
+  %too_small = icmp slt i32 %n, 2
+  %is_null = icmp eq ptr %arr, null
+  %bad = or i1 %too_small, %is_null
+  br i1 %bad, label %ret_zero, label %chk64
+ret_zero:
+  ret i32 0
+chk64:
+  %is64 = icmp eq i32 %n, 64
+  br i1 %is64, label %fast64, label %loop
+fast64:
+  %p32 = getelementptr double, ptr %arr, i64 32
+  %v32 = load double, ptr %p32, align 8
+  %c32 = fcmp ole double %v32, %val
+  %i0 = select i1 %c32, i64 32, i64 0
+  %o16 = add i64 %i0, 16
+  %p16 = getelementptr double, ptr %arr, i64 %o16
+  %v16 = load double, ptr %p16, align 8
+  %c16 = fcmp ole double %v16, %val
+  %i1 = select i1 %c16, i64 %o16, i64 %i0
+  %o8 = add i64 %i1, 8
+  %p8 = getelementptr double, ptr %arr, i64 %o8
+  %v8 = load double, ptr %p8, align 8
+  %c8 = fcmp ole double %v8, %val
+  %i2 = select i1 %c8, i64 %o8, i64 %i1
+  %o4 = add i64 %i2, 4
+  %p4 = getelementptr double, ptr %arr, i64 %o4
+  %v4 = load double, ptr %p4, align 8
+  %c4 = fcmp ole double %v4, %val
+  %i3 = select i1 %c4, i64 %o4, i64 %i2
+  %o2 = add i64 %i3, 2
+  %p2 = getelementptr double, ptr %arr, i64 %o2
+  %v2 = load double, ptr %p2, align 8
+  %c2 = fcmp ole double %v2, %val
+  %i4 = select i1 %c2, i64 %o2, i64 %i3
+  %o1 = add i64 %i4, 1
+  %p1 = getelementptr double, ptr %arr, i64 %o1
+  %v1 = load double, ptr %p1, align 8
+  %c1 = fcmp ole double %v1, %val
+  %i5 = select i1 %c1, i64 %o1, i64 %i4
+  %i5_32 = trunc i64 %i5 to i32
+  %gt62 = icmp sgt i32 %i5_32, 62
+  %res64 = select i1 %gt62, i32 62, i32 %i5_32
+  ret i32 %res64
+loop:
+  %size = phi i32 [ %n, %chk64 ], [ %size_n, %step ]
+  %first = phi i32 [ 0, %chk64 ], [ %first_n, %step ]
+  %more = icmp sgt i32 %size, 0
+  br i1 %more, label %step, label %done
+step:
+  %half = lshr i32 %size, 1
+  %mid = add i32 %first, %half
+  %m64 = sext i32 %mid to i64
+  %mp = getelementptr double, ptr %arr, i64 %m64
+  %mv = load double, ptr %mp, align 8
+  %le = fcmp ole double %mv, %val
+  %mid1 = add i32 %mid, 1
+  %rem = sub i32 %size, %half
+  %rem1 = sub i32 %rem, 1
+  %first_n = select i1 %le, i32 %mid1, i32 %first
+  %size_n = select i1 %le, i32 %rem1, i32 %half
+  br label %loop
+done:
+  %fm1 = sub i32 %first, 1
+  %lt0 = icmp slt i32 %fm1, 0
+  %c0 = select i1 %lt0, i32 0, i32 %fm1
+  %max_i = sub i32 %n, 2
+  %gt_m = icmp sgt i32 %c0, %max_i
+  %res = select i1 %gt_m, i32 %max_i, i32 %c0
+  ret i32 %res
 }

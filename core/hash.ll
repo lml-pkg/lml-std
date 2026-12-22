@@ -93,3 +93,14 @@ entry:
   %r = call i64 @lml_murmur_hash64a(ptr %buf, i64 4, i64 %seed)
   ret i64 %r
 }
+
+; API: FP64: Hash a double with signed zeros normalized. Use the same seed for comparable results.
+define dso_local i64 @lml_hash_f64(double %v, i64 %seed) nounwind memory(none) {
+entry:
+  %buf = alloca double, align 8
+  %is_z = fcmp oeq double %v, 0.0
+  %nv = select i1 %is_z, double 0.0, double %v
+  store double %nv, ptr %buf, align 8
+  %r = call i64 @lml_murmur_hash64a(ptr %buf, i64 8, i64 %seed)
+  ret i64 %r
+}

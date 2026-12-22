@@ -2,7 +2,19 @@
 
 %Buf = type { ptr, i32, i32 }
 %Buf64 = type { ptr, i64, i64 }
+%struct.LmlInterval64 = type { double, double }
 @knots = private constant [5 x float] [float 0.0, float 0.25, float 0.25, float 0.75, float 1.0]
+@knots_d = private constant [5 x double] [double 0.0, double 0.25, double 0.25, double 0.75, double 1.0]
+@knots64_d = private constant [64 x double] [
+  double 0.0, double 1.0, double 2.0, double 3.0, double 4.0, double 5.0, double 6.0, double 7.0,
+  double 8.0, double 9.0, double 10.0, double 11.0, double 12.0, double 13.0, double 14.0, double 15.0,
+  double 16.0, double 17.0, double 18.0, double 19.0, double 20.0, double 21.0, double 22.0, double 23.0,
+  double 24.0, double 25.0, double 26.0, double 27.0, double 28.0, double 29.0, double 30.0, double 31.0,
+  double 32.0, double 33.0, double 34.0, double 35.0, double 36.0, double 37.0, double 38.0, double 39.0,
+  double 40.0, double 41.0, double 42.0, double 43.0, double 44.0, double 45.0, double 46.0, double 47.0,
+  double 48.0, double 49.0, double 50.0, double 51.0, double 52.0, double 53.0, double 54.0, double 55.0,
+  double 56.0, double 57.0, double 58.0, double 59.0, double 60.0, double 61.0, double 62.0, double 63.0
+]
 @wide = private constant [2 x i16] [i16 65, i16 0]
 @blank = private constant [3 x i16] [i16 32, i16 9, i16 0]
 @ascii = private constant [2 x i8] c"A\00"
@@ -31,6 +43,7 @@
 @label_float64 = private unnamed_addr constant [36 x i8] c"math/float64 exact values and signs\00"
 
 @label_lanes = private unnamed_addr constant [47 x i8] c"math/frexp reconstruction and mixed SIMD lanes\00"
+@label_fp64_ext = private unnamed_addr constant [45 x i8] c"math/fp64 helpers, intervals and compensated\00"
 
 declare double @lml_acos(double)
 declare float @lml_acosf(float)
@@ -106,6 +119,36 @@ declare float @lml_tanhf(float)
 declare void @lml_test_print(ptr)
 declare void @lml_test_record(ptr, i32)
 declare double @lml_trunc(double)
+declare double @lml_dmin(double, double)
+declare double @lml_dmax(double, double)
+declare double @lml_dclamp(double, double, double)
+declare i64 @lml_hash_f64(double, i64)
+declare <4 x double> @lml_exp4(<4 x double>)
+declare <4 x double> @lml_log4(<4 x double>)
+declare double @lml_erfinv(double)
+declare double @lml_next_double_up(double)
+declare double @lml_next_double_down(double)
+declare double @lml_lerp_f64(double, double, double)
+declare double @lml_safe_sqrt_f64(double)
+declare double @lml_safe_asin_f64(double)
+declare double @lml_safe_acos_f64(double)
+declare double @lml_diff_of_products_f64(double, double, double, double)
+declare double @lml_sum_of_products_f64(double, double, double, double)
+declare i32 @lml_quadratic_f64(double, double, double, ptr, ptr)
+declare i32 @lml_find_interval_f64(i32, ptr, double)
+declare double @lml_add_then_next_up_f64(double, double)
+declare double @lml_add_then_next_down_f64(double, double)
+declare double @lml_sub_then_next_up_f64(double, double)
+declare double @lml_sub_then_next_down_f64(double, double)
+declare double @lml_mul_then_next_up_f64(double, double)
+declare double @lml_mul_then_next_down_f64(double, double)
+declare double @lml_div_then_next_up_f64(double, double)
+declare double @lml_div_then_next_down_f64(double, double)
+declare %struct.LmlInterval64 @lml_interval_from_error_f64(double, double)
+declare %struct.LmlInterval64 @lml_interval_add_f64(%struct.LmlInterval64, %struct.LmlInterval64)
+declare %struct.LmlInterval64 @lml_interval_sub_f64(%struct.LmlInterval64, %struct.LmlInterval64)
+declare %struct.LmlInterval64 @lml_interval_mul_f64(%struct.LmlInterval64, %struct.LmlInterval64)
+declare double @llvm.fabs.f64(double)
 declare ptr @lml_utf16_to_utf8_alloc(ptr, ptr)
 declare i16 @lml_wch_upper_ascii(i16)
 declare i32 @lml_wstr_cmp(ptr, ptr)
@@ -149,6 +192,9 @@ entry:
   %lanes = call i1 @check_lanes()
   %rc_lanes = zext i1 %lanes to i32
   call void @lml_test_record(ptr @label_lanes, i32 %rc_lanes)
+  %fp64_ext = call i1 @check_fp64_ext()
+  %rc_fp64_ext = zext i1 %fp64_ext to i32
+  call void @lml_test_record(ptr @label_fp64_ext, i32 %rc_fp64_ext)
   ret void
 }
 
@@ -483,4 +529,167 @@ entry:
   %pass4 = and i1 %pass3, %nonzero
   %pass5 = and i1 %pass4, %one
   ret i1 %pass5
+}
+
+define internal i1 @check_fp64_ext() nounwind {
+entry:
+  %t0 = alloca double, align 8
+  %t1 = alloca double, align 8
+  %slot = alloca double, align 8
+  store double 3.5, ptr %slot, align 8
+  %h_raw = call i64 @lml_murmur_hash64a(ptr %slot, i64 8, i64 13)
+  %h_val = call i64 @lml_hash_f64(double 3.5, i64 13)
+  %h_m0 = call i64 @lml_hash_f64(double -0.0, i64 7)
+  %h_p0 = call i64 @lml_hash_f64(double 0.0, i64 7)
+  %ok_hash = icmp eq i64 %h_raw, %h_val
+  %ok_h0 = icmp eq i64 %h_m0, %h_p0
+
+  %dmin = call double @lml_dmin(double 0.0, double -0.0)
+  %dmin_b = bitcast double %dmin to i64
+  %ok_dmin = icmp eq i64 %dmin_b, -9223372036854775808
+  %dmax = call double @lml_dmax(double +qnan, double 3.0)
+  %ok_dmax = fcmp oeq double %dmax, 3.0
+  %dcl = call double @lml_dclamp(double 10.0, double 0.0, double 2.0)
+  %ok_dcl = fcmp oeq double %dcl, 2.0
+
+  %up = call double @lml_next_double_up(double -0.0)
+  %dn = call double @lml_next_double_down(double 0.0)
+  %up_b = bitcast double %up to i64
+  %dn_b = bitcast double %dn to i64
+  %ok_up = icmp eq i64 %up_b, 1
+  %ok_dn = icmp eq i64 %dn_b, -9223372036854775807
+
+  %lr0 = call double @lml_lerp_f64(double 0.0, double 2.0, double 6.0)
+  %lr1 = call double @lml_lerp_f64(double 1.0, double 2.0, double 6.0)
+  %lrm = call double @lml_lerp_f64(double 0.5, double -2.0, double 6.0)
+  %ok_lr0 = fcmp oeq double %lr0, 2.0
+  %ok_lr1 = fcmp oeq double %lr1, 6.0
+  %ok_lrm = fcmp oeq double %lrm, 2.0
+
+  %ssq = call double @lml_safe_sqrt_f64(double -1.0)
+  %sas = call double @lml_safe_asin_f64(double -2.0)
+  %sac = call double @lml_safe_acos_f64(double 2.0)
+  %ok_ssq = fcmp oeq double %ssq, 0.0
+  %ok_sas = fcmp oeq double %sas, 0xBFF921FB54442D18
+  %ok_sac = fcmp oeq double %sac, 0.0
+
+  ; Compensated exact product tests: (1 + 2^-30)*(1 + 2^-30) - 1*1 == 2^-29 + 2^-60
+  ; Actually test 100000001*100000001 - 100000000*100000002 == 1 (exact in 53-bit via FMA)
+  %dop = call double @lml_diff_of_products_f64(double 100000001.0, double 100000001.0, double 100000000.0, double 100000002.0)
+  %sop = call double @lml_sum_of_products_f64(double 100000001.0, double 100000001.0, double -100000000.0, double 100000002.0)
+  %ok_dop = fcmp oeq double %dop, 1.0
+  %ok_sop = fcmp oeq double %sop, 1.0
+
+  %qok = call i32 @lml_quadratic_f64(double 1.0, double -3.0, double 2.0, ptr %t0, ptr %t1)
+  %r0 = load double, ptr %t0, align 8
+  %r1 = load double, ptr %t1, align 8
+  %qbad = call i32 @lml_quadratic_f64(double 1.0, double 0.0, double 1.0, ptr %t0, ptr %t1)
+  %ok_q1 = icmp eq i32 %qok, 1
+  %ok_q2 = fcmp oeq double %r0, 1.0
+  %ok_q3 = fcmp oeq double %r1, 2.0
+  %ok_q4 = icmp eq i32 %qbad, 0
+
+  %fi0 = call i32 @lml_find_interval_f64(i32 5, ptr @knots_d, double 0.25)
+  %fi1 = call i32 @lml_find_interval_f64(i32 64, ptr @knots64_d, double 37.5)
+  %fi2 = call i32 @lml_find_interval_f64(i32 64, ptr @knots64_d, double 99.0)
+  %ok_fi = icmp eq i32 %fi0, 2
+  %ok_fi1 = icmp eq i32 %fi1, 37
+  %ok_fi2 = icmp eq i32 %fi2, 62
+
+  %e4 = call <4 x double> @lml_exp4(<4 x double> <double 0.0, double 1.0, double -inf, double +inf>)
+  %e4_0 = extractelement <4 x double> %e4, i64 0
+  %e4_2 = extractelement <4 x double> %e4, i64 2
+  %e4_3 = extractelement <4 x double> %e4, i64 3
+  %ok_e4 = fcmp oeq double %e4_0, 1.0
+  %ok_e4b = fcmp oeq double %e4_2, 0.0
+  %ok_e4c = fcmp oeq double %e4_3, +inf
+  %l4 = call <4 x double> @lml_log4(<4 x double> <double 1.0, double 0x4005BF0A8B145769, double 0.0, double +inf>)
+  %l4_0 = extractelement <4 x double> %l4, i64 0
+  %l4_2 = extractelement <4 x double> %l4, i64 2
+  %ok_l4 = fcmp oeq double %l4_0, 0.0
+  %ok_l4b = fcmp oeq double %l4_2, -inf
+
+  %ei = call double @lml_erfinv(double 0.9)
+  %ef = call double @lml_erf(double %ei)
+  %ei_err = fsub double %ef, 0.9
+  %ei_abs = call double @llvm.fabs.f64(double %ei_err)
+  %ok_ei = fcmp olt double %ei_abs, 1.0e-14
+
+  %au = call double @lml_add_then_next_up_f64(double 1.0, double 2.0)
+  %ad = call double @lml_add_then_next_down_f64(double 1.0, double 2.0)
+  %su = call double @lml_sub_then_next_up_f64(double 3.0, double 1.0)
+  %sd = call double @lml_sub_then_next_down_f64(double 3.0, double 1.0)
+  %mu = call double @lml_mul_then_next_up_f64(double 2.0, double 3.0)
+  %md = call double @lml_mul_then_next_down_f64(double 2.0, double 3.0)
+  %du = call double @lml_div_then_next_up_f64(double 6.0, double 2.0)
+  %dd = call double @lml_div_then_next_down_f64(double 6.0, double 2.0)
+  %ok_au = fcmp ogt double %au, 3.0
+  %ok_ad = fcmp olt double %ad, 3.0
+  %ok_su = fcmp ogt double %su, 2.0
+  %ok_sd = fcmp olt double %sd, 2.0
+  %ok_mu = fcmp ogt double %mu, 6.0
+  %ok_md = fcmp olt double %md, 6.0
+  %ok_du = fcmp ogt double %du, 3.0
+  %ok_dd = fcmp olt double %dd, 3.0
+
+  %ia = call %struct.LmlInterval64 @lml_interval_from_error_f64(double 2.0, double 0.5)
+  %ib = call %struct.LmlInterval64 @lml_interval_from_error_f64(double 3.0, double 0.0)
+  %isum = call %struct.LmlInterval64 @lml_interval_add_f64(%struct.LmlInterval64 %ia, %struct.LmlInterval64 %ib)
+  %idiff = call %struct.LmlInterval64 @lml_interval_sub_f64(%struct.LmlInterval64 %ib, %struct.LmlInterval64 %ia)
+  %iprod = call %struct.LmlInterval64 @lml_interval_mul_f64(%struct.LmlInterval64 %ia, %struct.LmlInterval64 %ib)
+  %sum_l = extractvalue %struct.LmlInterval64 %isum, 0
+  %sum_h = extractvalue %struct.LmlInterval64 %isum, 1
+  %dif_l = extractvalue %struct.LmlInterval64 %idiff, 0
+  %dif_h = extractvalue %struct.LmlInterval64 %idiff, 1
+  %prd_l = extractvalue %struct.LmlInterval64 %iprod, 0
+  %prd_h = extractvalue %struct.LmlInterval64 %iprod, 1
+  %ok_is = fcmp olt double %sum_l, 4.5
+  %ok_ish = fcmp ogt double %sum_h, 5.5
+  %ok_id = fcmp olt double %dif_l, 0.5
+  %ok_idh = fcmp ogt double %dif_h, 1.5
+  %ok_ip = fcmp olt double %prd_l, 4.5
+  %ok_iph = fcmp ogt double %prd_h, 7.5
+
+  %p0 = and i1 %ok_hash, %ok_h0
+  %p1 = and i1 %p0, %ok_dmin
+  %p2 = and i1 %p1, %ok_dmax
+  %p3 = and i1 %p2, %ok_dcl
+  %p4 = and i1 %p3, %ok_up
+  %p5 = and i1 %p4, %ok_dn
+  %p6 = and i1 %p5, %ok_lr0
+  %p7 = and i1 %p6, %ok_lr1
+  %p8 = and i1 %p7, %ok_lrm
+  %p9 = and i1 %p8, %ok_ssq
+  %p10 = and i1 %p9, %ok_sas
+  %p11 = and i1 %p10, %ok_sac
+  %p12 = and i1 %p11, %ok_dop
+  %p13 = and i1 %p12, %ok_sop
+  %p14 = and i1 %p13, %ok_q1
+  %p15 = and i1 %p14, %ok_q2
+  %p16 = and i1 %p15, %ok_q3
+  %p17 = and i1 %p16, %ok_q4
+  %p18 = and i1 %p17, %ok_fi
+  %p19 = and i1 %p18, %ok_fi1
+  %p20 = and i1 %p19, %ok_fi2
+  %p21 = and i1 %p20, %ok_e4
+  %p22 = and i1 %p21, %ok_e4b
+  %p23 = and i1 %p22, %ok_e4c
+  %p24 = and i1 %p23, %ok_l4
+  %p25 = and i1 %p24, %ok_l4b
+  %p26 = and i1 %p25, %ok_ei
+  %p27 = and i1 %p26, %ok_au
+  %p28 = and i1 %p27, %ok_ad
+  %p29 = and i1 %p28, %ok_su
+  %p30 = and i1 %p29, %ok_sd
+  %p31 = and i1 %p30, %ok_mu
+  %p32 = and i1 %p31, %ok_md
+  %p33 = and i1 %p32, %ok_du
+  %p34 = and i1 %p33, %ok_dd
+  %p35 = and i1 %p34, %ok_is
+  %p36 = and i1 %p35, %ok_ish
+  %p37 = and i1 %p36, %ok_id
+  %p38 = and i1 %p37, %ok_idh
+  %p39 = and i1 %p38, %ok_ip
+  %p40 = and i1 %p39, %ok_iph
+  ret i1 %p40
 }
