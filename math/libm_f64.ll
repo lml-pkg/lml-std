@@ -2154,7 +2154,6 @@ finish:
 ; erf(x) -- Exact SunPro fdlibm s_erf.c (matches glibc & pbrt-cs Libm.cs)
 ; ============================================================================
 
-; API: FP64: Gaussian error function. For real input the result is in [-1,1].
 define internal double @erfc_pos(double %ax) nounwind memory(none) {
 entry:
   %ax2 = fmul double %ax, %ax
@@ -2216,6 +2215,7 @@ erfc_fin:
   ret double %erfc_v
 }
 
+; API: FP64: Gaussian error function. For real input the result is in [-1,1].
 define dso_local double @lml_erf(double %x) nounwind memory(none) {
 entry:
   %is_nan = fcmp uno double %x, %x
