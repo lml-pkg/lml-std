@@ -319,7 +319,7 @@ FP32: Gaussian error function. For real input the result is in [-1,1].
 declare double @lml_erfinv(double %x_in)
 ```
 
-FP64: Inverse error function after clamping to [-0.99999,0.99999]. Inputs of ±1 yield finite values rather than infinities.
+FP64: Inverse error function after clamping to [-0x1.fffffffffffffp-1,0x1.fffffffffffffp-1]. Inputs of ±1 yield finite values rather than infinities.
 
 - [Implementation](../../math/libm_f64.ll#L2315): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_core_math.ll#L612)
@@ -330,7 +330,7 @@ FP64: Inverse error function after clamping to [-0.99999,0.99999]. Inputs of ±1
 declare float @lml_erfinvf(float %x_in)
 ```
 
-Inverse error function after clamping to [-0.99999f,0.99999f]. Inputs of ±1 yield finite values rather than infinities.
+Inverse error function after clamping to [-0x1.fffffep-1,0x1.fffffep-1]. Inputs of ±1 yield finite values rather than infinities.
 
 - [Implementation](../../math/libm_f32.ll#L1137): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_math_compress.ll#L817)

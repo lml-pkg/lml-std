@@ -815,6 +815,12 @@ entry:
 
   %lerp = call float @lml_lerpf(float 0.25390625, float 0x47EFFFFFE0000000, float 0x47EFFFFFE0000000)
   %erf = call float @lml_erfinvf(float 0x3FEFFE94C0000000)
+  %erf_max = call float @lml_erfinvf(float 0x3FEFFFFFE0000000)
+  %erf_p1 = call float @lml_erfinvf(float 1.0)
+  %erf_nan = call float @lml_erfinvf(float 0x7FF8000000000000)
+  %ok_erf_max = call i1 @mc_ulp32_le(float %erf_max, i32 1081427915, i32 1)
+  %ok_erf_p1 = fcmp oeq float %erf_p1, %erf_max
+  %ok_erf_nan = fcmp uno float %erf_nan, %erf_nan
   %atan = call float @lml_atan2f(float 176.0, float 171.0)
   ; The exact product (31 * 2^50) * (1082401 * 2^53) is the overflow midpoint.
   %diff = call float @lml_diff_of_products(float 0x435F000000000000, float 0x4480842100000000, float 1.0, float 1.0)
@@ -828,7 +834,10 @@ entry:
   %same_l = fcmp oeq float %l, 2.0
   %same_h = fcmp oeq float %h, 3.0
   %ok_lerp = call i1 @mc_ulp32_le(float %lerp, i32 2139095039, i32 0)
-  %ok_erf = call i1 @mc_ulp32_le(float %erf, i32 1076490432, i32 1)
+  %ok_erf0 = call i1 @mc_ulp32_le(float %erf, i32 1076490432, i32 1)
+  %ok_erf_a = and i1 %ok_erf0, %ok_erf_max
+  %ok_erf_b = and i1 %ok_erf_p1, %ok_erf_nan
+  %ok_erf = and i1 %ok_erf_a, %ok_erf_b
   %ok_atan = call i1 @mc_ulp32_le(float %atan, i32 1061994525, i32 1)
   %ok_diff = call i1 @mc_ulp32_le(float %diff, i32 2139095039, i32 0)
   %ok_sum = call i1 @mc_ulp32_le(float %sum, i32 2139095039, i32 0)

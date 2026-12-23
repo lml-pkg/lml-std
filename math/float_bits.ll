@@ -6,6 +6,7 @@ declare i1 @llvm.is.fpclass.f32(float, i32 immarg)
 declare i1 @llvm.is.fpclass.f64(double, i32 immarg)
 declare float @llvm.sqrt.f32(float)
 declare double @llvm.sqrt.f64(double)
+declare double @llvm.fabs.f64(double)
 declare float @llvm.fmuladd.f32(float, float, float)
 declare i32 @llvm.ctlz.i32(i32, i1)
 declare float @lml_powf(float, float)
@@ -561,24 +562,49 @@ entry:
 define internal { double, double } @two_prod_f64(double %a, double %b) nounwind memory(none) alwaysinline {
 entry:
   %p = fmul double %a, %b
-  %ca = fmul double %a, 134217729.0 ; 2^27 + 1
-  %ca_d = fsub double %ca, %a
+  %ap = call double @llvm.fabs.f64(double %p)
+  %p_fin = fcmp olt double %ap, 0x7FF0000000000000
+  %aa = call double @llvm.fabs.f64(double %a)
+  %ab = call double @llvm.fabs.f64(double %b)
+  ; Scale operands exceeding 2^995 (or when |p| > 2^1020) by 2^-28 so Dekker splitting never overflows.
+  %a_big = fcmp ogt double %aa, 0x7E20000000000000
+  %b_big = fcmp ogt double %ab, 0x7E20000000000000
+  %p_big = fcmp ogt double %ap, 0x7FB0000000000000
+  %a_ge_b = fcmp oge double %aa, %ab
+  %sa_p = and i1 %p_big, %a_ge_b
+  %sa = or i1 %a_big, %sa_p
+  %b_gt_a = fcmp ogt double %ab, %aa
+  %sb_p = and i1 %p_big, %b_gt_a
+  %sb = or i1 %b_big, %sb_p
+  %scale_a = select i1 %sa, double 0x3E30000000000000, double 1.0
+  %scale_b = select i1 %sb, double 0x3E30000000000000, double 1.0
+  %a_s = fmul double %a, %scale_a
+  %b_s = fmul double %b, %scale_b
+  %p_s = fmul double %a_s, %b_s
+  %ca = fmul double %a_s, 134217729.0 ; 2^27 + 1
+  %ca_d = fsub double %ca, %a_s
   %ah = fsub double %ca, %ca_d
-  %al = fsub double %a, %ah
-  %cb = fmul double %b, 134217729.0
-  %cb_d = fsub double %cb, %b
+  %al = fsub double %a_s, %ah
+  %cb = fmul double %b_s, 134217729.0
+  %cb_d = fsub double %cb, %b_s
   %bh = fsub double %cb, %cb_d
-  %bl = fsub double %b, %bh
+  %bl = fsub double %b_s, %bh
   %ahbh = fmul double %ah, %bh
-  %e0 = fsub double %ahbh, %p
+  %e0 = fsub double %ahbh, %p_s
   %ahbl = fmul double %ah, %bl
   %e1 = fadd double %e0, %ahbl
   %albh = fmul double %al, %bh
   %e2 = fadd double %e1, %albh
   %albl = fmul double %al, %bl
-  %err0 = fadd double %e2, %albl
-  %err_nan = fcmp uno double %err0, %err0
-  %err = select i1 %err_nan, double 0.0, double %err0
+  %err_s = fadd double %e2, %albl
+  %inv_a = select i1 %sa, double 0x41B0000000000000, double 1.0
+  %inv_b = select i1 %sb, double 0x41B0000000000000, double 1.0
+  %inv = fmul double %inv_a, %inv_b
+  %err_sc = fmul double %err_s, %inv
+  %err_nan = fcmp uno double %err_sc, %err_sc
+  %err_not_nan = xor i1 %err_nan, true
+  %err_ok = and i1 %p_fin, %err_not_nan
+  %err = select i1 %err_ok, double %err_sc, double 0.0
   %r0 = insertvalue { double, double } poison, double %p, 0
   %r1 = insertvalue { double, double } %r0, double %err, 1
   ret { double, double } %r1

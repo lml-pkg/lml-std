@@ -6,6 +6,7 @@ declare double @lml_atan2(double, double) nounwind memory(none)
 declare double @lml_exp(double) nounwind memory(none)
 declare double @lml_log2(double) nounwind memory(none)
 declare double @lml_erf(double) nounwind memory(none)
+declare double @lml_erfinv(double) nounwind memory(none)
 declare double @lml_sin(double)
 declare double @lml_cos(double)
 declare void @lml_sincos(double, ptr captures(none), ptr captures(none)) nounwind memory(argmem: write)
@@ -1132,64 +1133,23 @@ tail:
   ret float %res2
 }
 
-; Clamped pbrt-v4 estimate followed by one binary64 Newton step.
-; API: Inverse error function after clamping to [-0.99999f,0.99999f]. Inputs of ±1 yield finite values rather than infinities.
+; Delegates to full-range FP64 @lml_erfinv after clamping to binary32 ±(1 - 2^-24).
+; API: Inverse error function after clamping to [-0x1.fffffep-1,0x1.fffffep-1]. Inputs of ±1 yield finite values rather than infinities.
 define dso_local float @lml_erfinvf(float %x_in) nounwind memory(none) {
 entry:
-  %lo = fcmp olt float %x_in, 0xBFEFFFEB00000000
-  %hi = fcmp ogt float %x_in, 0x3FEFFFEB00000000
-  %x0 = select i1 %lo, float 0xBFEFFFEB00000000, float %x_in
-  %x = select i1 %hi, float 0x3FEFFFEB00000000, float %x0
+  %is_nan = fcmp uno float %x_in, %x_in
+  br i1 %is_nan, label %ret_nan, label %clamp
+ret_nan:
+  ret float %x_in
+clamp:
+  %lo = fcmp olt float %x_in, 0xBFEFFFFFE0000000
+  %hi = fcmp ogt float %x_in, 0x3FEFFFFFE0000000
+  %x0 = select i1 %lo, float 0xBFEFFFFFE0000000, float %x_in
+  %x = select i1 %hi, float 0x3FEFFFFFE0000000, float %x0
   %xd = fpext float %x to double
-  %xx = fmul double %xd, %xd
-  %diff = fsub double 1.0, %xx
-  %omx2 = fptrunc double %diff to float
-  %lw = call float @lml_logf(float %omx2)
-  %w = fneg float %lw
-  %lt5 = fcmp olt float %w, 5.0
-  br i1 %lt5, label %branch1, label %branch2
-branch1:
-  %w1 = fsub float %w, 2.5
-  %u2 = fmul float %w1, %w1
-  %u4 = fmul float %u2, %u2
-  %u8 = fmul float %u4, %u4
-  %a01 = call float @llvm.fmuladd.f32(float 0x3FCF91EC60000000, float %w1, float 0x3FF805C5E0000000)
-  %a23 = call float @llvm.fmuladd.f32(float 0xBF548A8100000000, float %w1, float 0xBF711C9DE0000000)
-  %a45 = call float @llvm.fmuladd.f32(float 0xBED26B5820000000, float %w1, float 0x3F2CA65B60000000)
-  %a67 = call float @llvm.fmuladd.f32(float 0x3E970966C0000000, float %w1, float 0xBECD8E6AE0000000)
-  %a03 = call float @llvm.fmuladd.f32(float %a23, float %u2, float %a01)
-  %a47 = call float @llvm.fmuladd.f32(float %a67, float %u2, float %a45)
-  %a07 = call float @llvm.fmuladd.f32(float %a47, float %u4, float %a03)
-  %p1 = call float @llvm.fmuladd.f32(float 0x3E5E2CB100000000, float %u8, float %a07)
-  br label %refine
-branch2:
-  %sw = call float @llvm.sqrt.f32(float %w)
-  %w2 = fsub float %sw, 3.0
-  %v2 = fmul float %w2, %w2
-  %v4 = fmul float %v2, %v2
-  %v8 = fmul float %v4, %v4
-  %b01 = call float @llvm.fmuladd.f32(float 0x3FF006DB60000000, float %w2, float 0x4006A9EFC0000000)
-  %b23 = call float @llvm.fmuladd.f32(float 0xBF7F38BAE0000000, float %w2, float 0x3F8354AFC0000000)
-  %b45 = call float @llvm.fmuladd.f32(float 0xBF6E17BCE0000000, float %w2, float 0x3F77824F60000000)
-  %b67 = call float @llvm.fmuladd.f32(float 0x3F1A76AD60000000, float %w2, float 0x3F561B8E40000000)
-  %b03 = call float @llvm.fmuladd.f32(float %b23, float %v2, float %b01)
-  %b47 = call float @llvm.fmuladd.f32(float %b67, float %v2, float %b45)
-  %b07 = call float @llvm.fmuladd.f32(float %b47, float %v4, float %b03)
-  %p2 = call float @llvm.fmuladd.f32(float 0xBF2A3E1360000000, float %v8, float %b07)
-  br label %refine
-refine:
-  %p = phi float [ %p1, %branch1 ], [ %p2, %branch2 ]
-  %pd = fpext float %p to double
-  %y = fmul double %pd, %xd
-  %erf = call double @lml_erf(double %y)
-  %err = fsub double %xd, %erf
-  %yy = fmul double %y, %y
-  %exp = call double @lml_exp(double %yy)
-  %slope_inv = fmul double %exp, 0x3FEC5BF891B4EF6B ; sqrt(pi)/2
-  %delta = fmul double %err, %slope_inv
-  %root = fadd double %y, %delta
-  %rounded = fptrunc double %root to float
-  %res = call float @llvm.copysign.f32(float %rounded, float %x)
+  %yd = call double @lml_erfinv(double %xd)
+  %yf = fptrunc double %yd to float
+  %res = call float @llvm.copysign.f32(float %yf, float %x)
   ret float %res
 }
 

@@ -577,7 +577,13 @@ entry:
   ; Actually test 100000001*100000001 - 100000000*100000002 == 1 (exact in 53-bit via FMA)
   %dop = call double @lml_diff_of_products_f64(double 100000001.0, double 100000001.0, double 100000000.0, double 100000002.0)
   %sop = call double @lml_sum_of_products_f64(double 100000001.0, double 100000001.0, double -100000000.0, double 100000002.0)
-  %ok_dop = fcmp oeq double %dop, 1.0
+  %dop_big1 = call double @lml_diff_of_products_f64(double 0x7E70000002000000, double 0x3FF0000002000000, double 0x7E70000000000000, double 0x3FF0000004000000)
+  %dop_big2 = call double @lml_diff_of_products_f64(double 0x5FE0000002000000, double 0x5FE0000002000000, double 0x5FE0000000000000, double 0x5FE0000004000000)
+  %ok_dop0 = fcmp oeq double %dop, 1.0
+  %ok_dop1 = fcmp oeq double %dop_big1, 0x7B10000000000000
+  %ok_dop2 = fcmp oeq double %dop_big2, 0x7C70000000000000
+  %ok_dop01 = and i1 %ok_dop0, %ok_dop1
+  %ok_dop = and i1 %ok_dop01, %ok_dop2
   %ok_sop = fcmp oeq double %sop, 1.0
 
   %qok = call i32 @lml_quadratic_f64(double 1.0, double -3.0, double 2.0, ptr %t0, ptr %t1)
@@ -613,7 +619,37 @@ entry:
   %ef = call double @lml_erf(double %ei)
   %ei_err = fsub double %ef, 0.9
   %ei_abs = call double @llvm.fabs.f64(double %ei_err)
-  %ok_ei = fcmp olt double %ei_abs, 1.0e-14
+  %ok_ei0 = fcmp olt double %ei_abs, 1.0e-14
+  ; Full-range tail, clamping, NaN, and signed-zero regression tests
+  %ei_99999 = call double @lml_erfinv(double 0x3FEFFFEB074A771D)
+  %ei_99999_d = fsub double %ei_99999, 0x4008FCC0194983BC
+  %ei_99999_a = call double @llvm.fabs.f64(double %ei_99999_d)
+  %ok_ei_99999 = fcmp olt double %ei_99999_a, 1.0e-13
+  %ei_1e12 = call double @lml_erfinv(double 0x3FEFFFFFFFFFDCD1)
+  %ei_1e12_d = fsub double %ei_1e12, 0x40142B0A68F708BA
+  %ei_1e12_a = call double @llvm.fabs.f64(double %ei_1e12_d)
+  %ok_ei_1e12 = fcmp olt double %ei_1e12_a, 1.0e-13
+  %ei_max = call double @lml_erfinv(double 0x3FEFFFFFFFFFFFFF)
+  %ei_max_d = fsub double %ei_max, 0x4017744F8F74E94A
+  %ei_max_a = call double @llvm.fabs.f64(double %ei_max_d)
+  %ok_ei_max = fcmp olt double %ei_max_a, 1.0e-13
+  %ei_p1 = call double @lml_erfinv(double 1.0)
+  %ei_m1 = call double @lml_erfinv(double -1.0)
+  %ei_nan = call double @lml_erfinv(double 0x7FF8000000000000)
+  %ei_mz = call double @lml_erfinv(double -0.0)
+  %ei_mz_bits = bitcast double %ei_mz to i64
+  %ok_ei_p1 = fcmp oeq double %ei_p1, %ei_max
+  %ei_m1_neg = fneg double %ei_p1
+  %ok_ei_m1_eq = fcmp oeq double %ei_m1, %ei_m1_neg
+  %ok_ei_nan = fcmp uno double %ei_nan, %ei_nan
+  %ok_ei_mz = icmp eq i64 %ei_mz_bits, -9223372036854775808
+  %ok_ei_a = and i1 %ok_ei0, %ok_ei_99999
+  %ok_ei_b = and i1 %ok_ei_1e12, %ok_ei_max
+  %ok_ei_c = and i1 %ok_ei_p1, %ok_ei_m1_eq
+  %ok_ei_d = and i1 %ok_ei_nan, %ok_ei_mz
+  %ok_ei_ab = and i1 %ok_ei_a, %ok_ei_b
+  %ok_ei_cd = and i1 %ok_ei_c, %ok_ei_d
+  %ok_ei = and i1 %ok_ei_ab, %ok_ei_cd
 
   %au = call double @lml_add_then_next_up_f64(double 1.0, double 2.0)
   %ad = call double @lml_add_then_next_down_f64(double 1.0, double 2.0)
