@@ -36,4 +36,3 @@ With LLVM 23 (`clang`, `opt`, `ld.lld`, `llvm-readobj`) on `PATH`:
 2. Run `lml lint` across all package and test directories and `lml test` (when `lml` is available).
 3. Cross-compile every `.ll` module with `clang -x ir -target <triple> -O0/-O2 -fno-stack-protector -Wno-override-module -c` across all applicable target triples (`x86_64`/`aarch64` Windows & Linux, `arm64` macOS) with 0 warnings/errors.
 4. Build and run static Zero-CRT `test_std` (`-O0` and `-O2`, verifying `NeededLibraries []`) and dynamic `tests/test_netmath_regress.ll` (`-O0` and `-O2`).
-5. Ensure no personal filesystem paths or temporary build/scratch artifacts are committed.
