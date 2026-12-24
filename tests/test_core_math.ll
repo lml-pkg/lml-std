@@ -55,7 +55,10 @@ declare i8 @lml_ascii_upper(i8)
 declare double @lml_asin(double)
 declare float @lml_asinf(float)
 declare double @lml_atan(double)
+declare float @lml_atan2f(float, float)
 declare float @lml_atanf(float)
+declare float @lml_expf(float)
+declare float @lml_hypotf(float, float)
 declare void @lml_buf64_free(ptr)
 declare void @lml_buf64_init(ptr)
 declare i32 @lml_buf64_push_bytes(ptr, ptr, i64)
@@ -436,6 +439,46 @@ entry:
   %fmodf_ok = fcmp oeq float %fmodf, -1.5
   %ldexpf = call float @lml_ldexpf(float 0.75, i32 3)
   %ldexpf_ok = fcmp oeq float %ldexpf, 6.0
+  %ld_ovf = call float @lml_ldexpf(float 1.0, i32 1000)
+  %ld_ovf_ok = fcmp oeq float %ld_ovf, 0x7FF0000000000000
+  %ld_udf = call float @lml_ldexpf(float 1.0, i32 -1000)
+  %ld_udf_ok = fcmp oeq float %ld_udf, 0.0
+  %at_pz = call float @lml_atan2f(float -0.0, float -1.0)
+  %at_pz_ok = fcmp oeq float %at_pz, 0xC00921FB60000000
+  %at_ii = call float @lml_atan2f(float 0x7FF0000000000000, float 0xFFF0000000000000)
+  %at_ii_ok = fcmp oeq float %at_ii, 0x4002D97C80000000
+  %at_n = call float @lml_atan2f(float 0x7FF8000000000000, float 1.0)
+  %at_n_ok = fcmp uno float %at_n, %at_n
+  %ex_ovf = call float @lml_expf(float 0x40562E4300000000)
+  %ex_ovf_ok = fcmp oeq float %ex_ovf, 0x7FF0000000000000
+  %ex_udf = call float @lml_expf(float 0xC059FE36A0000000)
+  %ex_udf_ok = fcmp oeq float %ex_udf, 0.0
+  %l2_z = call float @lml_log2f(float 0.0)
+  %l2_z_ok = fcmp oeq float %l2_z, 0xFFF0000000000000
+  %l2_neg = call float @lml_log2f(float -1.0)
+  %l2_neg_ok = fcmp uno float %l2_neg, %l2_neg
+  %lp_m1 = call float @lml_log1pf(float -1.0)
+  %lp_m1_ok = fcmp oeq float %lp_m1, 0xFFF0000000000000
+  %lp_nz = call float @lml_log1pf(float -0.0)
+  %lp_nz_b = bitcast float %lp_nz to i32
+  %lp_nz_ok = icmp eq i32 %lp_nz_b, -2147483648
+  %em_sat = call float @lml_expm1f(float -20.0)
+  %em_sat_ok = fcmp oeq float %em_sat, -1.0
+  %em_nz = call float @lml_expm1f(float -0.0)
+  %em_nz_b = bitcast float %em_nz to i32
+  %em_nz_ok = icmp eq i32 %em_nz_b, -2147483648
+  %hy_in = call float @lml_hypotf(float 0x7FF0000000000000, float 0x7FF8000000000000)
+  %hy_in_ok = fcmp oeq float %hy_in, 0x7FF0000000000000
+  %hy_34 = call float @lml_hypotf(float 3.0, float 4.0)
+  %hy_34_ok = fcmp oeq float %hy_34, 5.0
+  %th_p = call float @lml_tanhf(float 10.0)
+  %th_p_ok = fcmp oeq float %th_p, 1.0
+  %th_n = call float @lml_tanhf(float -10.0)
+  %th_n_ok = fcmp oeq float %th_n, -1.0
+  %sh_ovf = call float @lml_sinhf(float 90.0)
+  %sh_ovf_ok = fcmp oeq float %sh_ovf, 0x7FF0000000000000
+  %ch_ovf = call float @lml_coshf(float -90.0)
+  %ch_ovf_ok = fcmp oeq float %ch_ovf, 0x7FF0000000000000
   %pass1 = and i1 %s0, %c1
   %pass2 = and i1 %pass1, %floorf_ok
   %pass3 = and i1 %pass2, %ceilf_ok
@@ -454,7 +497,26 @@ entry:
   %pass16 = and i1 %pass15, %cbrtf_ok
   %pass17 = and i1 %pass16, %fmodf_ok
   %pass18 = and i1 %pass17, %ldexpf_ok
-  ret i1 %pass18
+  %ea0 = and i1 %ld_ovf_ok, %ld_udf_ok
+  %ea1 = and i1 %at_pz_ok, %at_ii_ok
+  %ea2 = and i1 %at_n_ok, %ex_ovf_ok
+  %ea3 = and i1 %ex_udf_ok, %l2_z_ok
+  %ea4 = and i1 %l2_neg_ok, %lp_m1_ok
+  %ea5 = and i1 %lp_nz_ok, %em_sat_ok
+  %ea6 = and i1 %em_nz_ok, %hy_in_ok
+  %ea7 = and i1 %hy_34_ok, %th_p_ok
+  %ea8 = and i1 %th_n_ok, %sh_ovf_ok
+  %ea9 = and i1 %ch_ovf_ok, %pass18
+  %eb0 = and i1 %ea0, %ea1
+  %eb1 = and i1 %ea2, %ea3
+  %eb2 = and i1 %ea4, %ea5
+  %eb3 = and i1 %ea6, %ea7
+  %eb4 = and i1 %ea8, %ea9
+  %ec0 = and i1 %eb0, %eb1
+  %ec1 = and i1 %eb2, %eb3
+  %ec2 = and i1 %ec0, %ec1
+  %all_f32 = and i1 %ec2, %eb4
+  ret i1 %all_f32
 }
 
 define internal i1 @check_float64() nounwind {

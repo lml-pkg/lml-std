@@ -17,6 +17,9 @@ extern float lml_sinf(float), lml_cosf(float), lml_tanf(float), lml_expf(float),
 extern float lml_logf(float), lml_log2f(float), lml_erff(float),
     lml_erfinvf(float);
 extern float lml_powf(float, float), lml_atan2f(float, float);
+extern float lml_expm1f(float), lml_log1pf(float), lml_sinhf(float),
+    lml_coshf(float), lml_tanhf(float);
+extern float lml_hypotf(float, float), lml_ldexpf(float, int32_t);
 extern float lml_half_to_f32(uint16_t);
 extern uint16_t lml_f32_to_half(float);
 extern f4 lml_exp4f(f4), lml_log4f(f4), lml_exp4f_approx(f4),
@@ -199,10 +202,19 @@ STAT(sin4, 1);
 STAT(cos4, 1);
 STAT(exp4, 1);
 STAT(pow4, 1);
+STAT(expm1x, 1);
+STAT(log1px, 1);
+STAT(hypotxy, 1);
+STAT(sinhx, 1);
+STAT(coshx, 1);
+STAT(tanhx, 1);
+STAT(ldexpx, 0);
 STAT(approx_lanes, 0);
-static Stat *stats[] = {&sine,  &cosine, &tangent, &exponential, &logarithm,
-                        &log2x, &arctan, &power,   &error_fn,    &inverse_erf,
-                        &sin4,  &cos4,   &exp4,    &pow4,        &approx_lanes};
+static Stat *stats[] = {&sine,   &cosine,  &tangent, &exponential, &logarithm,
+                        &log2x,  &arctan,  &power,   &error_fn,    &inverse_erf,
+                        &sin4,   &cos4,    &exp4,    &pow4,        &expm1x,
+                        &log1px, &hypotxy, &sinhx,   &coshx,       &tanhx,
+                        &ldexpx, &approx_lanes};
 static unsigned lane_diff[5];
 static double max_log4_error;
 static void group(f4 values, f4 exponents) {
@@ -230,6 +242,12 @@ static void group(f4 values, f4 exponents) {
     compare(&power, -fabsf(x), y, lml_powf(-fabsf(x), y),
             binary(mpfr_pow, -fabsf(x), y));
     compare(&error_fn, x, 0, lml_erff(x), unary(mpfr_erf, x));
+    compare(&expm1x, x, 0, lml_expm1f(x), unary(mpfr_expm1, x));
+    compare(&log1px, x, 0, lml_log1pf(x), unary(mpfr_log1p, x));
+    compare(&hypotxy, x, y, lml_hypotf(x, y), binary(mpfr_hypot, x, y));
+    compare(&sinhx, x, 0, lml_sinhf(x), unary(mpfr_sinh, x));
+    compare(&coshx, x, 0, lml_coshf(x), unary(mpfr_cosh, x));
+    compare(&tanhx, x, 0, lml_tanhf(x), unary(mpfr_tanh, x));
     compare(&sin4, x, 0, ss[j], s);
     compare(&cos4, x, 0, cc[j], c);
     compare(&exp4, x, 0, ee[j], e);
@@ -251,6 +269,41 @@ static void group(f4 values, f4 exponents) {
       lane_diff[k] += distance(scalar[k], lanes[k]) != 0;
   }
 }
+static void extra_edges(void) {
+  // Targeted IEEE-754 edge cases for the 10 optimized FP32 kernels.
+  const float edge_vals[] = {0.0f, -0.0f, INFINITY, -INFINITY, NAN,
+                             FLT_TRUE_MIN, -FLT_TRUE_MIN, FLT_MIN, -FLT_MIN,
+                             FLT_MAX, -FLT_MAX, 1.0f, -1.0f, -0.99999994f,
+                             88.7228317f, 88.7228394f, -103.972076f, -103.972084f,
+                             89.4159851f, 89.4159927f, -89.4159851f, -89.4159927f,
+                             -17.3286781f, -17.3286800f, 9.0109129f, 9.0109138f,
+                             -9.0109129f, -9.0109138f, 0x1p-12f, -0x1p-12f,
+                             0x1p-25f, -0x1p-25f, 0.34657356f, -0.34657356f};
+  const int32_t exps[] = {-1000, -300, -150, -149, -126, -1, 0, 1, 3, 127, 150, 300, 1000};
+  const size_t nv = sizeof(edge_vals) / sizeof(*edge_vals);
+  for (size_t i = 0; i < nv; ++i) {
+    float x = edge_vals[i];
+    compare(&exponential, x, 0, lml_expf(x), unary(mpfr_exp, x));
+    compare(&expm1x, x, 0, lml_expm1f(x), unary(mpfr_expm1, x));
+    compare(&log2x, x, 0, lml_log2f(x), unary(mpfr_log2, x));
+    compare(&log1px, x, 0, lml_log1pf(x), unary(mpfr_log1p, x));
+    compare(&sinhx, x, 0, lml_sinhf(x), unary(mpfr_sinh, x));
+    compare(&coshx, x, 0, lml_coshf(x), unary(mpfr_cosh, x));
+    compare(&tanhx, x, 0, lml_tanhf(x), unary(mpfr_tanh, x));
+    for (size_t k = 0; k < sizeof(exps) / sizeof(*exps); ++k)
+      compare(&ldexpx, x, (float)exps[k], lml_ldexpf(x, exps[k]), ldexpf(x, exps[k]));
+  }
+  const float pair_vals[] = {0.0f, -0.0f, 1.0f, -1.0f, INFINITY, -INFINITY, NAN,
+                             FLT_TRUE_MIN, -FLT_TRUE_MIN, FLT_MAX, -FLT_MAX,
+                             3.0f, -4.0f, 1e20f, -1e20f};
+  const size_t np = sizeof(pair_vals) / sizeof(*pair_vals);
+  for (size_t i = 0; i < np; ++i)
+    for (size_t j = 0; j < np; ++j) {
+      float x = pair_vals[i], y = pair_vals[j];
+      compare(&arctan, x, y, lml_atan2f(x, y), binary(mpfr_atan2, x, y));
+      compare(&hypotxy, x, y, lml_hypotf(x, y), binary(mpfr_hypot, x, y));
+    }
+}
 int main(int argc, char **argv) {
   if (argc > 2 || (argc == 2 && strcmp(argv[1], "--deep"))) {
     fputs("usage: check-math.sh [--deep]\n", stderr);
@@ -262,6 +315,7 @@ int main(int argc, char **argv) {
          (long)mpfr_get_prec(a));
   half();
   decimals(512 * per);
+  extra_edges();
   const f4 special[] = {{0, -0.0f, INFINITY, -INFINITY},
                         {NAN, -1, 1, FLT_MAX},
                         {-FLT_MIN, FLT_MIN, FLT_TRUE_MIN, -FLT_TRUE_MIN},

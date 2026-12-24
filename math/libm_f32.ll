@@ -2,29 +2,21 @@
 ; Scalar and SIMD kernels with widened intermediates where needed.
 ; Zero CRT/libm/compiler-rt libcalls on all 5 targets.
 
-declare double @lml_atan2(double, double) nounwind memory(none)
-declare double @lml_exp(double) nounwind memory(none)
-declare double @lml_log2(double) nounwind memory(none)
-declare double @lml_erf(double) nounwind memory(none)
 declare double @lml_erfinv(double) nounwind memory(none)
 declare double @lml_sin(double)
 declare double @lml_cos(double)
 declare void @lml_sincos(double, ptr captures(none), ptr captures(none)) nounwind memory(argmem: write)
 declare double @lml_tan(double)
-declare double @lml_expm1(double)
-declare double @lml_log1p(double)
-declare double @lml_hypot(double, double)
-declare double @lml_sinh(double)
-declare double @lml_cosh(double)
-declare double @lml_tanh(double)
 declare double @lml_fmod(double, double)
-declare double @lml_ldexp(double, i32)
 
 declare float @llvm.sqrt.f32(float)
+declare double @llvm.sqrt.f64(double)
 declare float @llvm.fabs.f32(float)
+declare double @llvm.fabs.f64(double)
 declare float @llvm.fmuladd.f32(float, float, float)
 declare double @llvm.fmuladd.f64(double, double, double)
 declare float @llvm.copysign.f32(float, float)
+declare double @llvm.copysign.f64(double, double)
 declare <4 x float> @llvm.fabs.v4f32(<4 x float>)
 declare <4 x float> @llvm.fmuladd.v4f32(<4 x float>, <4 x float>, <4 x float>)
 declare <4 x double> @llvm.fmuladd.v4f64(<4 x double>, <4 x double>, <4 x double>)
@@ -564,27 +556,170 @@ entry:
   ret float %res
 }
 
+define internal double @atan_d_for_f32(double %q) nounwind memory(none) alwaysinline {
+entry:
+  %ax = call double @llvm.fabs.f64(double %q)
+  %gt_hi = fcmp ogt double %ax, 0x4003504F333F9DE6 ; tan(3*pi/8)
+  br i1 %gt_hi, label %hi, label %chk_mid
+hi:
+  %t_hi = fdiv double -1.0, %ax
+  br label %poly
+chk_mid:
+  %gt_mid = fcmp ogt double %ax, 0x3FDA827999FCEF32 ; tan(pi/8)
+  br i1 %gt_mid, label %mid, label %lo
+mid:
+  %num_m = fsub double %ax, 1.0
+  %den_m = fadd double %ax, 1.0
+  %t_mid = fdiv double %num_m, %den_m
+  br label %poly
+lo:
+  br label %poly
+poly:
+  %t = phi double [ %t_hi, %hi ], [ %t_mid, %mid ], [ %ax, %lo ]
+  %base = phi double [ 0x3FF921FB54442D18, %hi ], [ 0x3FE921FB54442D18, %mid ], [ 0.0, %lo ]
+  ; Degree-21 odd Estrin on |t| <= tan(pi/8) in double (err < 7e-11 -> <= 1 ULP in f32)
+  %t2 = fmul double %t, %t
+  %t4 = fmul double %t2, %t2
+  %t8 = fmul double %t4, %t4
+  %t16 = fmul double %t8, %t8
+  %p01 = call double @llvm.fmuladd.f64(double 0x3FC999999999999A, double %t2, double 0xBFD5555555555555)
+  %p23 = call double @llvm.fmuladd.f64(double 0x3FBC71C71C71C71C, double %t2, double 0xBFC2492492492492)
+  %p45 = call double @llvm.fmuladd.f64(double 0x3FB3B13B13B13B14, double %t2, double 0xBFB745D1745D1746)
+  %p67 = call double @llvm.fmuladd.f64(double 0x3FAE1E1E1E1E1E1E, double %t2, double 0xBFB1111111111111)
+  %p89 = call double @llvm.fmuladd.f64(double 0x3FA8618618618618, double %t2, double 0xBFAAF286BCA1AF28)
+  %p03 = call double @llvm.fmuladd.f64(double %p23, double %t4, double %p01)
+  %p47 = call double @llvm.fmuladd.f64(double %p67, double %t4, double %p45)
+  %p07 = call double @llvm.fmuladd.f64(double %p47, double %t8, double %p03)
+  %p = call double @llvm.fmuladd.f64(double %p89, double %t16, double %p07)
+  %t3 = fmul double %t, %t2
+  %s = call double @llvm.fmuladd.f64(double %t3, double %p, double %t)
+  %r = fadd double %base, %s
+  %signed = call double @llvm.copysign.f64(double %r, double %q)
+  ret double %signed
+}
+
 ; API: FP32: Return the quadrant-aware angle in radians. Argument order is y, then x.
 define dso_local float @lml_atan2f(float %y, float %x) nounwind memory(none) {
 entry:
+  %any_nan = fcmp uno float %x, %y
+  br i1 %any_nan, label %ret_nan, label %chk_y0
+ret_nan:
+  ret float 0x7FF8000000000000
+chk_y0:
+  %y0 = fcmp oeq float %y, 0.0
+  br i1 %y0, label %handle_y0, label %chk_x0
+handle_y0:
+  %xb = bitcast float %x to i32
+  %xneg = icmp slt i32 %xb, 0
+  %pi_sy = call float @llvm.copysign.f32(float 0x400921FB60000000, float %y)
+  %ry0 = select i1 %xneg, float %pi_sy, float %y
+  ret float %ry0
+chk_x0:
+  %x0 = fcmp oeq float %x, 0.0
+  br i1 %x0, label %handle_x0, label %chk_inf
+handle_x0:
+  %pi2_sy = call float @llvm.copysign.f32(float 0x3FF921FB60000000, float %y)
+  ret float %pi2_sy
+chk_inf:
+  %ax = call float @llvm.fabs.f32(float %x)
+  %ay = call float @llvm.fabs.f32(float %y)
+  %xi = fcmp oeq float %ax, 0x7FF0000000000000
+  %yi = fcmp oeq float %ay, 0x7FF0000000000000
+  %any_i = or i1 %xi, %yi
+  br i1 %any_i, label %handle_inf, label %finite
+handle_inf:
+  %both_i = and i1 %xi, %yi
+  br i1 %both_i, label %inf_both, label %inf_one
+inf_both:
+  %xlt = fcmp olt float %x, 0.0
+  %mag = select i1 %xlt, float 0x4002D97C80000000, float 0x3FE921FB60000000
+  %rb = call float @llvm.copysign.f32(float %mag, float %y)
+  ret float %rb
+inf_one:
+  br i1 %xi, label %inf_x, label %inf_y
+inf_x:
+  %xlt2 = fcmp olt float %x, 0.0
+  %pi_i = call float @llvm.copysign.f32(float 0x400921FB60000000, float %y)
+  %z_i = call float @llvm.copysign.f32(float 0.0, float %y)
+  %rx = select i1 %xlt2, float %pi_i, float %z_i
+  ret float %rx
+inf_y:
+  %ry = call float @llvm.copysign.f32(float 0x3FF921FB60000000, float %y)
+  ret float %ry
+finite:
   %yd = fpext float %y to double
   %xd = fpext float %x to double
-  %rd = call double @lml_atan2(double %yd, double %xd)
-  %r = fptrunc double %rd to float
-  ret float %r
+  %q = fdiv double %yd, %xd
+  %a = call double @atan_d_for_f32(double %q)
+  %xpos = fcmp ogt float %x, 0.0
+  br i1 %xpos, label %ret_pos, label %ret_neg
+ret_pos:
+  %rp = fptrunc double %a to float
+  ret float %rp
+ret_neg:
+  %ypos = fcmp ogt float %y, 0.0
+  %shift = select i1 %ypos, double 0x400921FB54442D18, double 0xC00921FB54442D18
+  %adj = fadd double %a, %shift
+  %rn = fptrunc double %adj to float
+  ret float %rn
 }
 
 ; ============================================================================
 ; Exponentials: expf, exp2f, expm1f
 ; ============================================================================
 
+; Branchless hardware-double exp kernel for finite xd with round(xd / ln2) in [-150, 129].
+define internal double @exp_d_fast(double %xd) nounwind memory(none) alwaysinline {
+entry:
+  %t_sh = call double @llvm.fmuladd.f64(double %xd, double 0x3FF71547652B82FE, double 6755399441055744.0)
+  %kd = fsub double %t_sh, 6755399441055744.0
+  %nkd = fneg double %kd
+  %r0 = call double @llvm.fmuladd.f64(double %nkd, double 0x3FE62E42FEE00000, double %xd)
+  %r = call double @llvm.fmuladd.f64(double %nkd, double 0x3DEA39EF35793C76, double %r0)
+  %r2 = fmul double %r, %r
+  %r4 = fmul double %r2, %r2
+  %r8 = fmul double %r4, %r4
+  ; Degree-9 Estrin for exp(r) on [-ln2/2, ln2/2] (err < 1.1e-11 -> <= 1 ULP in f32)
+  %e01 = fadd double 1.0, %r
+  %e23 = call double @llvm.fmuladd.f64(double 0x3FC5555555555555, double %r, double 0x3FE0000000000000)
+  %e45 = call double @llvm.fmuladd.f64(double 0x3F81111111111111, double %r, double 0x3FA5555555555555)
+  %e67 = call double @llvm.fmuladd.f64(double 0x3F2A01A01A01A01A, double %r, double 0x3F56C16C16C16C17)
+  %e89 = call double @llvm.fmuladd.f64(double 0x3EC71DE3A556C734, double %r, double 0x3EFA01A01A01A01A)
+  %e03 = call double @llvm.fmuladd.f64(double %e23, double %r2, double %e01)
+  %e47 = call double @llvm.fmuladd.f64(double %e67, double %r2, double %e45)
+  %e07 = call double @llvm.fmuladd.f64(double %e47, double %r4, double %e03)
+  %p = call double @llvm.fmuladd.f64(double %e89, double %r8, double %e07)
+  %tb = bitcast double %t_sh to i64
+  %k32 = trunc i64 %tb to i32
+  %k64 = sext i32 %k32 to i64
+  %biased = add i64 %k64, 1023
+  %sc_b = shl i64 %biased, 52
+  %sc = bitcast i64 %sc_b to double
+  %res = fmul double %p, %sc
+  ret double %res
+}
+
 ; API: FP32: Natural exponential. Large positive values can overflow to infinity.
 define dso_local float @lml_expf(float %x) nounwind memory(none) {
 entry:
+  %gt_lo = fcmp ogt float %x, 0xC059FE36A0000000 ; -103.972084f
+  %lt_hi = fcmp olt float %x, 0x40562E4300000000 ;  88.722839f
+  %in_range = and i1 %gt_lo, %lt_hi
+  br i1 %in_range, label %fast, label %on_special
+fast:
   %xd = fpext float %x to double
-  %rd = call double @lml_exp(double %xd)
-  %r = fptrunc double %rd to float
-  ret float %r
+  %ed = call double @exp_d_fast(double %xd)
+  %res = fptrunc double %ed to float
+  ret float %res
+on_special:
+  %is_nan = fcmp uno float %x, %x
+  br i1 %is_nan, label %ret_x, label %chk_ovf
+ret_x:
+  ret float %x
+chk_ovf:
+  %ovf = fcmp oge float %x, 0x40562E4300000000
+  %rs = select i1 %ovf, float 0x7FF0000000000000, float 0.0
+  ret float %rs
 }
 
 ; API: FP32: Raise two to the supplied real exponent. Very negative arguments can underflow to zero.
@@ -656,10 +791,47 @@ split_scale:
 ; API: FP32: Compute exp(x)-1 without the direct subtraction loss near zero.
 define dso_local float @lml_expm1f(float %x) nounwind memory(none) {
 entry:
-  %d = fpext float %x to double
-  %r = call double @lml_expm1(double %d)
-  %f = fptrunc double %r to float
-  ret float %f
+  %ax = call float @llvm.fabs.f32(float %x)
+  %tiny = fcmp olt float %ax, 0x3E60000000000000 ; 2^-25 (preserves -0.0 and subnormals)
+  br i1 %tiny, label %ret_x, label %chk_ovf
+ret_x:
+  ret float %x
+chk_ovf:
+  %ovf_or_nan = fcmp uge float %x, 0x40562E4300000000 ; 88.722839f or NaN
+  br i1 %ovf_or_nan, label %on_ovf, label %chk_sat
+on_ovf:
+  %is_nan = fcmp uno float %x, %x
+  %ro = select i1 %is_nan, float %x, float 0x7FF0000000000000
+  ret float %ro
+chk_sat:
+  %sat = fcmp ole float %x, 0xC031542460000000 ; -17.328680f
+  br i1 %sat, label %ret_m1, label %chk_small
+ret_m1:
+  ret float -1.0
+chk_small:
+  %small = fcmp olt float %ax, 0x3FD62E42E0000000 ; ~ln(2)/2
+  br i1 %small, label %do_small, label %do_exp
+do_small:
+  %xd = fpext float %x to double
+  %x2 = fmul double %xd, %xd
+  %x4 = fmul double %x2, %x2
+  ; Degree-9 Estrin for xd + xd^2 * (1/2 + xd/6 + ... + xd^7/9!) (err < 7e-12)
+  %q01 = call double @llvm.fmuladd.f64(double 0x3FC5555555555555, double %xd, double 0x3FE0000000000000)
+  %q23 = call double @llvm.fmuladd.f64(double 0x3F81111111111111, double %xd, double 0x3FA5555555555555)
+  %q45 = call double @llvm.fmuladd.f64(double 0x3F2A01A01A01A01A, double %xd, double 0x3F56C16C16C16C17)
+  %q67 = call double @llvm.fmuladd.f64(double 0x3EC71DE3A556C734, double %xd, double 0x3EFA01A01A01A01A)
+  %q03 = call double @llvm.fmuladd.f64(double %q23, double %x2, double %q01)
+  %q47 = call double @llvm.fmuladd.f64(double %q67, double %x2, double %q45)
+  %q = call double @llvm.fmuladd.f64(double %q47, double %x4, double %q03)
+  %rs = call double @llvm.fmuladd.f64(double %x2, double %q, double %xd)
+  %fs = fptrunc double %rs to float
+  ret float %fs
+do_exp:
+  %xe = fpext float %x to double
+  %e = call double @exp_d_fast(double %xe)
+  %em1 = fsub double %e, 1.0
+  %fe = fptrunc double %em1 to float
+  ret float %fe
 }
 
 ; ============================================================================
@@ -725,32 +897,9 @@ core:
   ret float %res
 }
 
-; API: FP32: Base-two logarithm. Use a strictly positive finite input for a finite result.
-define dso_local float @lml_log2f(float %x) nounwind memory(none) {
+; 16-entry nearest-table log2(x) in double (~49 bits accurate, zero fdiv)
+define internal double @log2f_pos_f64(i32 %xb, i32 %ebias) nounwind memory(none) alwaysinline {
 entry:
-  %xd = fpext float %x to double
-  %rd = call double @lml_log2(double %xd)
-  %r = fptrunc double %rd to float
-  ret float %r
-}
-
-; API: FP32: Compute log(1+x) near zero. Supply x greater than -1 for a finite result.
-define dso_local float @lml_log1pf(float %x) nounwind memory(none) {
-entry:
-  %d = fpext float %x to double
-  %r = call double @lml_log1p(double %d)
-  %f = fptrunc double %r to float
-  ret float %f
-}
-
-; ============================================================================
-; Power: powf (plain f64 16-entry log2 + exp2, <= 0.52 ULP, full IEEE-754)
-; ============================================================================
-
-; Positive-base core for finite positive normal (or pre-normalized) x and finite y
-define internal float @powf_pos_f64(i32 %xb, i32 %ebias, float %y) nounwind memory(none) alwaysinline {
-entry:
-  ; 16-entry nearest-table log2(x) in double (~49 bits accurate, zero fdiv)
   %xb_r = add i32 %xb, 262144 ; + 0x00040000 (round to nearest 1/16)
   %e_raw = lshr i32 %xb_r, 23
   %e = add i32 %e_raw, %ebias
@@ -779,6 +928,109 @@ entry:
   %ed = sitofp i32 %e to double
   %el = fadd double %ed, %l16
   %l2x = call double @llvm.fmuladd.f64(double %u, double %q, double %el)
+  ret double %l2x
+}
+
+; API: FP32: Base-two logarithm. Use a strictly positive finite input for a finite result.
+define dso_local float @lml_log2f(float %x) nounwind memory(none) {
+entry:
+  %bits0 = bitcast float %x to i32
+  %u = sub i32 %bits0, 8388608 ; 0x00800000
+  %special = icmp uge i32 %u, 2130706432 ; 0x7F000000 (not positive normal)
+  br i1 %special, label %on_special, label %fast
+fast:
+  %l2 = call double @log2f_pos_f64(i32 %bits0, i32 -127)
+  %rf = fptrunc double %l2 to float
+  ret float %rf
+on_special:
+  %is_z = fcmp oeq float %x, 0.0
+  br i1 %is_z, label %ret_ninf, label %chk_bad
+ret_ninf:
+  ret float 0xFFF0000000000000
+chk_bad:
+  %bad = fcmp ult float %x, 0.0 ; NaN or < 0
+  br i1 %bad, label %ret_nan, label %chk_inf
+ret_nan:
+  ret float 0x7FF8000000000000
+chk_inf:
+  %is_inf = fcmp oeq float %x, 0x7FF0000000000000
+  br i1 %is_inf, label %ret_inf, label %do_sub
+ret_inf:
+  ret float 0x7FF0000000000000
+do_sub:
+  %xs = fmul float %x, 16777216.0 ; 2^24
+  %bs = bitcast float %xs to i32
+  %l2s = call double @log2f_pos_f64(i32 %bs, i32 -151)
+  %rfs = fptrunc double %l2s to float
+  ret float %rfs
+}
+
+; API: FP32: Compute log(1+x) near zero. Supply x greater than -1 for a finite result.
+define dso_local float @lml_log1pf(float %x) nounwind memory(none) {
+entry:
+  %ax = call float @llvm.fabs.f32(float %x)
+  %tiny = fcmp olt float %ax, 0x3E60000000000000 ; 2^-25 (preserves -0.0 and subnormals)
+  br i1 %tiny, label %ret_x, label %chk_nan
+ret_x:
+  ret float %x
+chk_nan:
+  %is_nan = fcmp uno float %x, %x
+  br i1 %is_nan, label %ret_x, label %chk_m1
+chk_m1:
+  %is_m1 = fcmp oeq float %x, -1.0
+  br i1 %is_m1, label %ret_ninf, label %chk_lt_m1
+ret_ninf:
+  ret float 0xFFF0000000000000
+chk_lt_m1:
+  %lt_m1 = fcmp olt float %x, -1.0
+  br i1 %lt_m1, label %ret_nan, label %chk_inf
+ret_nan:
+  ret float 0x7FF8000000000000
+chk_inf:
+  %is_inf = fcmp oeq float %x, 0x7FF0000000000000
+  br i1 %is_inf, label %ret_x, label %compute
+compute:
+  %xd = fpext float %x to double
+  %u = fadd double 1.0, %xd
+  %ub = bitcast double %u to i64
+  %eu = lshr i64 %ub, 52
+  %e0 = sub i64 %eu, 1023
+  %um = and i64 %ub, 4503599627370495 ; 0x000FFFFFFFFFFFFF
+  %mb0 = or i64 %um, 4607182418800017408 ; 0x3FF0000000000000 -> [1, 2)
+  %ge_sq2 = icmp uge i64 %mb0, 4609047870845172685 ; 0x3FF6A09E667F3BCD = sqrt(2)
+  %e1 = add i64 %e0, 1
+  %e = select i1 %ge_sq2, i64 %e1, i64 %e0
+  %mb1 = sub i64 %mb0, 4503599627370496 ; 0x0010000000000000
+  %mb = select i1 %ge_sq2, i64 %mb1, i64 %mb0
+  %m = bitcast i64 %mb to double
+  %num = fsub double %m, 1.0
+  %den = fadd double %m, 1.0
+  %s = fdiv double %num, %den ; |s| <= 3 - 2*sqrt(2) ~= 0.17157
+  %z = fmul double %s, %s
+  %z2 = fmul double %z, %z
+  %z4 = fmul double %z2, %z2
+  ; Degree-13 odd Estrin for 2 * atanh(s) (err < 4.5e-13 -> <= 1 ULP in f32)
+  %p01 = call double @llvm.fmuladd.f64(double 0x3FD999999999999A, double %z, double 0x3FE5555555555555)
+  %p23 = call double @llvm.fmuladd.f64(double 0x3FCC71C71C71C71C, double %z, double 0x3FD2492492492492)
+  %p45 = call double @llvm.fmuladd.f64(double 0x3FC3B13B13B13B14, double %z, double 0x3FC745D1745D1746)
+  %p03 = call double @llvm.fmuladd.f64(double %p23, double %z2, double %p01)
+  %p_tail = call double @llvm.fmuladd.f64(double %p45, double %z4, double %p03)
+  %p = call double @llvm.fmuladd.f64(double %z, double %p_tail, double 2.0)
+  %lm = fmul double %s, %p
+  %ed = sitofp i64 %e to double
+  %res_d = call double @llvm.fmuladd.f64(double %ed, double 0x3FE62E42FEFA39EF, double %lm)
+  %res = fptrunc double %res_d to float
+  ret float %res
+}
+
+; ============================================================================
+; Power: powf (plain f64 16-entry log2 + exp2, <= 0.52 ULP, full IEEE-754)
+; ============================================================================
+
+; Positive-base core for finite positive normal (or pre-normalized) x and finite y
+define internal float @powf_pos_f64(i32 %xb, i32 %ebias, float %y) nounwind memory(none) alwaysinline {
+entry:
+  %l2x = call double @log2f_pos_f64(i32 %xb, i32 %ebias)
   %yd = fpext float %y to double
   %p = fmul double %yd, %l2x
   ; Check f32 overflow/underflow before exp2
@@ -998,38 +1250,127 @@ core:
 ; API: FP32: Compute the Euclidean length of the two components, not its square.
 define dso_local float @lml_hypotf(float %x, float %y) nounwind memory(none) {
 entry:
-  %xd = fpext float %x to double
-  %yd = fpext float %y to double
-  %r = call double @lml_hypot(double %xd, double %yd)
-  %f = fptrunc double %r to float
-  ret float %f
+  %ax = call float @llvm.fabs.f32(float %x)
+  %ay = call float @llvm.fabs.f32(float %y)
+  ; IEEE-754: hypot(+-Inf, NaN) == +Inf takes precedence over NaN
+  %xinf = fcmp oeq float %ax, 0x7FF0000000000000
+  %yinf = fcmp oeq float %ay, 0x7FF0000000000000
+  %ainf = or i1 %xinf, %yinf
+  br i1 %ainf, label %ret_inf, label %chk_nan
+ret_inf:
+  ret float 0x7FF0000000000000
+chk_nan:
+  %any_nan = fcmp uno float %ax, %ay
+  br i1 %any_nan, label %ret_nan, label %compute
+ret_nan:
+  ret float 0x7FF8000000000000
+compute:
+  ; FLT_MAX^2 and FLT_TRUE_MIN^2 both fit comfortably in normal double (zero ovf/udf)
+  %xd = fpext float %ax to double
+  %yd = fpext float %ay to double
+  %y2 = fmul double %yd, %yd
+  %sum = call double @llvm.fmuladd.f64(double %xd, double %xd, double %y2)
+  %r = call double @llvm.sqrt.f64(double %sum)
+  %res = fptrunc double %r to float
+  ret float %res
 }
 
 ; API: FP32: Hyperbolic sine, not a circular function; large magnitudes can overflow.
 define dso_local float @lml_sinhf(float %x) nounwind memory(none) {
 entry:
-  %d = fpext float %x to double
-  %r = call double @lml_sinh(double %d)
-  %f = fptrunc double %r to float
-  ret float %f
+  %ax = call float @llvm.fabs.f32(float %x)
+  %tiny = fcmp olt float %ax, 0x3F30000000000000 ; 2^-12 (preserves -0.0 and subnormals)
+  br i1 %tiny, label %ret_x, label %chk_ovf
+ret_x:
+  ret float %x
+chk_ovf:
+  %ovf_or_nan = fcmp uge float %ax, 0x40565A9FA0000000 ; 89.4159927f or NaN
+  br i1 %ovf_or_nan, label %on_ovf, label %chk_small
+on_ovf:
+  %is_nan = fcmp uno float %x, %x
+  %si = call float @llvm.copysign.f32(float 0x7FF0000000000000, float %x)
+  %ro = select i1 %is_nan, float %x, float %si
+  ret float %ro
+chk_small:
+  %small = fcmp olt float %ax, 1.0
+  br i1 %small, label %do_small, label %do_exp
+do_small:
+  %xd = fpext float %ax to double
+  %x2 = fmul double %xd, %xd
+  %x4 = fmul double %x2, %x2
+  %x8 = fmul double %x4, %x4
+  ; Degree-11 odd Estrin for sinh(xd) on [0, 1) (err < 1.6e-10 -> <= 1 ULP in f32)
+  %p01 = call double @llvm.fmuladd.f64(double 0x3F81111111111111, double %x2, double 0x3FC5555555555555)
+  %p23 = call double @llvm.fmuladd.f64(double 0x3EC71DE3A556C734, double %x2, double 0x3F2A01A01A01A01A)
+  %p03 = call double @llvm.fmuladd.f64(double %p23, double %x4, double %p01)
+  %p = call double @llvm.fmuladd.f64(double 0x3E5AE64567F544E4, double %x8, double %p03)
+  %x3 = fmul double %xd, %x2
+  %mag_d = call double @llvm.fmuladd.f64(double %x3, double %p, double %xd)
+  %mag_f = fptrunc double %mag_d to float
+  %res_s = call float @llvm.copysign.f32(float %mag_f, float %x)
+  ret float %res_s
+do_exp:
+  %xe = fpext float %ax to double
+  %e = call double @exp_d_fast(double %xe)
+  %inv = fdiv double 1.0, %e
+  %diff = fsub double %e, %inv
+  %m2 = fmul double 0.5, %diff
+  %mag_e = fptrunc double %m2 to float
+  %res_e = call float @llvm.copysign.f32(float %mag_e, float %x)
+  ret float %res_e
 }
 
 ; API: FP32: Hyperbolic cosine with minimum 1 at zero. Large magnitudes can overflow.
 define dso_local float @lml_coshf(float %x) nounwind memory(none) {
 entry:
-  %d = fpext float %x to double
-  %r = call double @lml_cosh(double %d)
-  %f = fptrunc double %r to float
-  ret float %f
+  %ax = call float @llvm.fabs.f32(float %x)
+  %tiny = fcmp olt float %ax, 0x3F30000000000000 ; 2^-12
+  br i1 %tiny, label %ret_one, label %chk_ovf
+ret_one:
+  ret float 1.0
+chk_ovf:
+  %ovf_or_nan = fcmp uge float %ax, 0x40565A9FA0000000 ; 89.4159927f or NaN
+  br i1 %ovf_or_nan, label %on_ovf, label %do_exp
+on_ovf:
+  %is_nan = fcmp uno float %x, %x
+  %ro = select i1 %is_nan, float %x, float 0x7FF0000000000000
+  ret float %ro
+do_exp:
+  %xe = fpext float %ax to double
+  %e = call double @exp_d_fast(double %xe)
+  %inv = fdiv double 1.0, %e
+  %sum = fadd double %e, %inv
+  %m2 = fmul double 0.5, %sum
+  %res = fptrunc double %m2 to float
+  ret float %res
 }
 
 ; API: FP32: Hyperbolic tangent, bounded by -1 and 1 for real input.
 define dso_local float @lml_tanhf(float %x) nounwind memory(none) {
 entry:
-  %d = fpext float %x to double
-  %r = call double @lml_tanh(double %d)
-  %f = fptrunc double %r to float
-  ret float %f
+  %ax = call float @llvm.fabs.f32(float %x)
+  %big_or_nan = fcmp uge float %ax, 0x4022059680000000 ; 9.0109138f or NaN
+  br i1 %big_or_nan, label %on_big, label %chk_tiny
+on_big:
+  %is_nan = fcmp uno float %x, %x
+  %s1 = call float @llvm.copysign.f32(float 1.0, float %x)
+  %rb = select i1 %is_nan, float %x, float %s1
+  ret float %rb
+chk_tiny:
+  %tiny = fcmp olt float %ax, 0x3F30000000000000 ; 2^-12 (preserves -0.0 and subnormals)
+  br i1 %tiny, label %ret_x, label %compute
+ret_x:
+  ret float %x
+compute:
+  %xd = fpext float %ax to double
+  %x2 = fmul double 2.0, %xd
+  %e2 = call double @exp_d_fast(double %x2)
+  %num = fsub double %e2, 1.0
+  %den = fadd double %e2, 1.0
+  %q = fdiv double %num, %den
+  %mag = fptrunc double %q to float
+  %res = call float @llvm.copysign.f32(float %mag, float %x)
+  ret float %res
 }
 
 ; API: FP32: Floating remainder using a truncated quotient. Sign follows the dividend; divisor must be nonzero.
@@ -1045,10 +1386,18 @@ entry:
 ; API: FP32: Scale the significand by an integer power of two. Overflow and underflow are possible.
 define dso_local float @lml_ldexpf(float %x, i32 %e) nounwind memory(none) {
 entry:
+  %lt = icmp slt i32 %e, -300
+  %e0 = select i1 %lt, i32 -300, i32 %e
+  %gt = icmp sgt i32 %e0, 300
+  %ec = select i1 %gt, i32 300, i32 %e0
+  %e64 = sext i32 %ec to i64
+  %eb = add i64 %e64, 1023
+  %sb = shl i64 %eb, 52
+  %sc = bitcast i64 %sb to double
   %d = fpext float %x to double
-  %r = call double @lml_ldexp(double %d, i32 %e)
-  %f = fptrunc double %r to float
-  ret float %f
+  %sd = fmul double %d, %sc
+  %r = fptrunc double %sd to float
+  ret float %r
 }
 
 ; API: Return the signed binary fraction and write the base-two exponent to an i32. For nonzero finite input the magnitude is in [0.5,1).
