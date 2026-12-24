@@ -47,7 +47,7 @@ declare void @lml_test_print(ptr %s)
 Print a terminated test message without modifying the pass/fail counters.
 
 - [Implementation](../../test/test.ll#L21): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L330)
+- [Direct test](../../tests/test_core_math.ll#L333)
 
 ## lml_test_record
 
@@ -58,7 +58,7 @@ declare void @lml_test_record(ptr %name, i32 %ok)
 Print a named verdict and update global counters. Nonzero means success. Serialize reporting.
 
 - [Implementation](../../test/test.ll#L53): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L164)
+- [Direct test](../../tests/test_core_math.ll#L167)
 
 ## lml_test_reset
 

@@ -171,7 +171,7 @@ static float binary(int (*fn)(mpfr_ptr, mpfr_srcptr, mpfr_srcptr, mpfr_rnd_t),
 static float inverse(float x) {
   if (x == 0)
     return x;
-  mpfr_set_flt(a, fminf(fabsf(x), 0.99999f), R);
+  mpfr_set_flt(a, fminf(fabsf(x), 0x1.fffffep-1f), R);
   uint32_t lo = 0, hi = bits(4.0f);
   while (hi - lo > 1) {
     uint32_t mid = lo + (hi - lo) / 2;

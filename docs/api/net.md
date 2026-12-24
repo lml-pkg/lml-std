@@ -14,7 +14,7 @@ declare i32 @lml_ipv4_parse_endpoint(ptr captures(address_is_null) %hp, ptr capt
 Parse dotted decimal or localhost plus port. On 1 write network-order address and host-order port; on 0 leave both untouched.
 
 - [Implementation](../../net/ipv4.ll#L10): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L1002)
+- [Direct test](../../tests/test_math_compress.ll#L1011)
 
 ## lml_tcp_close
 
