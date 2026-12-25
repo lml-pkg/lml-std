@@ -178,20 +178,21 @@ init_out:
 prep_stack:
   %use_def = icmp sle i64 %stack_bytes, 0
   %req = select i1 %use_def, i64 4194304, i64 %stack_bytes
-  %ovf = icmp ugt i64 %req, -8192
+  ; Align stack and guard page to 64 KiB so 4K, 16K, and 64K Linux page-size kernels all work safely
+  %ovf = icmp ugt i64 %req, -131072
   br i1 %ovf, label %fail, label %do_mmap
 do_mmap:
-  %req1 = add i64 %req, 4095
-  %req_pg = and i64 %req1, -4096
-  %total = add i64 %req_pg, 4096
+  %req1 = add i64 %req, 65535
+  %req_pg = and i64 %req1, -65536
+  %total = add i64 %req_pg, 65536
   ; 3 = mmap(0, total, PROT_READ|PROT_WRITE=3, MAP_PRIVATE|MAP_ANONYMOUS=34, -1, 0)
   %raw = call i64 @lml_linux_syscall6_by_id(i32 3, i64 0, i64 %total, i64 3, i64 34, i64 -1, i64 0)
   %bad_m = icmp ugt i64 %raw, -4096
   br i1 %bad_m, label %fail, label %got_stack
 got_stack:
   %stk = inttoptr i64 %raw to ptr
-  ; 24 = mprotect(stk, 4096, PROT_NONE=0) guard page
-  %mp = call i64 @lml_linux_syscall3_by_id(i32 24, i64 %raw, i64 4096, i64 0)
+  ; 24 = mprotect(stk, 65536, PROT_NONE=0) guard page
+  %mp = call i64 @lml_linux_syscall3_by_id(i32 24, i64 %raw, i64 65536, i64 0)
   %guard_ok = icmp eq i64 %mp, 0
   br i1 %guard_ok, label %spawn, label %fail_unmap
 spawn:
