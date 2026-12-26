@@ -1,0 +1,18 @@
+{
+  "name": "lml/http1",
+  "version": "0.0.1",
+  "description": "Portable HTTP/1 response framing and static plaintext JSON POST",
+  "platforms": [
+    "windows",
+    "linux",
+    "macos"
+  ],
+  "dependencies": {
+    "lml/core": "path:../core",
+    "lml/net": "path:../net"
+  },
+  "sources": [
+    "response.ll",
+    "request.ll"
+  ]
+}

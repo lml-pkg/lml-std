@@ -49,6 +49,19 @@ Match a dashless flag name ignoring ASCII case and read a borrowed argument stri
 - [Implementation](../../cli/cli.ll#L94): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_std.ll#L1147)
 
+## lml_cli_env_read
+
+```llvm
+declare i32 @lml_cli_env_read(ptr captures(address_is_null) %key, ptr captures(address_is_null) %out_buf, i32 %cap)
+```
+
+Read an environment variable into a bounded NUL-terminated buffer. Return length or -1 for unavailable input.
+
+- [Implementation](../../cli/input_linux.ll#L33): linux-aarch64, linux-x86_64
+- [Implementation](../../cli/input_macos.ll#L35): macos-aarch64
+- [Implementation](../../cli/input_win.ll#L51): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_streams.ll#L144)
+
 ## lml_cli_match_flag
 
 ```llvm
@@ -114,3 +127,27 @@ Emit temporary UTF-8 words via callback. Nonzero continues; 0 rejects the word a
 
 - [Implementation](../../cli/argv.ll#L269): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_std.ll#L1121)
+
+## lml_cli_stdin_read
+
+```llvm
+declare i32 @lml_cli_stdin_read(ptr %buf, i32 %cap)
+```
+
+Read up to cap bytes of standard input. Return byte count, 0 at EOF or -1 on failure.
+
+- [Implementation](../../cli/input_linux.ll#L9): linux-aarch64, linux-x86_64
+- [Implementation](../../cli/input_macos.ll#L11): macos-aarch64
+- [Implementation](../../cli/input_win.ll#L14): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_streams.ll#L142)
+
+## lml_cli_stdin_read_line
+
+```llvm
+declare i32 @lml_cli_stdin_read_line(ptr captures(none) %ctx, ptr captures(none) %line_buf)
+```
+
+Use a zero-initialized LmlStdinReader and initialized ByteBuf. Replace buffer with one line including LF if present. Return 0 at EOF or failure.
+
+- [Implementation](../../cli/line.ll#L11): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_streams.ll#L136)

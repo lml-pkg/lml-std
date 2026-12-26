@@ -248,6 +248,39 @@ Set length to zero, preserving capacity and a terminator when allocated.
 - [Implementation](../../core/core.ll#L481): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_std.ll#L1422)
 
+## lml_buf_drain_prefix
+
+```llvm
+declare void @lml_buf_drain_prefix(ptr captures(none) %buf, i32 %drop_n)
+```
+
+Remove up to drop_n bytes in place, retaining capacity. Nonpositive counts do nothing.
+
+- [Implementation](../../core/slice.ll#L293): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_streams.ll#L139)
+
+## lml_buf_eq_cstr
+
+```llvm
+declare i1 @lml_buf_eq_cstr(ptr captures(none) %buf, ptr captures(none) %lit)
+```
+
+Compare the full buffer length and contents with a NUL-terminated string, including any embedded zero bytes in the buffer.
+
+- [Implementation](../../core/slice.ll#L181): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_streams.ll#L109)
+
+## lml_buf_find_nl
+
+```llvm
+declare i32 @lml_buf_find_nl(ptr captures(none) %buf)
+```
+
+Return the first LF byte offset or -1 if absent. Does not consume input.
+
+- [Implementation](../../core/slice.ll#L265): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_streams.ll#L137)
+
 ## lml_buf_free
 
 ```llvm
@@ -279,7 +312,7 @@ declare i32 @lml_buf_push_bytes(ptr captures(none) %buf, ptr captures(address) %
 Append the given byte span and maintain a trailing NUL. Check for 1 before using the new data; growth may invalidate pointers.
 
 - [Implementation](../../core/core.ll#L601): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L391)
+- [Direct test](../../tests/test_std.ll#L392)
 
 ## lml_buf_push_cstr
 
@@ -345,7 +378,7 @@ declare i32 @lml_ceil_f32_to_i32_saturating(float %x)
 Round toward positive infinity; clamp overflow to signed i32 endpoints and map NaN to zero.
 
 - [Implementation](../../core/core.ll#L1021): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L198)
+- [Direct test](../../tests/test_std.ll#L199)
 
 ## lml_cpu_relax
 
@@ -428,7 +461,7 @@ declare i32 @lml_floor_f32_to_i32_saturating(float %x)
 Round toward negative infinity; clamp overflow to signed i32 endpoints and map NaN to zero.
 
 - [Implementation](../../core/core.ll#L995): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L197)
+- [Direct test](../../tests/test_std.ll#L198)
 
 ## lml_fmax
 
@@ -494,7 +527,7 @@ declare void @lml_fmt_f64_general(ptr captures(none) %buf, double %v_in, i32 %pr
 Append 1–15 significant digits, ties to even, trimming fractional zeros. Precision below range selects 6; above range selects 15.
 
 - [Implementation](../../core/fmt.ll#L1085): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L377)
+- [Direct test](../../tests/test_std.ll#L378)
 
 ## lml_fmt_i64
 
@@ -573,7 +606,7 @@ declare i32 @lml_iclamp(i32 %v, i32 %lo, i32 %hi)
 Clamp a signed i32 to ordered inclusive limits.
 
 - [Implementation](../../core/core.ll#L986): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L200)
+- [Direct test](../../tests/test_std.ll#L201)
 
 ## lml_linux_save_startup
 
@@ -782,7 +815,7 @@ declare i64 @lml_pack_win32_point(i32 %x, i32 %y)
 Pack two signed i32 coordinates into the Win32 POINT ABI: x low, y high. Not a pointer or an LPARAM of two 16-bit fields.
 
 - [Implementation](../../core/core.ll#L1079): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L201)
+- [Direct test](../../tests/test_std.ll#L202)
 
 ## lml_parse_f32
 
@@ -815,7 +848,7 @@ declare i32 @lml_parse_f64_slice(ptr %s, i64 %len, ptr captures(address_is_null)
 Parse a double prefix from len bytes, not necessarily terminated. Check success and the end pointer to require full consumption.
 
 - [Implementation](../../core/fmt.ll#L733): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L327)
+- [Direct test](../../tests/test_std.ll#L328)
 
 ## lml_parse_i64
 
@@ -837,7 +870,18 @@ declare i32 @lml_parse_i64_slice(ptr %s, i64 %len, ptr captures(address_is_null)
 Parse a signed i64 prefix from len bytes, not necessarily terminated. Check success and the end pointer to require full consumption.
 
 - [Implementation](../../core/fmt.ll#L70): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L312)
+- [Direct test](../../tests/test_std.ll#L313)
+
+## lml_parse_u64_digits
+
+```llvm
+declare i32 @lml_parse_u64_digits(ptr captures(address_is_null) %s, i32 %len, i32 %allow_plus, ptr captures(none) %out_val)
+```
+
+Parse an entire decimal slice with optional plus if enabled. On overflow or invalid input return 0 without writing the output.
+
+- [Implementation](../../core/slice.ll#L218): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_streams.ll#L80)
 
 ## lml_realloc
 
@@ -927,7 +971,7 @@ declare i32 @lml_rng_uniform_u32_below(ptr captures(none) %rng, i32 %b)
 Sample below the unsigned exclusive bound with rejection. Supply a positive bound; draws consumed can vary.
 
 - [Implementation](../../core/rng.ll#L61): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L387)
+- [Direct test](../../tests/test_std.ll#L388)
 
 ## lml_round_f32_to_i32_saturating
 
@@ -938,7 +982,7 @@ declare i32 @lml_round_f32_to_i32_saturating(float %x)
 Round ties away from zero; clamp overflow to signed i32 endpoints and map NaN to zero.
 
 - [Implementation](../../core/core.ll#L1047): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L199)
+- [Direct test](../../tests/test_std.ll#L200)
 
 ## lml_stderr_write
 
@@ -975,7 +1019,7 @@ declare i32 @lml_str_append(ptr captures(address_is_null) %dst, i32 %cap, ptr ca
 Append a terminated string into caller-owned storage. Capacity counts bytes including room for the NUL. Allow for truncation.
 
 - [Implementation](../../core/core.ll#L1422): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L535)
+- [Direct test](../../tests/test_std.ll#L536)
 
 ## lml_str_cmp
 
@@ -1019,7 +1063,7 @@ declare i32 @lml_str_ends_with(ptr captures(address_is_null) %s, ptr captures(ad
 Return 1 when the terminated byte suffix matches, 0 otherwise. No case folding.
 
 - [Implementation](../../core/core.ll#L1314): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L254)
+- [Direct test](../../tests/test_std.ll#L255)
 
 ## lml_str_eq
 
@@ -1041,7 +1085,7 @@ declare i32 @lml_str_eq_ascii_icase(ptr captures(address_is_null) %a, ptr captur
 Compare terminated bytes with ASCII case folding; 1 for equal and 0 otherwise. Not Unicode case folding.
 
 - [Implementation](../../core/core.ll#L1201): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L252)
+- [Direct test](../../tests/test_std.ll#L253)
 
 ## lml_str_find
 
@@ -1074,7 +1118,7 @@ declare i32 @lml_str_starts_with(ptr captures(address_is_null) %s, ptr captures(
 Return 1 when the terminated byte prefix matches, 0 otherwise. No case folding.
 
 - [Implementation](../../core/core.ll#L1287): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L253)
+- [Direct test](../../tests/test_std.ll#L254)
 
 ## lml_str_trim_inplace
 
@@ -1085,7 +1129,7 @@ declare void @lml_str_trim_inplace(ptr %s)
 Remove surrounding whitespace in a writable terminated byte string; the contents may move.
 
 - [Implementation](../../core/core.ll#L1447): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L250)
+- [Direct test](../../tests/test_std.ll#L251)
 
 ## lml_strdup
 
@@ -1143,6 +1187,28 @@ Transcode terminated text. Pass null output to query required UTF-8 bytes; provi
 - [Implementation](../../core/core.ll#L2624): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_std.ll#L1463)
 
+## lml_utf8_next
+
+```llvm
+declare %struct.LmlUtf8Step @lml_utf8_next(ptr captures(none) %s, i32 %len, i32 %pos)
+```
+
+Decode at a byte offset. Return {scalar,next}; invalid bytes consume one byte as U+FFFD, out of bounds returns {-1,pos}.
+
+- [Implementation](../../core/slice.ll#L324): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_streams.ll#L76)
+
+## lml_utf8_prefix_bytes
+
+```llvm
+declare i32 @lml_utf8_prefix_bytes(ptr captures(address_is_null) %s, i32 %len, i32 %max_chars)
+```
+
+Count bytes of the first max_chars code points of a valid UTF-8 slice. Does not validate the input.
+
+- [Implementation](../../core/slice.ll#L142): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_streams.ll#L75)
+
 ## lml_utf8_to_utf16_alloc
 
 ```llvm
@@ -1164,6 +1230,17 @@ Transcode terminated text. Pass null output to query required UTF-16 units; prov
 
 - [Implementation](../../core/core.ll#L2415): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_std.ll#L1464)
+
+## lml_utf8_trim_slice
+
+```llvm
+declare void @lml_utf8_trim_slice(ptr %s, i32 %len, ptr captures(none) %out_ptr, ptr captures(none) %out_len)
+```
+
+Return a borrowed slice trimmed of ASCII whitespace, U+0085, U+00A0 and U+3000. Empty input returns an empty static string.
+
+- [Implementation](../../core/slice.ll#L23): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_streams.ll#L72)
 
 ## lml_wch_upper_ascii
 
@@ -1196,7 +1273,7 @@ declare i32 @lml_wstr_append(ptr captures(address_is_null) %dst, i32 %cap, ptr c
 Append a terminated string into caller-owned storage. Capacity counts UTF-16 units including room for the NUL. Allow for truncation.
 
 - [Implementation](../../core/core.ll#L1994): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L536)
+- [Direct test](../../tests/test_std.ll#L537)
 
 ## lml_wstr_append_ch
 
@@ -1207,7 +1284,7 @@ declare i32 @lml_wstr_append_ch(ptr captures(address_is_null) %dst, i32 %cap, i1
 Append one code unit into caller-owned storage. Capacity counts UTF-16 units including room for the NUL. Allow for truncation.
 
 - [Implementation](../../core/core.ll#L2019): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L537)
+- [Direct test](../../tests/test_std.ll#L538)
 
 ## lml_wstr_cmp
 
@@ -1273,7 +1350,7 @@ declare i32 @lml_wstr_format_u32_dec(ptr captures(address_is_null) %dst, i32 %ca
 Write unsigned decimal digits to bounded UTF-16 storage. Capacity counts i16 units, not bytes.
 
 - [Implementation](../../core/core.ll#L2050): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L544)
+- [Direct test](../../tests/test_std.ll#L545)
 
 ## lml_wstr_is_blank
 

@@ -1,0 +1,33 @@
+{
+  "name": "lml/process",
+  "version": "0.0.1",
+  "description": "Pipe-backed filters (Linux/macOS) and fork workers (Linux) with unsupported-platform fallbacks",
+  "platforms": [
+    "windows",
+    "linux",
+    "macos"
+  ],
+  "dependencies": {
+    "lml/core": "path:../core"
+  },
+  "targets": {
+    "linux": {
+      "sources": [
+        "workers_linux.ll",
+        "run_linux.ll"
+      ]
+    },
+    "windows": {
+      "sources": [
+        "workers_fallback.ll",
+        "run_win.ll"
+      ]
+    },
+    "macos": {
+      "sources": [
+        "workers_fallback.ll",
+        "run_macos.ll"
+      ]
+    }
+  }
+}

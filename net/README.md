@@ -15,3 +15,7 @@ Windows (`ws2_32.dll`), Linux (no libc, `x86_64` and `aarch64`), and macOS (`lib
   0 on failure (possibly after partial transmission). Retries EINTR, suppresses
   SIGPIPE. No framing, encryption, or ownership transfer.
 * `i64 @lml_tcp_close(i64 fd)` releases the socket once (0 or negative errno).
+
+## Timed streams
+
+`lml_ipv4_parse_host` parses just the host. `lml_tcp_connect_host` accepts a host and port separately. `lml_tcp_listen_loopback` binds only to loopback, including ephemeral port 0. `lml_tcp_accept_nonblock` returns -1 when no connection is waiting, -2 on error. Close each successful descriptor exactly once. `lml_tcp_recv` distinguishes EOF (0), timeout (-1) and error (-2). `lml_tcp_send_timeout` returns 1 only for a complete send. See the [API contracts](../docs/api/net.md).

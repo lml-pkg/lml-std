@@ -1,0 +1,202 @@
+%struct.LmlByteBuf = type { ptr, i32, i32 }
+%struct.LmlUtf8Step = type { i32, i32 }
+%struct.LmlStdinReader = type { [1024 x i8], i32, i32, i32 }
+declare void @lml_buf_drain_prefix(ptr captures(none) %buf, i32 %drop_n) nounwind
+declare i1 @lml_buf_eq_cstr(ptr captures(none) %buf, ptr captures(none) %lit) nounwind memory(read)
+declare i32 @lml_buf_find_nl(ptr captures(none) %buf) nounwind memory(read)
+declare void @lml_buf_free(ptr captures(none) %buf) nounwind
+declare void @lml_buf_init(ptr captures(none) %buf) nounwind memory(argmem: write)
+declare i32 @lml_cli_env_read(ptr captures(address_is_null) %key, ptr captures(address_is_null) %out_buf, i32 %cap) nounwind
+declare i32 @lml_cli_stdin_read(ptr captures(none) %buf, i32 %cap) nounwind
+declare i32 @lml_cli_stdin_read_line(ptr captures(none) %ctx, ptr captures(none) %line_buf) nounwind
+declare i32 @lml_http1_decode_chunked(ptr captures(none) %data, i32 %len, ptr captures(none) %out_buf, i1 %do_write) nounwind
+declare i32 @lml_http1_header_end(ptr captures(none) %data, i32 %len) nounwind memory(argmem: read)
+declare i32 @lml_http1_parse_headers(ptr captures(none) %data, i32 %hdr_end, ptr captures(none) %out_status, ptr captures(none) %out_cl, ptr captures(none) %out_chunked) nounwind
+declare i32 @lml_http1_post_json(ptr captures(address_is_null) %url, ptr captures(address_is_null) %body, i32 %body_len, ptr captures(address_is_null) %hdr1, ptr captures(address_is_null) %hdr2, ptr captures(none) %out_body_buf) nounwind
+declare i32 @lml_ipv4_parse_host(ptr captures(address_is_null) %host, ptr captures(none) %out_ip_be) nounwind
+declare i32 @lml_json_arr_get_raw(ptr %arr, i32 %arr_len, i32 %target_idx, ptr captures(none) %out_ptr, ptr captures(none) %out_len) nounwind
+declare i32 @lml_json_array_len(ptr %s, i32 %len) nounwind
+declare i32 @lml_json_obj_get_raw(ptr %obj, i32 %obj_len, ptr captures(address_is_null) %key, ptr captures(none) %out_ptr, ptr captures(none) %out_len) nounwind
+declare i32 @lml_json_slice_is_object(ptr %s, i32 %len) nounwind
+declare i32 @lml_json_slice_parse_bool(ptr %s, i32 %len, ptr captures(none) %out_b) nounwind
+declare i32 @lml_json_slice_parse_f64(ptr %s, i32 %len, ptr captures(none) %out_v) nounwind
+declare i32 @lml_json_slice_parse_i64(ptr %s, i32 %len, ptr captures(none) %out_v) nounwind
+declare i32 @lml_json_slice_parse_u64(ptr %s, i32 %len, ptr captures(none) %out) nounwind
+declare i32 @lml_json_slice_unquote(ptr %s, i32 %len, ptr captures(none) %out_buf) nounwind
+declare i32 @lml_json_validate(ptr %s, i32 %len) nounwind
+declare i1 @lml_json_validate_object(ptr %s, i32 %len) nounwind
+declare i32 @lml_parse_u64_digits(ptr captures(address_is_null) %s, i32 %len, i32 %allow_plus, ptr captures(none) %out_val) nounwind memory(argmem: readwrite)
+declare i32 @lml_process_fd_read_all(i32 %fd, ptr %out_buf) nounwind
+declare i32 @lml_process_fd_write_all(i32 %fd, ptr %buf, i32 %len) nounwind
+declare i32 @lml_process_fork_workers(i32 %workers, ptr %child_fn, ptr %parent_fn, ptr %ctx) nounwind
+declare i32 @lml_process_run_filter(ptr %argv, ptr %body, i32 %body_len, ptr %out_body_buf) nounwind
+declare i64 @lml_tcp_accept_nonblock(i64 %lfd) nounwind
+declare i64 @lml_tcp_close(i64 %fd) nounwind
+declare i64 @lml_tcp_connect_host(ptr captures(address_is_null) %host, i32 %port, i32 %timeout_ms) nounwind
+declare i64 @lml_tcp_listen_loopback(i32 %port, ptr captures(address_is_null) %out_bound_port) nounwind
+declare i32 @lml_tcp_recv(i64 %fd, ptr captures(none) %buf, i32 %cap, i32 %timeout_ms) nounwind
+declare i32 @lml_tcp_send_timeout(i64 %fd, ptr captures(none) %buf, i32 %len, i32 %timeout_ms) nounwind
+declare void @lml_test_record(ptr %name, i32 %ok) nounwind
+declare %struct.LmlUtf8Step @lml_utf8_next(ptr captures(none) %s, i32 %len, i32 %pos) nounwind memory(argmem: read)
+declare i32 @lml_utf8_prefix_bytes(ptr captures(address_is_null) %s, i32 %len, i32 %max_chars) nounwind memory(read)
+declare void @lml_utf8_trim_slice(ptr %s, i32 %len, ptr captures(none) %out_ptr, ptr captures(none) %out_len) nounwind memory(argmem: readwrite)
+
+@doc = private unnamed_addr constant [36 x i8] c"{\22x\22:0,\22x\22:[true,\22ok\22],\22x\5Cu0000\22:9}\00"
+@bad = private unnamed_addr constant [9 x i8] c"{\22x\22:0}?\00"
+@key = private unnamed_addr constant [2 x i8] c"x\00"
+@num = private unnamed_addr constant [21 x i8] c"18446744073709551615\00"
+@big = private unnamed_addr constant [21 x i8] c"18446744073709551616\00"
+@ascii = private unnamed_addr constant [3 x i8] c"ok\00"
+@line = private unnamed_addr constant [6 x i8] c"ok\0A\C3\A9\00"
+@space = private unnamed_addr constant [8 x i8] c"\09 ok\E3\80\80\00"
+@float = private unnamed_addr constant [6 x i8] c"-0.75\00"
+@hdr = private unnamed_addr constant [39 x i8] c"HTTP/1.1 200 OK\0D\0AContent-Length: 2\0D\0A\0D\0A\00"
+@chunk = private unnamed_addr constant [13 x i8] c"2\0D\0Aok\0D\0A0\0D\0A\0D\0A\00"
+@badurl = private unnamed_addr constant [25 x i8] c"http://127.0.0.1/\0D\0Aextra\00"
+@host = private unnamed_addr constant [10 x i8] c"localhost\00"
+@name_stream = private unnamed_addr constant [24 x i8] c"streams: slice and JSON\00"
+@name_wire = private unnamed_addr constant [25 x i8] c"streams: framing and I/O\00"
+@name_socket = private unnamed_addr constant [22 x i8] c"streams: TCP loopback\00"
+
+define dso_local void @test_streams() nounwind {
+entry:
+  %buf = alloca %struct.LmlByteBuf, align 8
+  %p = alloca ptr, align 8
+  %n = alloca i32, align 4
+  %i = alloca i32, align 4
+  %j = alloca i32, align 4
+  %v = alloca i64, align 8
+  %line_state = alloca %struct.LmlStdinReader, align 8
+  %byte = alloca i8, align 1
+  call void @lml_buf_init(ptr %buf)
+  call void @lml_utf8_trim_slice(ptr @space, i32 7, ptr %p, ptr %n)
+  %len = load i32, ptr %n, align 4
+  %trim = icmp eq i32 %len, 2
+  %end = call i32 @lml_utf8_prefix_bytes(ptr @line, i32 5, i32 4)
+  %cp = call %struct.LmlUtf8Step @lml_utf8_next(ptr @line, i32 5, i32 3)
+  %code = extractvalue %struct.LmlUtf8Step %cp, 0
+  %utf = icmp eq i32 %code, 233
+  %all = icmp eq i32 %end, 5
+  %too_big = call i32 @lml_parse_u64_digits(ptr @big, i32 20, i32 0, ptr %v)
+  %overflow = icmp eq i32 %too_big, 0
+  %un = call i32 @lml_json_slice_parse_u64(ptr @num, i32 20, ptr %v)
+  %u = load i64, ptr %v, align 8
+  %max = icmp eq i64 %u, -1
+  %signed = call i32 @lml_json_slice_parse_i64(ptr @num, i32 20, ptr %v)
+  %range = icmp eq i32 %signed, 0
+  %fp = call i32 @lml_json_slice_parse_f64(ptr @float, i32 5, ptr %v)
+  %fv = load double, ptr %v, align 8
+  %fixed = fcmp oeq double %fv, -0.75
+  %obj = call i1 @lml_json_validate_object(ptr @doc, i32 35)
+  %kind = call i32 @lml_json_slice_is_object(ptr @doc, i32 35)
+  %trailing = call i32 @lml_json_validate(ptr @bad, i32 8)
+  %invalid = icmp eq i32 %trailing, 0
+  %miss = call i32 @lml_json_obj_get_raw(ptr @bad, i32 8, ptr @key, ptr %p, ptr %n)
+  %rejected = icmp eq i32 %miss, 0
+  %found = call i32 @lml_json_obj_get_raw(ptr @doc, i32 35, ptr @key, ptr %p, ptr %n)
+  %a = load ptr, ptr %p, align 8
+  %al = load i32, ptr %n, align 4
+  %count = call i32 @lml_json_array_len(ptr %a, i32 %al)
+  %two = icmp eq i32 %count, 2
+  %get0 = call i32 @lml_json_arr_get_raw(ptr %a, i32 %al, i32 0, ptr %p, ptr %n)
+  %b = load ptr, ptr %p, align 8
+  %bl = load i32, ptr %n, align 4
+  %bool = call i32 @lml_json_slice_parse_bool(ptr %b, i32 %bl, ptr %i)
+  %get1 = call i32 @lml_json_arr_get_raw(ptr %a, i32 %al, i32 1, ptr %p, ptr %n)
+  %q = load ptr, ptr %p, align 8
+  %ql = load i32, ptr %n, align 4
+  %text = call i32 @lml_json_slice_unquote(ptr %q, i32 %ql, ptr %buf)
+  %eq = call i1 @lml_buf_eq_cstr(ptr %buf, ptr @ascii)
+  %name_stream0 = and i1 true, %trim
+  %name_stream1 = and i1 %name_stream0, %utf
+  %name_stream2 = and i1 %name_stream1, %all
+  %name_stream3 = and i1 %name_stream2, %overflow
+  %name_stream4 = and i1 %name_stream3, %max
+  %name_stream5 = and i1 %name_stream4, %range
+  %name_stream6 = and i1 %name_stream5, %fixed
+  %name_stream7 = and i1 %name_stream6, %obj
+  %name_stream8 = and i1 %name_stream7, %invalid
+  %name_stream9 = and i1 %name_stream8, %rejected
+  %name_stream10 = and i1 %name_stream9, %two
+  %name_stream11 = and i1 %name_stream10, %eq
+  %name_streamflag = zext i1 %name_stream11 to i32
+  %name_streamok0 = and i32 %name_streamflag, %un
+  %name_streamok1 = and i32 %name_streamok0, %fp
+  %name_streamok2 = and i32 %name_streamok1, %kind
+  %name_streamok3 = and i32 %name_streamok2, %found
+  %name_streamok4 = and i32 %name_streamok3, %get0
+  %name_streamok5 = and i32 %name_streamok4, %bool
+  %name_streamok6 = and i32 %name_streamok5, %get1
+  %name_streamok7 = and i32 %name_streamok6, %text
+  call void @lml_test_record(ptr @name_stream, i32 %name_streamok7)
+  store %struct.LmlStdinReader zeroinitializer, ptr %line_state, align 8
+  store i32 682863, ptr %line_state, align 4
+  %state_len = getelementptr %struct.LmlStdinReader, ptr %line_state, i32 0, i32 2
+  store i32 3, ptr %state_len, align 4
+  %read = call i32 @lml_cli_stdin_read_line(ptr %line_state, ptr %buf)
+  %nl = call i32 @lml_buf_find_nl(ptr %buf)
+  %lf = icmp eq i32 %nl, 2
+  call void @lml_buf_drain_prefix(ptr %buf, i32 2)
+  %first = call i32 @lml_buf_find_nl(ptr %buf)
+  %drop = icmp eq i32 %first, 0
+  %zero = call i32 @lml_cli_stdin_read(ptr %byte, i32 0)
+  %badread = icmp slt i32 %zero, 0
+  %env = call i32 @lml_cli_env_read(ptr null, ptr %byte, i32 1)
+  %missing = icmp slt i32 %env, 0
+  %filter = call i32 @lml_process_run_filter(ptr null, ptr null, i32 0, ptr %buf)
+  %unsupported = icmp eq i32 %filter, 0
+  %pool = call i32 @lml_process_fork_workers(i32 2, ptr null, ptr null, ptr null)
+  %reject = icmp eq i32 %pool, 0
+  %wr = call i32 @lml_process_fd_write_all(i32 -1, ptr %byte, i32 1)
+  %rd = call i32 @lml_process_fd_read_all(i32 -1, ptr %buf)
+  %io = icmp eq i32 %wr, %rd
+  %post = call i32 @lml_http1_post_json(ptr @badurl, ptr null, i32 0, ptr null, ptr null, ptr %buf)
+  %no_post = icmp eq i32 %post, 0
+  %h = call i32 @lml_http1_header_end(ptr @hdr, i32 38)
+  %parse = call i32 @lml_http1_parse_headers(ptr @hdr, i32 %h, ptr %i, ptr %j, ptr %n)
+  %st = load i32, ptr %i, align 4
+  %ok = icmp eq i32 %st, 200
+  %partial = call i32 @lml_http1_decode_chunked(ptr @chunk, i32 4, ptr %buf, i1 false)
+  %more = icmp eq i32 %partial, 0
+  %chunked = call i32 @lml_http1_decode_chunked(ptr @chunk, i32 12, ptr %buf, i1 true)
+  %payload = call i1 @lml_buf_eq_cstr(ptr %buf, ptr @ascii)
+  %name_wire0 = and i1 true, %lf
+  %name_wire1 = and i1 %name_wire0, %drop
+  %name_wire2 = and i1 %name_wire1, %badread
+  %name_wire3 = and i1 %name_wire2, %missing
+  %name_wire4 = and i1 %name_wire3, %unsupported
+  %name_wire5 = and i1 %name_wire4, %reject
+  %name_wire6 = and i1 %name_wire5, %io
+  %name_wire7 = and i1 %name_wire6, %no_post
+  %name_wire8 = and i1 %name_wire7, %ok
+  %name_wire9 = and i1 %name_wire8, %more
+  %name_wire10 = and i1 %name_wire9, %payload
+  %name_wireflag = zext i1 %name_wire10 to i32
+  %name_wireok0 = and i32 %name_wireflag, %read
+  %name_wireok1 = and i32 %name_wireok0, %parse
+  %name_wireok2 = and i32 %name_wireok1, %chunked
+  call void @lml_test_record(ptr @name_wire, i32 %name_wireok2)
+  call void @lml_buf_free(ptr %buf)
+  %host = call i32 @lml_ipv4_parse_host(ptr @host, ptr %i)
+  store i32 0, ptr %j, align 4
+  %lfd = call i64 @lml_tcp_listen_loopback(i32 0, ptr %j)
+  %port = load i32, ptr %j, align 4
+  %cli = call i64 @lml_tcp_connect_host(ptr @host, i32 %port, i32 1000)
+  %sent = call i32 @lml_tcp_send_timeout(i64 %cli, ptr @ascii, i32 1, i32 1000)
+  %peer = call i64 @lml_tcp_accept_nonblock(i64 %lfd)
+  store i8 0, ptr %byte, align 1
+  %recv = call i32 @lml_tcp_recv(i64 %peer, ptr %byte, i32 1, i32 1000)
+  %data = load i8, ptr %byte, align 1
+  %letter = icmp eq i8 %data, 111
+  %one = icmp eq i32 %recv, 1
+  call i64 @lml_tcp_close(i64 %peer)
+  call i64 @lml_tcp_close(i64 %cli)
+  call i64 @lml_tcp_close(i64 %lfd)
+  %name_socket0 = and i1 true, %letter
+  %name_socket1 = and i1 %name_socket0, %one
+  %name_socketflag = zext i1 %name_socket1 to i32
+  %name_socketok0 = and i32 %name_socketflag, %host
+  %name_socketok1 = and i32 %name_socketok0, %sent
+  call void @lml_test_record(ptr @name_socket, i32 %name_socketok1)
+  ret void
+}

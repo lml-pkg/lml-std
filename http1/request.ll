@@ -1,0 +1,474 @@
+; lml/http1 -- bounded plaintext JSON POST; no TLS or DNS.
+
+%struct.LmlByteBuf = type { ptr, i32, i32 }
+
+declare ptr @lml_alloc(i64)
+declare void @lml_free(ptr)
+declare void @lml_buf_init(ptr captures(none))
+declare void @lml_buf_clear(ptr captures(none))
+declare void @lml_buf_free(ptr captures(none))
+declare i32 @lml_buf_push_u8(ptr captures(none), i8)
+declare i32 @lml_buf_push_bytes(ptr captures(none), ptr captures(address), i32)
+declare i32 @lml_buf_push_cstr(ptr captures(none), ptr captures(address))
+declare i32 @lml_buf_push_u32_dec(ptr captures(none), i32)
+declare i32 @lml_str_len(ptr captures(address_is_null))
+declare i8 @lml_ascii_lower(i8)
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg)
+declare i32 @lml_http1_header_end(ptr captures(none) %data, i32 %len) nounwind memory(argmem: read)
+declare i32 @lml_http1_parse_headers(ptr captures(none) %data, i32 %hdr_end, ptr captures(none) %out_status, ptr captures(none) %out_cl, ptr captures(none) %out_chunked) nounwind
+declare i32 @lml_http1_decode_chunked(ptr captures(none) %data, i32 %len, ptr captures(none) %out_buf, i1 %do_write) nounwind
+declare i64 @lml_tcp_connect_host(ptr captures(address_is_null) %host, i32 %port, i32 %timeout_ms) nounwind
+declare i32 @lml_tcp_recv(i64 %fd, ptr captures(none) %buf, i32 %cap, i32 %timeout_ms) nounwind
+declare i32 @lml_tcp_send_timeout(i64 %fd, ptr captures(none) %buf, i32 %len, i32 %timeout_ms) nounwind
+declare i64 @lml_tcp_close(i64 %fd) nounwind
+
+@s_http_pfx   = private unnamed_addr constant [8 x i8]  c"http://\00", align 1
+@s_http_post  = private unnamed_addr constant [6 x i8]  c"POST \00", align 1
+@s_http_ver   = private unnamed_addr constant [18 x i8] c" HTTP/1.1\0D\0AHost: \00", align 1
+@s_http_hdrs  = private unnamed_addr constant [51 x i8] c"\0D\0AContent-Type: application/json\0D\0AContent-Length: \00", align 1
+@s_http_conn  = private unnamed_addr constant [22 x i8] c"\0D\0AConnection: close\0D\0A\00", align 1
+@s_crlf       = private unnamed_addr constant [3 x i8]  c"\0D\0A\00", align 1
+@s_slash      = private unnamed_addr constant [2 x i8]  c"/\00", align 1
+
+define internal i32 @ascii_starts_with_icase(ptr captures(none) %s, i32 %slen, ptr captures(none) %pfx, i32 %plen) nounwind memory(read) {
+entry:
+  %short = icmp slt i32 %slen, %plen
+  br i1 %short, label %ret0, label %loop
+
+loop:
+  %i = phi i32 [ 0, %entry ], [ %i1, %next ]
+  %done = icmp sge i32 %i, %plen
+  br i1 %done, label %ret1, label %cmp
+
+cmp:
+  %i64 = zext i32 %i to i64
+  %p1 = getelementptr i8, ptr %s, i64 %i64
+  %p2 = getelementptr i8, ptr %pfx, i64 %i64
+  %c1 = load i8, ptr %p1, align 1
+  %c2 = load i8, ptr %p2, align 1
+  %l1 = call i8 @lml_ascii_lower(i8 %c1)
+  %l2 = call i8 @lml_ascii_lower(i8 %c2)
+  %eq = icmp eq i8 %l1, %l2
+  br i1 %eq, label %next, label %ret0
+
+next:
+  %i1 = add i32 %i, 1
+  br label %loop
+
+ret1:
+  ret i32 1
+ret0:
+  ret i32 0
+}
+
+define internal i1 @single_line(ptr %s) nounwind memory(argmem: read) {
+entry:
+  %empty = icmp eq ptr %s, null
+  br i1 %empty, label %done, label %scan
+scan:
+  %p = phi ptr [ %s, %entry ], [ %next, %advance ]
+  %c = load i8, ptr %p, align 1
+  %end = icmp eq i8 %c, 0
+  br i1 %end, label %done, label %check
+check:
+  %ctrl = icmp ult i8 %c, 32
+  br i1 %ctrl, label %fail, label %advance
+advance:
+  %next = getelementptr i8, ptr %p, i64 1
+  br label %scan
+done:
+  ret i1 true
+fail:
+  ret i1 false
+}
+
+define internal i32 @post_request(ptr captures(none) %url, ptr captures(address_is_null) %body, i32 %body_len, ptr captures(address_is_null) %hdr1, ptr captures(address_is_null) %hdr2, ptr captures(none) %out_body_buf) nounwind {
+entry:
+  %host_buf = alloca [256 x i8], align 1
+  %req = alloca %struct.LmlByteBuf, align 8
+  %raw = alloca %struct.LmlByteBuf, align 8
+  %st_code = alloca i32, align 4
+  %cl_val = alloca i32, align 4
+  %is_ch = alloca i32, align 4
+  ; url starts with "http://" (7 bytes)
+  %auth = getelementptr i8, ptr %url, i64 7
+  br label %scan_auth
+
+scan_auth:
+  %ap = phi ptr [ %auth, %entry ], [ %ap1, %scan_auth_next ]
+  %ac = load i8, ptr %ap, align 1
+  %a_nul = icmp eq i8 %ac, 0
+  %a_sl = icmp eq i8 %ac, 47 ; '/'
+  %a_q = icmp eq i8 %ac, 63 ; '?'
+  %a_h = icmp eq i8 %ac, 35 ; '#'
+  %a01 = or i1 %a_nul, %a_sl
+  %a23 = or i1 %a_q, %a_h
+  %a_end = or i1 %a01, %a23
+  br i1 %a_end, label %find_colon, label %scan_auth_next
+scan_auth_next:
+  %ap1 = getelementptr i8, ptr %ap, i64 1
+  br label %scan_auth
+
+find_colon:
+  %cp = phi ptr [ %auth, %scan_auth ], [ %cp1, %fc_next ]
+  %at_end = icmp eq ptr %cp, %ap
+  br i1 %at_end, label %no_colon, label %fc_chk
+fc_chk:
+  %cc = load i8, ptr %cp, align 1
+  %is_col = icmp eq i8 %cc, 58 ; ':'
+  br i1 %is_col, label %has_colon, label %fc_next
+fc_next:
+  %cp1 = getelementptr i8, ptr %cp, i64 1
+  br label %find_colon
+
+no_colon:
+  br label %copy_host
+
+has_colon:
+  %port_s = getelementptr i8, ptr %cp, i64 1
+  br label %pp_loop
+pp_loop:
+  %pp = phi ptr [ %port_s, %has_colon ], [ %pp1, %pp_step ]
+  %pv = phi i32 [ 0, %has_colon ], [ %pv1, %pp_step ]
+  %pcnt = phi i32 [ 0, %has_colon ], [ %pcnt1, %pp_step ]
+  %pp_done = icmp eq ptr %pp, %ap
+  br i1 %pp_done, label %pp_chk, label %pp_c
+pp_c:
+  %pc = load i8, ptr %pp, align 1
+  %pd0 = icmp uge i8 %pc, 48
+  %pd1 = icmp ule i8 %pc, 57
+  %pd = and i1 %pd0, %pd1
+  br i1 %pd, label %pp_step, label %ret0
+pp_step:
+  %pdv = sub i8 %pc, 48
+  %pd32 = zext i8 %pdv to i32
+  %pv10 = mul i32 %pv, 10
+  %pv1 = add i32 %pv10, %pd32
+  %pcnt1 = add i32 %pcnt, 1
+  %p_big = icmp sgt i32 %pv1, 65535
+  %pp1 = getelementptr i8, ptr %pp, i64 1
+  br i1 %p_big, label %ret0, label %pp_loop
+pp_chk:
+  %p_has = icmp sgt i32 %pcnt, 0
+  %p_pos = icmp sgt i32 %pv, 0
+  %p_ok = and i1 %p_has, %p_pos
+  br i1 %p_ok, label %copy_host, label %ret0
+
+copy_host:
+  %host_end = phi ptr [ %ap, %no_colon ], [ %cp, %pp_chk ]
+  %port = phi i32 [ 80, %no_colon ], [ %pv, %pp_chk ]
+  %he_a = ptrtoaddr ptr %host_end to i64
+  %hs_a = ptrtoaddr ptr %auth to i64
+  %hlen64 = sub i64 %he_a, %hs_a
+  %h_ok0 = icmp ugt i64 %hlen64, 0
+  %h_ok1 = icmp ult i64 %hlen64, 256
+  %h_ok = and i1 %h_ok0, %h_ok1
+  br i1 %h_ok, label %do_copy_host, label %ret0
+
+do_copy_host:
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %host_buf, ptr align 1 %auth, i64 %hlen64, i1 false)
+  %hnul = getelementptr [256 x i8], ptr %host_buf, i64 0, i64 %hlen64
+  store i8 0, ptr %hnul, align 1
+  ; Build HTTP/1.1 request in %req
+  call void @lml_buf_init(ptr %req)
+  %b0 = call i32 @lml_buf_push_cstr(ptr %req, ptr @s_http_post)
+  %end_ch = load i8, ptr %ap, align 1
+  %is_sl = icmp eq i8 %end_ch, 47
+  br i1 %is_sl, label %push_path_scan, label %chk_query_path
+
+chk_query_path:
+  %is_q = icmp eq i8 %end_ch, 63
+  %b_sl = call i32 @lml_buf_push_cstr(ptr %req, ptr @s_slash)
+  br i1 %is_q, label %push_path_scan, label %after_path
+
+push_path_scan:
+  ; Find length of path up to '#' or '\0'
+  br label %ps_loop
+ps_loop:
+  %psp = phi ptr [ %ap, %push_path_scan ], [ %psp1, %ps_next ]
+  %psc = load i8, ptr %psp, align 1
+  %ps_end0 = icmp eq i8 %psc, 0
+  %ps_end1 = icmp eq i8 %psc, 35 ; '#'
+  %ps_end = or i1 %ps_end0, %ps_end1
+  br i1 %ps_end, label %ps_push, label %ps_next
+ps_next:
+  %psp1 = getelementptr i8, ptr %psp, i64 1
+  br label %ps_loop
+ps_push:
+  %pe_a = ptrtoaddr ptr %psp to i64
+  %pa_a = ptrtoaddr ptr %ap to i64
+  %plen64 = sub i64 %pe_a, %pa_a
+  %plen32 = trunc i64 %plen64 to i32
+  %b_path = call i32 @lml_buf_push_bytes(ptr %req, ptr %ap, i32 %plen32)
+  br label %after_path
+
+after_path:
+  %b1 = call i32 @lml_buf_push_cstr(ptr %req, ptr @s_http_ver)
+  %b2 = call i32 @lml_buf_push_cstr(ptr %req, ptr %host_buf)
+  %non80 = icmp ne i32 %port, 80
+  br i1 %non80, label %push_port, label %push_hdrs
+
+push_port:
+  %b_col = call i32 @lml_buf_push_u8(ptr %req, i8 58)
+  %b_pnum = call i32 @lml_buf_push_u32_dec(ptr %req, i32 %port)
+  br label %push_hdrs
+
+push_hdrs:
+  %b3 = call i32 @lml_buf_push_cstr(ptr %req, ptr @s_http_hdrs)
+  %b4 = call i32 @lml_buf_push_u32_dec(ptr %req, i32 %body_len)
+  %b5 = call i32 @lml_buf_push_cstr(ptr %req, ptr @s_http_conn)
+  ; Optional hdr1
+  %has_h1 = icmp ne ptr %hdr1, null
+  br i1 %has_h1, label %chk_h1_nonempty, label %chk_h2
+chk_h1_nonempty:
+  %h1c = load i8, ptr %hdr1, align 1
+  %h1_ne = icmp ne i8 %h1c, 0
+  br i1 %h1_ne, label %push_h1, label %chk_h2
+push_h1:
+  %bh1a = call i32 @lml_buf_push_cstr(ptr %req, ptr %hdr1)
+  %bh1b = call i32 @lml_buf_push_cstr(ptr %req, ptr @s_crlf)
+  br label %chk_h2
+
+chk_h2:
+  %has_h2 = icmp ne ptr %hdr2, null
+  br i1 %has_h2, label %chk_h2_nonempty, label %finish_req
+chk_h2_nonempty:
+  %h2c = load i8, ptr %hdr2, align 1
+  %h2_ne = icmp ne i8 %h2c, 0
+  br i1 %h2_ne, label %push_h2, label %finish_req
+push_h2:
+  %bh2a = call i32 @lml_buf_push_cstr(ptr %req, ptr %hdr2)
+  %bh2b = call i32 @lml_buf_push_cstr(ptr %req, ptr @s_crlf)
+  br label %finish_req
+
+finish_req:
+  %b_end = call i32 @lml_buf_push_cstr(ptr %req, ptr @s_crlf)
+  %has_body = icmp sgt i32 %body_len, 0
+  br i1 %has_body, label %push_body, label %do_connect
+push_body:
+  %b_body = call i32 @lml_buf_push_bytes(ptr %req, ptr %body, i32 %body_len)
+  %body_ok = icmp ne i32 %b_body, 0
+  br i1 %body_ok, label %do_connect, label %fail_req
+
+do_connect:
+  %req_dp = getelementptr %struct.LmlByteBuf, ptr %req, i64 0, i32 0
+  %req_lp = getelementptr %struct.LmlByteBuf, ptr %req, i64 0, i32 1
+  %req_data = load ptr, ptr %req_dp, align 8
+  %req_len = load i32, ptr %req_lp, align 4
+  %req_valid = icmp ne ptr %req_data, null
+  br i1 %req_valid, label %open_tcp, label %fail_req
+
+open_tcp:
+  %fd = call i64 @lml_tcp_connect_host(ptr %host_buf, i32 %port, i32 10000)
+  %fd_ok = icmp sge i64 %fd, 0
+  br i1 %fd_ok, label %send_req, label %fail_req
+
+send_req:
+  %sr = call i32 @lml_tcp_send_timeout(i64 %fd, ptr %req_data, i32 %req_len, i32 30000)
+  call void @lml_buf_free(ptr %req)
+  %sr_ok = icmp ne i32 %sr, 0
+  br i1 %sr_ok, label %recv_prep, label %fail_fd
+
+recv_prep:
+  %chunk = call ptr @lml_alloc(i64 4096)
+  %ch_ok = icmp ne ptr %chunk, null
+  br i1 %ch_ok, label %recv_start, label %fail_fd
+
+recv_start:
+  call void @lml_buf_init(ptr %raw)
+  store i32 0, ptr %st_code, align 4
+  store i32 -1, ptr %cl_val, align 4
+  store i32 0, ptr %is_ch, align 4
+  %raw_dp = getelementptr %struct.LmlByteBuf, ptr %raw, i64 0, i32 0
+  %raw_lp = getelementptr %struct.LmlByteBuf, ptr %raw, i64 0, i32 1
+  br label %recv_loop
+
+recv_loop:
+  %hdr_end = phi i32 [ -1, %recv_start ], [ %hdr_end_n, %recv_cont ]
+  %rn = call i32 @lml_tcp_recv(i64 %fd, ptr %chunk, i32 4096, i32 30000)
+  %rn_pos = icmp sgt i32 %rn, 0
+  br i1 %rn_pos, label %recv_push, label %recv_eof_or_err
+
+recv_push:
+  %cur_len = load i32, ptr %raw_lp, align 4
+  %next_len = add i32 %cur_len, %rn
+  %too_big = icmp sgt i32 %next_len, 16777216
+  br i1 %too_big, label %fail_recv, label %recv_push_do
+recv_push_do:
+  %pr = call i32 @lml_buf_push_bytes(ptr %raw, ptr %chunk, i32 %rn)
+  %pr_ok = icmp ne i32 %pr, 0
+  br i1 %pr_ok, label %chk_hdrs_yet, label %fail_recv
+
+chk_hdrs_yet:
+  %r_data = load ptr, ptr %raw_dp, align 8
+  %r_len = load i32, ptr %raw_lp, align 4
+  %have_hdr = icmp sge i32 %hdr_end, 0
+  br i1 %have_hdr, label %chk_body_done, label %try_find_hdr
+
+try_find_hdr:
+  %he = call i32 @lml_http1_header_end(ptr %r_data, i32 %r_len)
+  %found_h = icmp sge i32 %he, 0
+  br i1 %found_h, label %parse_h, label %recv_cont_nohdr
+
+parse_h:
+  %ph_ok = call i32 @lml_http1_parse_headers(ptr %r_data, i32 %he, ptr %st_code, ptr %cl_val, ptr %is_ch)
+  %ph_good = icmp ne i32 %ph_ok, 0
+  br i1 %ph_good, label %chk_2xx_early, label %fail_recv
+
+chk_2xx_early:
+  %sc_e = load i32, ptr %st_code, align 4
+  %sc_ge = icmp sge i32 %sc_e, 200
+  %sc_lt = icmp slt i32 %sc_e, 300
+  %sc_ok = and i1 %sc_ge, %sc_lt
+  br i1 %sc_ok, label %chk_body_done, label %fail_recv
+
+chk_body_done:
+  %he_cur = phi i32 [ %hdr_end, %chk_hdrs_yet ], [ %he, %chk_2xx_early ]
+  %avail = sub i32 %r_len, %he_cur
+  %ch_flag = load i32, ptr %is_ch, align 4
+  %is_chunked = icmp ne i32 %ch_flag, 0
+  br i1 %is_chunked, label %chk_chunked_done, label %chk_cl_done
+
+chk_chunked_done:
+  %he64 = zext i32 %he_cur to i64
+  %bptr = getelementptr i8, ptr %r_data, i64 %he64
+  %cd = call i32 @lml_http1_decode_chunked(ptr %bptr, i32 %avail, ptr %out_body_buf, i1 false)
+  %cd_done = icmp eq i32 %cd, 1
+  br i1 %cd_done, label %recv_done, label %chk_cd_bad
+chk_cd_bad:
+  %cd_err = icmp slt i32 %cd, 0
+  br i1 %cd_err, label %fail_recv, label %recv_cont
+
+chk_cl_done:
+  %cl = load i32, ptr %cl_val, align 4
+  %has_cl = icmp sge i32 %cl, 0
+  br i1 %has_cl, label %chk_cl_len, label %recv_cont
+chk_cl_len:
+  %cl_full = icmp sge i32 %avail, %cl
+  br i1 %cl_full, label %recv_done, label %recv_cont
+
+recv_cont_nohdr:
+  br label %recv_cont
+
+recv_cont:
+  %hdr_end_n = phi i32 [ -1, %recv_cont_nohdr ], [ %he_cur, %chk_cd_bad ], [ %he_cur, %chk_cl_done ], [ %he_cur, %chk_cl_len ]
+  br label %recv_loop
+
+recv_eof_or_err:
+  %is_eof = icmp eq i32 %rn, 0
+  br i1 %is_eof, label %recv_done, label %fail_recv
+
+recv_done:
+  %he_final = phi i32 [ %he_cur, %chk_chunked_done ], [ %he_cur, %chk_cl_len ], [ %hdr_end, %recv_eof_or_err ]
+  call i64 @lml_tcp_close(i64 %fd)
+  call void @lml_free(ptr %chunk)
+  %has_final_h = icmp sge i32 %he_final, 0
+  br i1 %has_final_h, label %extract_body, label %fail_raw
+
+extract_body:
+  %sc_f = load i32, ptr %st_code, align 4
+  %s200 = icmp sge i32 %sc_f, 200
+  %s300 = icmp slt i32 %sc_f, 300
+  %s_ok = and i1 %s200, %s300
+  br i1 %s_ok, label %decode_body, label %fail_raw
+
+decode_body:
+  %rd_f = load ptr, ptr %raw_dp, align 8
+  %rl_f = load i32, ptr %raw_lp, align 4
+  %he_f64 = zext i32 %he_final to i64
+  %body_ptr = getelementptr i8, ptr %rd_f, i64 %he_f64
+  %avail_f = sub i32 %rl_f, %he_final
+  %ch_f = load i32, ptr %is_ch, align 4
+  %use_ch = icmp ne i32 %ch_f, 0
+  br i1 %use_ch, label %do_chunked, label %do_nonchunked
+
+do_chunked:
+  %dr = call i32 @lml_http1_decode_chunked(ptr %body_ptr, i32 %avail_f, ptr %out_body_buf, i1 true)
+  %dr_ok = icmp eq i32 %dr, 1
+  br i1 %dr_ok, label %ok_raw, label %fail_raw
+
+do_nonchunked:
+  %cl_f = load i32, ptr %cl_val, align 4
+  %has_cl_f = icmp sge i32 %cl_f, 0
+  br i1 %has_cl_f, label %use_cl, label %use_avail
+
+use_cl:
+  %enough = icmp sge i32 %avail_f, %cl_f
+  br i1 %enough, label %push_final, label %fail_raw
+
+use_avail:
+  br label %push_final
+
+push_final:
+  %copy_n = phi i32 [ %cl_f, %use_cl ], [ %avail_f, %use_avail ]
+  %c_pos = icmp sgt i32 %copy_n, 0
+  br i1 %c_pos, label %push_final_do, label %ok_raw
+push_final_do:
+  %pf = call i32 @lml_buf_push_bytes(ptr %out_body_buf, ptr %body_ptr, i32 %copy_n)
+  %pf_ok = icmp ne i32 %pf, 0
+  br i1 %pf_ok, label %ok_raw, label %fail_raw
+
+ok_raw:
+  call void @lml_buf_free(ptr %raw)
+  ret i32 1
+
+fail_recv:
+  call i64 @lml_tcp_close(i64 %fd)
+  call void @lml_free(ptr %chunk)
+  call void @lml_buf_free(ptr %raw)
+  call void @lml_buf_clear(ptr %out_body_buf)
+  ret i32 0
+
+fail_raw:
+  call void @lml_buf_free(ptr %raw)
+  call void @lml_buf_clear(ptr %out_body_buf)
+  ret i32 0
+
+fail_fd:
+  call i64 @lml_tcp_close(i64 %fd)
+  ret i32 0
+
+fail_req:
+  call void @lml_buf_free(ptr %req)
+  br label %ret0
+
+ret0:
+  ret i32 0
+}
+
+; API: Plain HTTP POST to localhost or numeric IPv4, two optional trusted header lines. Replace output with a 2xx body; 0 on failure. No TLS.
+define dso_local i32 @lml_http1_post_json(ptr captures(address_is_null) %url, ptr captures(address_is_null) %body, i32 %body_len, ptr captures(address_is_null) %hdr1, ptr captures(address_is_null) %hdr2, ptr captures(none) %out_body_buf) nounwind {
+entry:
+  call void @lml_buf_clear(ptr %out_body_buf)
+  %url_null = icmp eq ptr %url, null
+  %blen_neg = icmp slt i32 %body_len, 0
+  %bad0 = or i1 %url_null, %blen_neg
+  br i1 %bad0, label %ret0, label %chk_body
+
+chk_body:
+  %need_b = icmp sgt i32 %body_len, 0
+  %b_null = icmp eq ptr %body, null
+  %bad_b = and i1 %need_b, %b_null
+  br i1 %bad_b, label %ret0, label %chk_scheme
+
+chk_scheme:
+  %url_ok = call i1 @single_line(ptr %url)
+  %h1_ok = call i1 @single_line(ptr %hdr1)
+  %h2_ok = call i1 @single_line(ptr %hdr2)
+  %headers_ok = and i1 %h1_ok, %h2_ok
+  %safe = and i1 %headers_ok, %url_ok
+  br i1 %safe, label %scheme, label %ret0
+scheme:
+  %ulen = call i32 @lml_str_len(ptr %url)
+  %is_http = call i32 @ascii_starts_with_icase(ptr %url, i32 %ulen, ptr @s_http_pfx, i32 7)
+  %http_hit = icmp ne i32 %is_http, 0
+  br i1 %http_hit, label %do_http, label %ret0
+
+do_http:
+  %r1 = call i32 @post_request(ptr %url, ptr %body, i32 %body_len, ptr %hdr1, ptr %hdr2, ptr %out_body_buf)
+  ret i32 %r1
+
+ret0:
+  ; https:// and unsupported schemes return 0 cleanly
+  ret i32 0
+}

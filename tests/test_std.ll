@@ -9,6 +9,7 @@
 
 ; lml/test
 declare void @test_core_math()
+declare void @test_streams()
 declare void @lml_test_reset()
 declare void @lml_test_record(ptr, i32)
 declare i32 @lml_test_finish()
@@ -932,7 +933,6 @@ ready:
   ret void
 }
 
-
 declare i64 @std_temp_seed()
 declare i1 @std_mkdir_exclusive(ptr)
 declare i32 @lml_cli_match_flag(ptr, ptr, ptr)
@@ -1638,6 +1638,7 @@ entry:
   call void @test_unicode()
   call void @test_json()
   call void @test_json_alias()
+  call void @test_streams()
   call void @test_cli()
   call void @test_options()
   call void @test_quotes()

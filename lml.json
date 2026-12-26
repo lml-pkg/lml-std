@@ -1,12 +1,17 @@
 {
   "name": "lml-std",
   "version": "0.0.1",
-  "platforms": ["windows", "linux", "macos"],
+  "platforms": [
+    "windows",
+    "linux",
+    "macos"
+  ],
   "testSources": [
     "tests/test_std.ll",
     "tests/test_core_math.ll",
     "tests/test_math_compress.ll",
-    "tests/test_thread_common.ll"
+    "tests/test_thread_common.ll",
+    "tests/test_streams.ll"
   ],
   "devDependencies": {
     "lml/core": "path:core",
@@ -17,7 +22,9 @@
     "lml/cli": "path:cli",
     "lml/net": "path:net",
     "lml/thread": "path:thread",
-    "lml/test": "path:test"
+    "lml/test": "path:test",
+    "lml/http1": "path:http1",
+    "lml/process": "path:process"
   },
   "targets": {
     "windows": {

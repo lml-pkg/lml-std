@@ -1,42 +1,41 @@
 {
   "name": "lml/net",
   "version": "0.0.1",
-  "description": "IPv4 endpoint parsing and zero-CRT blocking TCP client",
+  "description": "IPv4 endpoints, TCP clients, loopback listeners and timed stream I/O",
   "platforms": [
     "windows",
     "linux",
     "macos"
   ],
   "sources": [
-    "ipv4.ll"
+    "ipv4.ll",
+    "host.ll"
   ],
   "targets": {
     "linux": {
       "sources": [
-        "tcp_linux.ll"
-      ],
-      "dependencies": {
-        "lml/core": "path:../core"
-      }
+        "tcp_linux.ll",
+        "server_linux.ll"
+      ]
     },
     "windows": {
       "sources": [
-        "tcp_win.ll"
+        "tcp_win.ll",
+        "server_win.ll"
       ],
       "winLibs": [
         "ws2_32.lib"
-      ],
-      "dependencies": {
-        "lml/core": "path:../core"
-      }
+      ]
     },
     "macos": {
       "sources": [
-        "tcp_macos.ll"
-      ],
-      "dependencies": {
-        "lml/core": "path:../core"
-      }
+        "tcp_macos.ll",
+        "server_macos.ll"
+      ]
     }
+  },
+  "dependencies": {
+    "lml/core": "path:../core",
+    "lml/thread": "path:../thread"
   }
 }

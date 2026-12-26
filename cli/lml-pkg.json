@@ -2,9 +2,34 @@
   "name": "lml/cli",
   "version": "0.0.1",
   "description": "Cross-platform zero-CRT CLI option tables, argument quoting, flag and CSV parsing",
-  "platforms": ["windows", "linux", "macos"],
+  "platforms": [
+    "windows",
+    "linux",
+    "macos"
+  ],
   "dependencies": {
     "lml/core": "path:../core"
   },
-  "sources": ["cli.ll", "argv.ll"]
+  "sources": [
+    "cli.ll",
+    "argv.ll",
+    "line.ll"
+  ],
+  "targets": {
+    "linux": {
+      "sources": [
+        "input_linux.ll"
+      ]
+    },
+    "windows": {
+      "sources": [
+        "input_win.ll"
+      ]
+    },
+    "macos": {
+      "sources": [
+        "input_macos.ll"
+      ]
+    }
+  }
 }

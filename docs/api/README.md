@@ -8,14 +8,16 @@ See [usage notes](../API.md) and [ABI layouts](../ABI.md).
 
 | Module | Functions |
 |---|---:|
-| [cli](cli.md) | 10 |
+| [cli](cli.md) | 13 |
 | [compress](compress.md) | 8 |
-| [core](core.md) | 116 |
+| [core](core.md) | 123 |
 | [fs](fs.md) | 29 |
 | [http](http.md) | 5 |
-| [json](json.md) | 12 |
+| [http1](http1.md) | 4 |
+| [json](json.md) | 23 |
 | [math](math.md) | 111 |
-| [net](net.md) | 4 |
+| [net](net.md) | 10 |
+| [process](process.md) | 4 |
 | [test](test.md) | 6 |
 | [thread](thread.md) | 16 |
-| **Total** | **317** |
+| **Total** | **352** |
