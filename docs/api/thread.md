@@ -121,7 +121,7 @@ declare void @lml_thread_join(ptr %handle)
 
 Wait for a spawned thread and reclaim its stack. Join once, never from the target thread itself.
 
-- [Implementation](../../thread/thread_linux.ll#L222): linux-aarch64, linux-x86_64
+- [Implementation](../../thread/thread_linux.ll#L223): linux-aarch64, linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L269): macos-aarch64
 - [Implementation](../../thread/thread_win.ll#L255): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_thread_common.ll#L363)

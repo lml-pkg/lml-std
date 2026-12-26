@@ -156,7 +156,7 @@ entry:
 }
 
 ; ---------------------------------------------------------------------------
-; OS Threads: stack_bytes (<=0 -> 4 MiB) + 4 KiB guard page + clone()
+; OS Threads: stack_bytes (<=0 -> 4 MiB) + 64 KiB guard region + clone()
 ; ---------------------------------------------------------------------------
 
 ; API: Start a callback on a separate stack. Keep the output handle and argument alive through join; stack size is bytes.
