@@ -13,7 +13,8 @@
     "arena.ll",
     "hash.ll",
     "rng.ll",
-    "slice.ll"
+    "slice.ll",
+    "strings.ll"
   ],
   "targets": {
     "windows": {

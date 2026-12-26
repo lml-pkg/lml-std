@@ -9,6 +9,7 @@
 
 ; lml/test
 declare void @test_core_math()
+declare void @test_collections()
 declare void @test_streams()
 declare void @lml_test_reset()
 declare void @lml_test_record(ptr, i32)
@@ -1638,6 +1639,7 @@ entry:
   call void @test_unicode()
   call void @test_json()
   call void @test_json_alias()
+  call void @test_collections()
   call void @test_streams()
   call void @test_cli()
   call void @test_options()

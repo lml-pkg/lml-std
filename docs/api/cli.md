@@ -14,7 +14,7 @@ declare i32 @lml_cli_arg_bool(i32 %argc, ptr captures(address_is_null) %argv, pt
 Match a dashless flag name ignoring ASCII case and read a boolean flag. Check the result before using the output or updated index.
 
 - [Implementation](../../cli/cli.ll#L262): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1158)
+- [Direct test](../../tests/test_std.ll#L1159)
 
 ## lml_cli_arg_f32
 
@@ -25,7 +25,7 @@ declare i32 @lml_cli_arg_f32(i32 %argc, ptr captures(address_is_null) %argv, ptr
 Match a dashless flag name ignoring ASCII case and read a float. Check the result before using the output or updated index.
 
 - [Implementation](../../cli/cli.ll#L214): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1155)
+- [Direct test](../../tests/test_std.ll#L1156)
 
 ## lml_cli_arg_i32
 
@@ -36,7 +36,7 @@ declare i32 @lml_cli_arg_i32(i32 %argc, ptr captures(address_is_null) %argv, ptr
 Match a dashless flag name ignoring ASCII case and read a signed i32. Check the result before using the output or updated index.
 
 - [Implementation](../../cli/cli.ll#L162): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1151)
+- [Direct test](../../tests/test_std.ll#L1152)
 
 ## lml_cli_arg_str
 
@@ -47,7 +47,7 @@ declare i32 @lml_cli_arg_str(i32 %argc, ptr captures(address_is_null) %argv, ptr
 Match a dashless flag name ignoring ASCII case and read a borrowed argument string. Check the result before using the output or updated index.
 
 - [Implementation](../../cli/cli.ll#L94): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1147)
+- [Direct test](../../tests/test_std.ll#L1148)
 
 ## lml_cli_env_read
 
@@ -71,7 +71,7 @@ declare i32 @lml_cli_match_flag(ptr %arg, ptr captures(address_is_null) %name, p
 Match a dashless name ignoring ASCII case. Returns 0 on mismatch, 1 for a plain flag, 2 for `=value`; the value aliases the input.
 
 - [Implementation](../../cli/cli.ll#L19): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1142)
+- [Direct test](../../tests/test_std.ll#L1143)
 
 ## lml_cli_next_option
 
@@ -82,7 +82,7 @@ declare i32 @lml_cli_next_option(i32 %argc, ptr captures(address_is_null) %argv,
 Match case-sensitive table spellings including dashes. Advance on a positive option ID only; 0=end, -1=unknown, -2=missing value, -3=invalid input.
 
 - [Implementation](../../cli/argv.ll#L19): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1057)
+- [Direct test](../../tests/test_std.ll#L1058)
 
 ## lml_cli_parse_csv_f32s
 
@@ -93,7 +93,7 @@ declare i32 @lml_cli_parse_csv_f32s(ptr %s, ptr captures(address_is_null) %out_a
 Require exactly n comma-separated floats. Supply n writable slots; ignore partial data on failure (0).
 
 - [Implementation](../../cli/cli.ll#L371): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1166)
+- [Direct test](../../tests/test_std.ll#L1167)
 
 ## lml_cli_parse_csv_i32s
 
@@ -104,7 +104,7 @@ declare i32 @lml_cli_parse_csv_i32s(ptr %s, ptr captures(address_is_null) %out_a
 Require exactly n comma-separated signed integers. Supply n writable slots; ignore partial data on failure (0).
 
 - [Implementation](../../cli/cli.ll#L319): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1163)
+- [Direct test](../../tests/test_std.ll#L1164)
 
 ## lml_cli_quote_windows
 
@@ -115,7 +115,7 @@ declare i32 @lml_cli_quote_windows(i32 %argc, ptr captures(address_is_null) %arg
 Append quoted UTF-8 words to an initialized ByteBuf, not a shell command. Returns 1 on success; discard partial output on 0. Do not alias inputs.
 
 - [Implementation](../../cli/argv.ll#L145): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1118)
+- [Direct test](../../tests/test_std.ll#L1119)
 
 ## lml_cli_split_windows
 
@@ -126,7 +126,7 @@ declare i32 @lml_cli_split_windows(ptr captures(address_is_null) %cmdline_u8, pt
 Emit temporary UTF-8 words via callback. Nonzero continues; 0 rejects the word and ends the split with 0. Success returns 1.
 
 - [Implementation](../../cli/argv.ll#L269): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1121)
+- [Direct test](../../tests/test_std.ll#L1122)
 
 ## lml_cli_stdin_read
 

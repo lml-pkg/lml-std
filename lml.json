@@ -11,7 +11,8 @@
     "tests/test_core_math.ll",
     "tests/test_math_compress.ll",
     "tests/test_thread_common.ll",
-    "tests/test_streams.ll"
+    "tests/test_streams.ll",
+    "tests/test_collections.ll"
   ],
   "devDependencies": {
     "lml/core": "path:core",
@@ -24,7 +25,8 @@
     "lml/thread": "path:thread",
     "lml/test": "path:test",
     "lml/http1": "path:http1",
-    "lml/process": "path:process"
+    "lml/process": "path:process",
+    "lml/collections": "path:collections"
   },
   "targets": {
     "windows": {

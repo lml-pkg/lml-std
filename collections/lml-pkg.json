@@ -1,0 +1,17 @@
+{
+  "name": "lml/collections",
+  "version": "0.0.1",
+  "description": "Checked vectors, owned string lists, sorted i32 maps and string pairs",
+  "platforms": [
+    "windows",
+    "linux",
+    "macos"
+  ],
+  "dependencies": {
+    "lml/core": "path:../core"
+  },
+  "sources": [
+    "vec.ll",
+    "collections.ll"
+  ]
+}

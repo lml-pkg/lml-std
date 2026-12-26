@@ -25,6 +25,7 @@ Omit `--write` to check for drift and missing direct tests.
 | [`lml/cli`](cli/README.md) | Windows, Linux, macOS | Typed flags, CSV lists, exact option tables and Windows argument quoting |
 | [`lml/fs`](fs/README.md) | Windows, Linux, macOS | Filesystem, atomic file I/O, streaming file handles, env vars, standard user dirs |
 | [`lml/net`](net/README.md) | Windows, Linux, macOS | IPv4 endpoints, loopback servers and timed TCP streams |
+| [`lml/collections`](collections/README.md) | Windows, Linux, macOS | Checked vectors, ordered string lists and sorted string maps |
 | [`lml/http1`](http1/README.md) | Windows, Linux, macOS | Static HTTP response framing and plaintext IPv4 JSON POST |
 | [`lml/process`](process/README.md) | Linux, macOS | Piped process filters and Linux fork workers (unsupported operations return zero) |
 | [`lml/thread`](thread/README.md) | Windows, Linux, macOS | OS threads, futex wait/wake, monotonic clock, CPU count, `ParallelFor` / `ParallelFor2D` pool |

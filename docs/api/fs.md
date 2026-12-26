@@ -29,7 +29,7 @@ Copy this program's executable path into cap bytes including NUL. Check for 1 be
 - [Implementation](../../fs/fs_linux.ll#L871): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L684): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L807): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L733)
+- [Direct test](../../tests/test_std.ll#L734)
 
 ## lml_fs_exists
 
@@ -42,7 +42,7 @@ Return 1 if the UTF-8 path exists, 0 otherwise. Not an atomic precondition for a
 - [Implementation](../../fs/fs_linux.ll#L133): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L77): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L122): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L740)
+- [Direct test](../../tests/test_std.ll#L741)
 
 ## lml_fs_get_cwd
 
@@ -55,7 +55,7 @@ Copy the current working directory into caller storage including NUL. Check for 
 - [Implementation](../../fs/fs_linux.ll#L843): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L658): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L774): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1267)
+- [Direct test](../../tests/test_std.ll#L1268)
 
 ## lml_fs_get_env
 
@@ -68,7 +68,7 @@ Copy the entire UTF-8 value into cap bytes including NUL. Returns 0 on a missing
 - [Implementation](../../fs/fs_linux.ll#L798): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L622): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L735): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1333)
+- [Direct test](../../tests/test_std.ll#L1334)
 
 ## lml_fs_is_dir
 
@@ -81,7 +81,7 @@ Return 1 for a directory and 0 for a missing path or other kind of file.
 - [Implementation](../../fs/fs_linux.ll#L177): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L114): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L163): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L792)
+- [Direct test](../../tests/test_std.ll#L793)
 
 ## lml_fs_is_file
 
@@ -94,7 +94,7 @@ Return 1 for a file, 0 for directories or inaccessible paths. Use open_regular t
 - [Implementation](../../fs/fs_linux.ll#L184): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L121): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L170): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1299)
+- [Direct test](../../tests/test_std.ll#L1300)
 
 ## lml_fs_list_dir
 
@@ -107,7 +107,7 @@ Call cb for entries; nonzero stops successfully. Links are not directories. Nega
 - [Implementation](../../fs/fs_linux.ll#L1226): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L1059): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L1185): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1344)
+- [Direct test](../../tests/test_std.ll#L1345)
 
 ## lml_fs_mkdir_p
 
@@ -120,7 +120,7 @@ Create missing parent directories and the leaf. Returns 1 on success; mode inter
 - [Implementation](../../fs/fs_linux.ll#L191): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L128): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L177): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L785)
+- [Direct test](../../tests/test_std.ll#L786)
 
 ## lml_fs_open
 
@@ -172,7 +172,7 @@ Read through EOF and NUL-terminate the result. Check null and free successful st
 - [Implementation](../../fs/fs_linux.ll#L1096): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L932): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L1058): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1350)
+- [Direct test](../../tests/test_std.ll#L1351)
 
 ## lml_fs_read_file_append_to_buf
 
@@ -185,7 +185,7 @@ Append at most max_bytes to an initialized ByteBuf. Check for 1; on 0 inspect th
 - [Implementation](../../fs/fs_linux.ll#L349): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L268): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L341): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L807)
+- [Direct test](../../tests/test_std.ll#L808)
 
 ## lml_fs_remove
 
@@ -211,7 +211,7 @@ Rename a UTF-8 path to its destination. Check for 1; cross-device moves can fail
 - [Implementation](../../fs/fs_linux.ll#L290): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L226): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L295): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L821)
+- [Direct test](../../tests/test_std.ll#L822)
 
 ## lml_fs_seek
 
@@ -237,7 +237,7 @@ Write the user configuration directory to cap UTF-8 bytes including NUL. Returns
 - [Implementation](../../fs/fs_linux.ll#L809): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L636): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L744): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L731)
+- [Direct test](../../tests/test_std.ll#L732)
 
 ## lml_fs_user_runtime_dir
 
@@ -250,7 +250,7 @@ Write the user runtime directory to cap UTF-8 bytes including NUL. Returns 0 if 
 - [Implementation](../../fs/fs_linux.ll#L829): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L644): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L757): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L732)
+- [Direct test](../../tests/test_std.ll#L733)
 
 ## lml_fs_write
 
@@ -276,7 +276,7 @@ Replace via a temporary file. Returns 1 on success, 0 on failure; optional OS er
 - [Implementation](../../fs/fs_linux.ll#L517): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L431): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L506): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L801)
+- [Direct test](../../tests/test_std.ll#L802)
 
 ## lml_fs_write_file_direct_status
 
@@ -289,7 +289,7 @@ Write without atomic replacement. Zero means the entire write and close succeede
 - [Implementation](../../fs/fs_linux.ll#L1188): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L1023): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L1149): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1347)
+- [Direct test](../../tests/test_std.ll#L1348)
 
 ## lml_path_basename_into
 
@@ -300,7 +300,7 @@ declare void @lml_path_basename_into(ptr captures(address_is_null) %path, ptr ca
 Extract the final component into caller-owned UTF-8 storage. Allow room for the NUL within cap bytes.
 
 - [Implementation](../../fs/path.ll#L270): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1272)
+- [Direct test](../../tests/test_std.ll#L1273)
 
 ## lml_path_dirname_alloc
 
@@ -311,7 +311,7 @@ declare ptr @lml_path_dirname_alloc(ptr captures(address_is_null) %path)
 Allocate the directory part of a UTF-8 path. Check null and release the independent result with `lml_free`.
 
 - [Implementation](../../fs/path.ll#L139): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1220)
+- [Direct test](../../tests/test_std.ll#L1221)
 
 ## lml_path_is_absolute
 
@@ -323,7 +323,7 @@ Return 1 for an absolute path under the target's lexical rules, 0 otherwise. Doe
 
 - [Implementation](../../fs/path_posix.ll#L48): linux-aarch64, linux-x86_64, macos-aarch64
 - [Implementation](../../fs/path_win.ll#L72): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1270)
+- [Direct test](../../tests/test_std.ll#L1271)
 
 ## lml_path_join_alloc
 
@@ -346,7 +346,7 @@ Rewrite separators in writable UTF-8 storage according to the target OS, not the
 
 - [Implementation](../../fs/path_posix.ll#L13): linux-aarch64, linux-x86_64, macos-aarch64
 - [Implementation](../../fs/path_win.ll#L13): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1610)
+- [Direct test](../../tests/test_std.ll#L1611)
 
 ## lml_path_resolve_lexical
 
@@ -369,4 +369,4 @@ declare void @lml_path_stem_into(ptr captures(address_is_null) %path, ptr captur
 Copy the final component without its extension to caller storage. Capacity counts UTF-8 bytes including NUL.
 
 - [Implementation](../../fs/path.ll#L333): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1274)
+- [Direct test](../../tests/test_std.ll#L1275)
