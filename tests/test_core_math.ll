@@ -662,6 +662,7 @@ entry:
   %qok = call i32 @lml_quadratic_f64(double 1.0, double -3.0, double 2.0, ptr %t0, ptr %t1)
   %r0 = load double, ptr %t0, align 8
   %r1 = load double, ptr %t1, align 8
+  call void @test_quad_exponents(ptr %t0, ptr %t1)
   %qbad = call i32 @lml_quadratic_f64(double 1.0, double 0.0, double 1.0, ptr %t0, ptr %t1)
   %ok_q1 = icmp eq i32 %qok, 1
   %ok_q2 = fcmp oeq double %r0, 1.0
@@ -906,4 +907,69 @@ fail:
   ret i1 false
 pass:
   ret i1 true
+}
+
+@quad_scale = private constant [22 x i8] c"math/quad64_exponents\00"
+
+define internal void @test_quad_exponents(ptr %lo, ptr %hi) nounwind {
+entry:
+  %none = call i32 @lml_quadratic_f64(double 1.0e-200, double 0.0, double 1.0e-200, ptr %lo, ptr %hi)
+  %ok0 = icmp eq i32 %none, 0
+  %q1 = call i32 @lml_quadratic_f64(double 1.0e-200, double 0.0, double -1.0e-200, ptr %lo, ptr %hi)
+  %x1 = load double, ptr %lo, align 8
+  %y1 = load double, ptr %hi, align 8
+  %a1 = fcmp oeq double %x1, -1.0
+  %b1 = fcmp oeq double %y1, 1.0
+  %c1 = icmp eq i32 %q1, 1
+  %match1 = and i1 %a1, %b1
+  %roots1 = and i1 %match1, %c1
+  %ok1 = and i1 %ok0, %roots1
+  %q2 = call i32 @lml_quadratic_f64(double 1.0e200, double 0.0, double -1.0e200, ptr %lo, ptr %hi)
+  %x2 = load double, ptr %lo, align 8
+  %y2 = load double, ptr %hi, align 8
+  %a2 = fcmp oeq double %x2, -1.0
+  %b2 = fcmp oeq double %y2, 1.0
+  %c2 = icmp eq i32 %q2, 1
+  %match2 = and i1 %a2, %b2
+  %roots2 = and i1 %match2, %c2
+  %ok2 = and i1 %ok1, %roots2
+  %q3 = call i32 @lml_quadratic_f64(double f0x0170000000000000, double 0.0, double f0xFE70000000000000, ptr %lo, ptr %hi)
+  %x3 = load double, ptr %lo, align 8
+  %y3 = load double, ptr %hi, align 8
+  %a3 = fcmp oeq double %x3, f0xFE70000000000000
+  %b3 = fcmp oeq double %y3, f0x7E70000000000000
+  %c3 = icmp eq i32 %q3, 1
+  %match3 = and i1 %a3, %b3
+  %roots3 = and i1 %match3, %c3
+  %ok3 = and i1 %ok2, %roots3
+  %q4 = call i32 @lml_quadratic_f64(double f0x7E70000000000000, double 0.0, double f0x8170000000000000, ptr %lo, ptr %hi)
+  %x4 = load double, ptr %lo, align 8
+  %y4 = load double, ptr %hi, align 8
+  %a4 = fcmp oeq double %x4, f0x8170000000000000
+  %b4 = fcmp oeq double %y4, f0x0170000000000000
+  %c4 = icmp eq i32 %q4, 1
+  %match4 = and i1 %a4, %b4
+  %roots4 = and i1 %match4, %c4
+  %ok4 = and i1 %ok3, %roots4
+  %q5 = call i32 @lml_quadratic_f64(double f0x0000000000000001, double f0x8000000000000002, double f0x0000000000000001, ptr %lo, ptr %hi)
+  %x5 = load double, ptr %lo, align 8
+  %y5 = load double, ptr %hi, align 8
+  %a5 = fcmp oeq double %x5, 1.0
+  %b5 = fcmp oeq double %y5, 1.0
+  %c5 = icmp eq i32 %q5, 1
+  %match5 = and i1 %a5, %b5
+  %roots5 = and i1 %match5, %c5
+  %ok5 = and i1 %ok4, %roots5
+  %q6 = call i32 @lml_quadratic_f64(double f0x7FE0000000000000, double f0x7FE0000000000000, double f0x3CD0000000000000, ptr %lo, ptr %hi)
+  %x6 = load double, ptr %lo, align 8
+  %y6 = load double, ptr %hi, align 8
+  %a6 = fcmp oeq double %x6, -1.0
+  %b6 = fcmp oeq double %y6, f0x8000000000000002
+  %c6 = icmp eq i32 %q6, 1
+  %match6 = and i1 %a6, %b6
+  %roots6 = and i1 %match6, %c6
+  %ok6 = and i1 %ok5, %roots6
+  %result = zext i1 %ok6 to i32
+  call void @lml_test_record(ptr @quad_scale, i32 %result)
+  ret void
 }

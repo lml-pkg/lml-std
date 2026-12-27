@@ -651,6 +651,33 @@ entry:
   ret double %res
 }
 
+declare double @lml_ldexp(double, i32) nounwind memory(none)
+declare i32 @llvm.smax.i32(i32, i32)
+
+; Floor(log2(abs(x))) for finite x. Use a sentinel below every possible
+; product exponent for zero. Scaling subnormals by 2^54 is exact.
+define internal i32 @coeff_exponent(double %x) nounwind memory(none) {
+entry:
+  %abs = call double @llvm.fabs.f64(double %x)
+  %bits = bitcast double %abs to i64
+  %hi = lshr i64 %bits, 52
+  %exp = trunc i64 %hi to i32
+  %sub = icmp eq i32 %exp, 0
+  br i1 %sub, label %tiny, label %normal
+normal:
+  %e = sub i32 %exp, 1023
+  ret i32 %e
+tiny:
+  %scaled = fmul double %abs, f0x4350000000000000
+  %u = bitcast double %scaled to i64
+  %h = lshr i64 %u, 52
+  %n = trunc i64 %h to i32
+  %adj = sub i32 %n, 1077
+  %zero = icmp eq i32 %n, 0
+  %r = select i1 %zero, i32 -4096, i32 %adj
+  ret i32 %r
+}
+
 ; API: FP64: Solve a*x² + b*x + c = 0 with compensated discriminant. Supply two writable double slots and check success before reading roots.
 define dso_local i32 @lml_quadratic_f64(double %a, double %b, double %c, ptr captures(none) %t0, ptr captures(none) %t1) nounwind memory(argmem: write) {
 entry:
@@ -676,11 +703,61 @@ lin_st:
   store double %t_lin, ptr %t1, align 8
   ret i32 1
 quad:
+  %absa = call double @llvm.fabs.f64(double %a)
+  %largea = fcmp oge double %absa, f0x5C10000000000000
+  %tinya = fcmp olt double %absa, f0x23D0000000000000
+  %nza = fcmp one double %a, 0.0
+  %smalla = and i1 %tinya, %nza
+  %riska = or i1 %largea, %smalla
+  %absb = call double @llvm.fabs.f64(double %b)
+  %largeb = fcmp oge double %absb, f0x5C10000000000000
+  %tinyb = fcmp olt double %absb, f0x23D0000000000000
+  %nzb = fcmp one double %b, 0.0
+  %smallb = and i1 %tinyb, %nzb
+  %riskb = or i1 %largeb, %smallb
+  %absc = call double @llvm.fabs.f64(double %c)
+  %largec = fcmp oge double %absc, f0x5C10000000000000
+  %tinyc = fcmp olt double %absc, f0x23D0000000000000
+  %nzc = fcmp one double %c, 0.0
+  %smallc = and i1 %tinyc, %nzc
+  %riskc = or i1 %largec, %smallc
+  %riskab = or i1 %riska, %riskb
+  %risk = or i1 %riskab, %riskc
+  br i1 %risk, label %normalize, label %products
+normalize:
+  ; Substitute x = y * 2^(k-ea). Bound both b^2 and 4ac, even when
+  ; a and c differ by thousands of exponents. Keep the original c for
+  ; the small root if its contribution to the discriminant rounds away.
+  %ea = call i32 @coeff_exponent(double %a)
+  %eb = call i32 @coeff_exponent(double %b)
+  %ec = call i32 @coeff_exponent(double %c)
+  %sum = add i32 %ea, %ec
+  %mean = ashr i32 %sum, 1
+  %k0 = call i32 @llvm.smax.i32(i32 %eb, i32 %mean)
+  %k = select i1 %nzc, i32 %k0, i32 %eb
+  %na = sub i32 0, %ea
+  %nb = sub i32 0, %k
+  %nk2 = add i32 %nb, %nb
+  %ncscale = add i32 %ea, %nk2
+  %as = call double @lml_ldexp(double %a, i32 %na)
+  %bs = call double @lml_ldexp(double %b, i32 %nb)
+  %cs = call double @lml_ldexp(double %c, i32 %ncscale)
+  %left = sub i32 %k, %ea
+  %right = sub i32 %ec, %k
+  %ne = sub i32 0, %ec
+  br label %products
+products:
+  %an = phi double [ %a, %quad ], [ %as, %normalize ]
+  %bn = phi double [ %b, %quad ], [ %bs, %normalize ]
+  %cn = phi double [ %c, %quad ], [ %cs, %normalize ]
+  %shift0 = phi i32 [ 0, %quad ], [ %left, %normalize ]
+  %shift1 = phi i32 [ 0, %quad ], [ %right, %normalize ]
+  %shiftc = phi i32 [ 0, %quad ], [ %ne, %normalize ]
   ; Compensated discriminant: b*b - 4*a*c using pure Zero-CRT TwoProd/TwoSum
-  %bb = call { double, double } @two_prod_f64(double %b, double %b)
+  %bb = call { double, double } @two_prod_f64(double %bn, double %bn)
   %bb_h = extractvalue { double, double } %bb, 0
   %bb_l = extractvalue { double, double } %bb, 1
-  %ac = call { double, double } @two_prod_f64(double %a, double %c)
+  %ac = call { double, double } @two_prod_f64(double %an, double %cn)
   %ac_h = extractvalue { double, double } %ac, 0
   %ac_l = extractvalue { double, double } %ac, 1
   %w_h = fmul double -4.0, %ac_h
@@ -697,14 +774,27 @@ quad:
   br i1 %neg_d, label %ret0, label %solve
 solve:
   %rd = call double @llvm.sqrt.f64(double %disc)
-  %blt0 = fcmp olt double %b, 0.0
-  %s_neg = fsub double %b, %rd
-  %s_pos = fadd double %b, %rd
+  %blt0 = fcmp olt double %bn, 0.0
+  %s_neg = fsub double %bn, %rd
+  %s_pos = fadd double %bn, %rd
   %s = select i1 %blt0, double %s_neg, double %s_pos
   %q = fmul double -0.5, %s
-  %t0d = fdiv double %q, %a
-  %t1d = fdiv double %c, %q
+  %root0 = fdiv double %q, %an
   %q_z = fcmp oeq double %q, 0.0
+  %denom = select i1 %q_z, double 1.0, double %q
+  br i1 %risk, label %rescale, label %regular
+regular:
+  %root1 = fdiv double %c, %denom
+  br label %order
+rescale:
+  %cm = call double @lml_ldexp(double %c, i32 %shiftc)
+  %r1n = fdiv double %cm, %denom
+  %x0 = call double @lml_ldexp(double %root0, i32 %shift0)
+  %x1 = call double @lml_ldexp(double %r1n, i32 %shift1)
+  br label %order
+order:
+  %t0d = phi double [ %root0, %regular ], [ %x0, %rescale ]
+  %t1d = phi double [ %root1, %regular ], [ %x1, %rescale ]
   %t1_use = select i1 %q_z, double %t0d, double %t1d
   %swap = fcmp ogt double %t0d, %t1_use
   %r0 = select i1 %swap, double %t1_use, double %t0d

@@ -46,5 +46,5 @@ declare i32 @lml_http1_post_json(ptr captures(address_is_null) %url, ptr capture
 
 Plain HTTP POST to localhost or numeric IPv4, two optional trusted header lines. Replace output with a 2xx body; 0 on failure. No TLS.
 
-- [Implementation](../../http1/request.ll#L440): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../http1/request.ll#L410): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_streams.ll#L153)

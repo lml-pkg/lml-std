@@ -294,6 +294,13 @@ done:
 
 define dso_local void @test_thread_common() nounwind {
 entry:
+  call void @test_thread_with_wait(ptr null)
+  ret void
+}
+
+; Linux x64 supplies a timed futex waiter so a stuck worker cannot hang CI.
+define hidden void @test_thread_with_wait(ptr %timed_wait) nounwind {
+entry:
   %th = alloca %struct.LmlThread, align 8
   %th_ext = alloca %struct.LmlThread, align 8
   %th_z = alloca %struct.LmlThread, align 8
@@ -348,7 +355,13 @@ entry:
   store atomic i32 0, ptr %val release, align 4
   %sp = call i32 @lml_thread_spawn(ptr %th, ptr @tc_worker_inc, ptr %val, i64 0)
   %sp_ok = icmp ne i32 %sp, 0
-  br i1 %sp_ok, label %wait_val, label %spawn_failed
+  br i1 %sp_ok, label %choose_wait, label %spawn_failed
+choose_wait:
+  %timed = icmp ne ptr %timed_wait, null
+  br i1 %timed, label %bounded, label %wait_val
+bounded:
+  call void %timed_wait(ptr %val)
+  br label %after_wait
 spawn_failed:
   call void @lml_test_record(ptr @tc_join, i32 0)
   br label %pool

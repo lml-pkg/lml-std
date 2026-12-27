@@ -12,7 +12,6 @@ declare i32 @lml_buf_push_bytes(ptr captures(none), ptr captures(address), i32)
 declare i32 @lml_buf_push_cstr(ptr captures(none), ptr captures(address))
 declare i32 @lml_buf_push_u32_dec(ptr captures(none), i32)
 declare i32 @lml_str_len(ptr captures(address_is_null))
-declare i8 @lml_ascii_lower(i8)
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg)
 declare i32 @lml_http1_header_end(ptr captures(none) %data, i32 %len) nounwind memory(argmem: read)
 declare i32 @lml_http1_parse_headers(ptr captures(none) %data, i32 %hdr_end, ptr captures(none) %out_status, ptr captures(none) %out_cl, ptr captures(none) %out_chunked) nounwind
@@ -30,36 +29,7 @@ declare i64 @lml_tcp_close(i64 %fd) nounwind
 @s_crlf       = private unnamed_addr constant [3 x i8]  c"\0D\0A\00", align 1
 @s_slash      = private unnamed_addr constant [2 x i8]  c"/\00", align 1
 
-define internal i32 @ascii_starts_with_icase(ptr captures(none) %s, i32 %slen, ptr captures(none) %pfx, i32 %plen) nounwind memory(read) {
-entry:
-  %short = icmp slt i32 %slen, %plen
-  br i1 %short, label %ret0, label %loop
-
-loop:
-  %i = phi i32 [ 0, %entry ], [ %i1, %next ]
-  %done = icmp sge i32 %i, %plen
-  br i1 %done, label %ret1, label %cmp
-
-cmp:
-  %i64 = zext i32 %i to i64
-  %p1 = getelementptr i8, ptr %s, i64 %i64
-  %p2 = getelementptr i8, ptr %pfx, i64 %i64
-  %c1 = load i8, ptr %p1, align 1
-  %c2 = load i8, ptr %p2, align 1
-  %l1 = call i8 @lml_ascii_lower(i8 %c1)
-  %l2 = call i8 @lml_ascii_lower(i8 %c2)
-  %eq = icmp eq i8 %l1, %l2
-  br i1 %eq, label %next, label %ret0
-
-next:
-  %i1 = add i32 %i, 1
-  br label %loop
-
-ret1:
-  ret i32 1
-ret0:
-  ret i32 0
-}
+declare hidden i32 @http1_ascii_starts_with_icase(ptr captures(none), i32, ptr captures(none), i32) nounwind memory(read)
 
 define internal i1 @single_line(ptr %s) nounwind memory(argmem: read) {
 entry:
@@ -460,7 +430,7 @@ chk_scheme:
   br i1 %safe, label %scheme, label %ret0
 scheme:
   %ulen = call i32 @lml_str_len(ptr %url)
-  %is_http = call i32 @ascii_starts_with_icase(ptr %url, i32 %ulen, ptr @s_http_pfx, i32 7)
+  %is_http = call i32 @http1_ascii_starts_with_icase(ptr %url, i32 %ulen, ptr @s_http_pfx, i32 7)
   %http_hit = icmp ne i32 %is_http, 0
   br i1 %http_hit, label %do_http, label %ret0
 

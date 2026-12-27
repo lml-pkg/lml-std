@@ -47,7 +47,7 @@ declare double @lml_add_then_next_down_f64(double %a, double %b)
 FP64: Perform double addition, then take one representable step down even when the finite result was exact. Not a hardware rounding-mode switch.
 
 - [Implementation](../../math/interval.ll#L170): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L728)
+- [Direct test](../../tests/test_core_math.ll#L729)
 
 ## lml_add_then_next_up
 
@@ -69,7 +69,7 @@ declare double @lml_add_then_next_up_f64(double %a, double %b)
 FP64: Perform double addition, then take one representable step up even when the finite result was exact. Not a hardware rounding-mode switch.
 
 - [Implementation](../../math/interval.ll#L162): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L727)
+- [Direct test](../../tests/test_core_math.ll#L728)
 
 ## lml_asin
 
@@ -267,7 +267,7 @@ declare double @lml_div_then_next_down_f64(double %a, double %b)
 FP64: Perform double division, then take one representable step down even when the finite result was exact. Not a hardware rounding-mode switch.
 
 - [Implementation](../../math/interval.ll#L218): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L734)
+- [Direct test](../../tests/test_core_math.ll#L735)
 
 ## lml_div_then_next_up
 
@@ -289,7 +289,7 @@ declare double @lml_div_then_next_up_f64(double %a, double %b)
 FP64: Perform double division, then take one representable step up even when the finite result was exact. Not a hardware rounding-mode switch.
 
 - [Implementation](../../math/interval.ll#L210): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L733)
+- [Direct test](../../tests/test_core_math.ll#L734)
 
 ## lml_erf
 
@@ -322,7 +322,7 @@ declare double @lml_erfinv(double %x_in)
 FP64: Inverse error function after clamping to [-0x1.fffffffffffffp-1,0x1.fffffffffffffp-1]. Inputs of ±1 yield finite values rather than infinities.
 
 - [Implementation](../../math/libm_f64.ll#L2418): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L691)
+- [Direct test](../../tests/test_core_math.ll#L692)
 
 ## lml_erfinvf
 
@@ -377,7 +377,7 @@ declare <4 x double> @lml_exp4(<4 x double> %x)
 FP64: Natural exponential across four double lanes matching scalar `lml_exp` semantics.
 
 - [Implementation](../../math/libm_f64.ll#L2286): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L678)
+- [Direct test](../../tests/test_core_math.ll#L679)
 
 ## lml_exp4f
 
@@ -475,8 +475,8 @@ declare i32 @lml_find_interval_f64(i32 %n, ptr captures(address_is_null) %arr, d
 
 FP64: Search n nondecreasing doubles; choose the rightmost lower endpoint, clamped to [0,n-2]. Returns 0 for n below 2.
 
-- [Implementation](../../math/float_bits.ll#L725): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L671)
+- [Implementation](../../math/float_bits.ll#L815): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_core_math.ll#L672)
 
 ## lml_floor
 
@@ -586,7 +586,7 @@ declare %struct.LmlInterval64 @lml_interval_add_f64(%struct.LmlInterval64 %a, %s
 FP64: Enclose interval addition with outward-stepped FP64 endpoints. Pass ordered lower and upper bounds.
 
 - [Implementation](../../math/interval.ll#L243): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L746)
+- [Direct test](../../tests/test_core_math.ll#L747)
 
 ## lml_interval_from_error
 
@@ -608,7 +608,7 @@ declare %struct.LmlInterval64 @lml_interval_from_error_f64(double %v, double %er
 FP64: Enclose v with a nonnegative absolute error, not a relative percentage. Returns two FP64 endpoints.
 
 - [Implementation](../../math/interval.ll#L226): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L744)
+- [Direct test](../../tests/test_core_math.ll#L745)
 
 ## lml_interval_mul
 
@@ -630,7 +630,7 @@ declare %struct.LmlInterval64 @lml_interval_mul_f64(%struct.LmlInterval64 %a, %s
 FP64: Enclose interval multiplication with outward-stepped FP64 endpoints. Pass ordered lower and upper bounds.
 
 - [Implementation](../../math/interval.ll#L271): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L748)
+- [Direct test](../../tests/test_core_math.ll#L749)
 
 ## lml_interval_sub
 
@@ -652,7 +652,7 @@ declare %struct.LmlInterval64 @lml_interval_sub_f64(%struct.LmlInterval64 %a, %s
 FP64: Enclose interval subtraction with outward-stepped FP64 endpoints. Pass ordered lower and upper bounds.
 
 - [Implementation](../../math/interval.ll#L257): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L747)
+- [Direct test](../../tests/test_core_math.ll#L748)
 
 ## lml_ldexp
 
@@ -773,7 +773,7 @@ declare <4 x double> @lml_log4(<4 x double> %x)
 FP64: Natural logarithm across four double lanes matching scalar `lml_log` semantics.
 
 - [Implementation](../../math/libm_f64.ll#L2340): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L685)
+- [Direct test](../../tests/test_core_math.ll#L686)
 
 ## lml_log4f
 
@@ -817,7 +817,7 @@ declare double @lml_mul_then_next_down_f64(double %a, double %b)
 FP64: Perform double multiplication, then take one representable step down even when the finite result was exact. Not a hardware rounding-mode switch.
 
 - [Implementation](../../math/interval.ll#L202): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L732)
+- [Direct test](../../tests/test_core_math.ll#L733)
 
 ## lml_mul_then_next_up
 
@@ -839,7 +839,7 @@ declare double @lml_mul_then_next_up_f64(double %a, double %b)
 FP64: Perform double multiplication, then take one representable step up even when the finite result was exact. Not a hardware rounding-mode switch.
 
 - [Implementation](../../math/interval.ll#L194): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L731)
+- [Direct test](../../tests/test_core_math.ll#L732)
 
 ## lml_next_double_down
 
@@ -937,7 +937,7 @@ declare i32 @lml_quadratic_f64(double %a, double %b, double %c, ptr captures(non
 
 FP64: Solve a*x² + b*x + c = 0 with compensated discriminant. Supply two writable double slots and check success before reading roots.
 
-- [Implementation](../../math/float_bits.ll#L655): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../math/float_bits.ll#L682): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_core_math.ll#L662)
 
 ## lml_rint
@@ -1125,7 +1125,7 @@ declare double @lml_sub_then_next_down_f64(double %a, double %b)
 FP64: Perform double subtraction, then take one representable step down even when the finite result was exact. Not a hardware rounding-mode switch.
 
 - [Implementation](../../math/interval.ll#L186): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L730)
+- [Direct test](../../tests/test_core_math.ll#L731)
 
 ## lml_sub_then_next_up
 
@@ -1147,7 +1147,7 @@ declare double @lml_sub_then_next_up_f64(double %a, double %b)
 FP64: Perform double subtraction, then take one representable step up even when the finite result was exact. Not a hardware rounding-mode switch.
 
 - [Implementation](../../math/interval.ll#L178): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L729)
+- [Direct test](../../tests/test_core_math.ll#L730)
 
 ## lml_sum_of_products
 

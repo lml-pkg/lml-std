@@ -181,33 +181,50 @@ zero:
   ret void
 }
 
-; API: Return sorted index or -1 if absent; null means empty.
-define dso_local i32 @lml_str_i32_map_find(ptr captures(none) %m, ptr captures(address_is_null) %key) nounwind memory(read) {
+; Unique sorted keys: return the entry index on hit, ~insertion_index on miss.
+; Use half-open bounds, so a zero-length map never loads a key.
+define internal i32 @map_search(ptr captures(none) %m, ptr captures(none) %key) nounwind memory(read) {
 entry:
-  %kn = icmp eq ptr %key, null
-  %kp = select i1 %kn, ptr @empty, ptr %key
   %arr = load ptr, ptr %m, align 8
   %lp = getelementptr %struct.LmlStrI32Map, ptr %m, i64 0, i32 1
   %len = load i32, ptr %lp, align 4
   br label %loop
 loop:
-  %i = phi i32 [ 0, %entry ], [ %ni, %next ]
-  %lt = icmp slt i32 %i, %len
-  br i1 %lt, label %chk, label %miss
-chk:
-  %i64 = sext i32 %i to i64
-  %ep = getelementptr %struct.LmlStrI32Entry, ptr %arr, i64 %i64, i32 0
+  %lo = phi i32 [ 0, %entry ], [ %newlo, %step ]
+  %hi = phi i32 [ %len, %entry ], [ %newhi, %step ]
+  %more = icmp slt i32 %lo, %hi
+  br i1 %more, label %compare, label %miss
+compare:
+  %span = sub i32 %hi, %lo
+  %half = lshr i32 %span, 1
+  %mid = add i32 %lo, %half
+  %ep = getelementptr %struct.LmlStrI32Entry, ptr %arr, i32 %mid
   %cur = load ptr, ptr %ep, align 8
-  %eq = call i32 @lml_str_eq_or_empty(ptr %cur, ptr %kp)
-  %hit = icmp ne i32 %eq, 0
-  br i1 %hit, label %found, label %next
-found:
-  ret i32 %i
-next:
-  %ni = add i32 %i, 1
+  %cmp = call i32 @lml_str_cmp(ptr %cur, ptr %key)
+  %eq = icmp eq i32 %cmp, 0
+  br i1 %eq, label %hit, label %step
+step:
+  %lt = icmp slt i32 %cmp, 0
+  %next = add i32 %mid, 1
+  %newlo = select i1 %lt, i32 %next, i32 %lo
+  %newhi = select i1 %lt, i32 %hi, i32 %mid
   br label %loop
+hit:
+  ret i32 %mid
 miss:
-  ret i32 -1
+  %encoded = xor i32 %lo, -1
+  ret i32 %encoded
+}
+
+; API: Return sorted index or -1 if absent; null means empty.
+define dso_local i32 @lml_str_i32_map_find(ptr captures(none) %m, ptr captures(address_is_null) %key) nounwind memory(read) {
+entry:
+  %kn = icmp eq ptr %key, null
+  %kp = select i1 %kn, ptr @empty, ptr %key
+  %idx = call i32 @map_search(ptr %m, ptr %kp)
+  %found = icmp sge i32 %idx, 0
+  %result = select i1 %found, i32 %idx, i32 -1
+  ret i32 %result
 }
 
 ; API: Return value or zero if absent; null means empty.
@@ -226,39 +243,23 @@ miss:
   ret i32 0
 }
 
-; API: Insert in bytewise key order or replace value. Null means empty. Return 1 or 0 on allocation failure.
-define dso_local i32 @lml_str_i32_map_set(ptr captures(none) %m, ptr %key, i32 %val) nounwind {
+define internal i32 @map_update(ptr captures(none) %m, ptr %key, i32 %val, i1 %add) nounwind {
 entry:
   %kn = icmp eq ptr %key, null
   %kp = select i1 %kn, ptr @empty, ptr %key
-  %lp = getelementptr %struct.LmlStrI32Map, ptr %m, i64 0, i32 1
-  %cp = getelementptr %struct.LmlStrI32Map, ptr %m, i64 0, i32 2
-  %len = load i32, ptr %lp, align 4
-  %arr0 = load ptr, ptr %m, align 8
-  br label %find
-find:
-  %i = phi i32 [ 0, %entry ], [ %ni, %fnext ]
-  %lt = icmp slt i32 %i, %len
-  br i1 %lt, label %fcmp, label %need_ins
-fcmp:
-  %i64 = sext i32 %i to i64
-  %ekp = getelementptr %struct.LmlStrI32Entry, ptr %arr0, i64 %i64, i32 0
-  %cur = load ptr, ptr %ekp, align 8
-  %c = call i32 @lml_str_cmp(ptr %cur, ptr %kp)
-  %eq = icmp eq i32 %c, 0
-  br i1 %eq, label %upd, label %fgt
+  %idx = call i32 @map_search(ptr %m, ptr %kp)
+  %found = icmp sge i32 %idx, 0
+  br i1 %found, label %upd, label %need_ins
 upd:
-  %evp = getelementptr %struct.LmlStrI32Entry, ptr %arr0, i64 %i64, i32 1
-  store i32 %val, ptr %evp, align 4
+  %arr = load ptr, ptr %m, align 8
+  %evp = getelementptr %struct.LmlStrI32Entry, ptr %arr, i32 %idx, i32 1
+  %old = load i32, ptr %evp, align 4
+  %sum = add i32 %old, %val
+  %new = select i1 %add, i32 %sum, i32 %val
+  store i32 %new, ptr %evp, align 4
   ret i32 1
-fgt:
-  %gt = icmp sgt i32 %c, 0
-  br i1 %gt, label %need_ins, label %fnext
-fnext:
-  %ni = add i32 %i, 1
-  br label %find
 need_ins:
-  %pos = phi i32 [ %len, %find ], [ %i, %fgt ]
+  %pos = xor i32 %idx, -1
   %dup = call ptr @lml_strdup(ptr %kp)
   %bad = icmp eq ptr %dup, null
   br i1 %bad, label %fail, label %reserve
@@ -278,12 +279,17 @@ fail:
   ret i32 0
 }
 
+; API: Insert in bytewise key order or replace value. Null means empty. Return 1 or 0 on allocation failure.
+define dso_local i32 @lml_str_i32_map_set(ptr captures(none) %m, ptr %key, i32 %val) nounwind {
+entry:
+  %ok = call i32 @map_update(ptr %m, ptr %key, i32 %val, i1 false)
+  ret i32 %ok
+}
+
 ; API: Add with wrapping arithmetic, starting at zero for absent keys. Return 1 or 0 on allocation failure.
 define dso_local i32 @lml_str_i32_map_add(ptr captures(none) %m, ptr %key, i32 %delta) nounwind {
 entry:
-  %cur = call i32 @lml_str_i32_map_get(ptr %m, ptr %key)
-  %nv = add i32 %cur, %delta
-  %ok = call i32 @lml_str_i32_map_set(ptr %m, ptr %key, i32 %nv)
+  %ok = call i32 @map_update(ptr %m, ptr %key, i32 %delta, i1 true)
   ret i32 %ok
 }
 

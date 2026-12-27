@@ -82,6 +82,9 @@ declare i32 @lml_vec_reserve(ptr captures(none) %v, i32 %stride, i32 %additional
 
 @keys = private constant [2 x ptr] [ptr @letter, ptr @b]
 
+@map_order = private constant [22 x i8] c"map/sorted_boundaries\00"
+@json_edge = private constant [19 x i8] c"json/finite_limits\00"
+
 define dso_local void @test_collections() nounwind {
 entry:
   %v = alloca {ptr, i32, i32}, align 8
@@ -155,6 +158,26 @@ entry:
   %m2 = and i32 %has, %pair
   %m3 = and i32 %m1, %m2
   call void @lml_test_record(ptr @mapname, i32 %m3)
+  call i32 @lml_str_i32_map_set(ptr %copy, ptr null, i32 5)
+  call i32 @lml_str_i32_map_set(ptr %copy, ptr @letters, i32 2147483647)
+  call i32 @lml_str_i32_map_add(ptr %copy, ptr @letters, i32 1)
+  %first_map = call i32 @lml_str_i32_map_find(ptr %copy, ptr null)
+  %middle_map = call i32 @lml_str_i32_map_find(ptr %copy, ptr @letters)
+  %last_map = call i32 @lml_str_i32_map_find(ptr %copy, ptr @b)
+  %wrapped = call i32 @lml_str_i32_map_get(ptr %copy, ptr @letters)
+  call void @lml_str_i32_map_remove(ptr %copy, ptr @letters)
+  %miss = call i32 @lml_str_i32_map_find(ptr %copy, ptr @letters)
+  %ok0 = icmp eq i32 %first_map, 0
+  %ok1 = icmp eq i32 %middle_map, 2
+  %ok2 = icmp eq i32 %last_map, 3
+  %ok3 = icmp eq i32 %wrapped, -2147483648
+  %ok4 = icmp eq i32 %miss, -1
+  %ok01 = and i1 %ok0, %ok1
+  %ok23 = and i1 %ok2, %ok3
+  %ok03 = and i1 %ok01, %ok23
+  %ok04 = and i1 %ok03, %ok4
+  %order = zext i1 %ok04 to i32
+  call void @lml_test_record(ptr @map_order, i32 %order)
   call void @lml_str_i32_map_free(ptr %copy)
   call void @lml_str_i32_map_free(ptr %v)
 
@@ -211,6 +234,30 @@ entry:
   %y = zext i1 %x to i32
   %z = and i32 %y, %parsed
   call void @lml_test_record(ptr @writename, i32 %z)
+  %pos = call i32 @json_limit(ptr %v, double f0x7FEFFFFFFFFFFFFF, double 1.79769313486231e308)
+  %neg = call i32 @json_limit(ptr %v, double f0xFFEFFFFFFFFFFFFF, double -1.79769313486231e308)
+  %limits = and i32 %pos, %neg
+  call void @lml_test_record(ptr @json_edge, i32 %limits)
   call void @lml_buf_free(ptr %v)
   ret void
+}
+
+define internal i32 @json_limit(ptr %buf, double %v, double %want) nounwind {
+entry:
+  %jc = alloca { ptr, i32, i32 }, align 8
+  %out = alloca double, align 8
+  store double 0.0, ptr %out, align 8
+  call void @lml_buf_clear(ptr %buf)
+  %w = call i32 @lml_json_write_f64(ptr %buf, double %v)
+  %data = load ptr, ptr %buf, align 8
+  %lp = getelementptr { ptr, i32, i32 }, ptr %buf, i64 0, i32 1
+  %len = load i32, ptr %lp, align 4
+  call void @lml_json_init(ptr %jc, ptr %data, i32 %len)
+  %r = call i32 @lml_json_parse_f64(ptr %jc, ptr %out)
+  %value = load double, ptr %out, align 8
+  %equal = fcmp oeq double %value, %want
+  %match = zext i1 %equal to i32
+  %both = and i32 %w, %r
+  %ok = and i32 %match, %both
+  ret i32 %ok
 }

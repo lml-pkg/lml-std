@@ -7,7 +7,7 @@ declare i8 @lml_ascii_lower(i8)
 @s_hdr_te     = private unnamed_addr constant [19 x i8] c"transfer-encoding:\00", align 1
 @s_chunked    = private unnamed_addr constant [8 x i8]  c"chunked\00", align 1
 
-define internal i32 @ascii_starts_with_icase(ptr captures(none) %s, i32 %slen, ptr captures(none) %pfx, i32 %plen) nounwind memory(read) {
+define hidden i32 @http1_ascii_starts_with_icase(ptr captures(none) %s, i32 %slen, ptr captures(none) %pfx, i32 %plen) nounwind memory(read) {
 entry:
   %short = icmp slt i32 %slen, %plen
   br i1 %short, label %ret0, label %loop
@@ -56,7 +56,7 @@ try_at:
   %i64 = zext i32 %i to i64
   %hp = getelementptr i8, ptr %hay, i64 %i64
   %rem = sub i32 %hlen, %i
-  %m = call i32 @ascii_starts_with_icase(ptr %hp, i32 %rem, ptr %needle, i32 %nlen)
+  %m = call i32 @http1_ascii_starts_with_icase(ptr %hp, i32 %rem, ptr %needle, i32 %nlen)
   %ok = icmp ne i32 %m, 0
   br i1 %ok, label %ret1, label %next
 next:
@@ -257,7 +257,7 @@ got_line:
   %pos64 = zext i32 %pos to i64
   %lptr = getelementptr i8, ptr %data, i64 %pos64
   ; Check "content-length:" (15 bytes)
-  %is_cl = call i32 @ascii_starts_with_icase(ptr %lptr, i32 %llen, ptr @s_hdr_cl, i32 15)
+  %is_cl = call i32 @http1_ascii_starts_with_icase(ptr %lptr, i32 %llen, ptr @s_hdr_cl, i32 15)
   %cl_hit = icmp ne i32 %is_cl, 0
   br i1 %cl_hit, label %parse_cl, label %chk_te
 
@@ -310,7 +310,7 @@ store_cl:
 
 chk_te:
   ; Check "transfer-encoding:" (18 bytes)
-  %is_te = call i32 @ascii_starts_with_icase(ptr %lptr, i32 %llen, ptr @s_hdr_te, i32 18)
+  %is_te = call i32 @http1_ascii_starts_with_icase(ptr %lptr, i32 %llen, ptr @s_hdr_te, i32 18)
   %te_hit = icmp ne i32 %is_te, 0
   br i1 %te_hit, label %chk_te_val, label %hdr_line_adv
 chk_te_val:

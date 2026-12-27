@@ -16,7 +16,7 @@ Wait on an aligned i32 while it matches expected. Recheck the condition after ev
 - [Implementation](../../thread/thread_linux.ll#L139): linux-aarch64, linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L156): macos-aarch64
 - [Implementation](../../thread/thread_win.ll#L151): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_thread_common.ll#L323)
+- [Direct test](../../tests/test_thread_common.ll#L330)
 
 ## lml_futex_wake
 
@@ -62,7 +62,7 @@ declare void @lml_parallel_for_2d(i32 %x0, i32 %y0, i32 %x1, i32 %y1, ptr %fn, p
 Dispatch the half-open rectangle to workers. Synchronize shared outputs and keep the context live until return.
 
 - [Implementation](../../thread/thread_pool.ll#L489): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_thread_common.ll#L377)
+- [Direct test](../../tests/test_thread_common.ll#L390)
 
 ## lml_parallel_init
 
@@ -97,7 +97,7 @@ Return the available logical CPU count for this thread, not the number of physic
 - [Implementation](../../thread/thread_linux.ll#L81): linux-aarch64, linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L96): macos-aarch64
 - [Implementation](../../thread/thread_win.ll#L107): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_thread_common.ll#L333)
+- [Direct test](../../tests/test_thread_common.ll#L340)
 
 ## lml_thread_current_id
 
@@ -111,7 +111,7 @@ Return the calling thread's OS thread identifier as an i64, not a pool worker in
 - [Implementation](../../thread/thread_linux_x64.ll#L50): linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L116): macos-aarch64
 - [Implementation](../../thread/thread_win.ll#L134): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_thread_common.ll#L326)
+- [Direct test](../../tests/test_thread_common.ll#L333)
 
 ## lml_thread_join
 
@@ -124,7 +124,7 @@ Wait for a spawned thread and reclaim its stack. Join once, never from the targe
 - [Implementation](../../thread/thread_linux.ll#L223): linux-aarch64, linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L269): macos-aarch64
 - [Implementation](../../thread/thread_win.ll#L255): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_thread_common.ll#L363)
+- [Direct test](../../tests/test_thread_common.ll#L376)
 
 ## lml_thread_spawn
 
@@ -137,7 +137,7 @@ Start a callback on a separate stack. Keep the output handle and argument alive 
 - [Implementation](../../thread/thread_linux.ll#L163): linux-aarch64, linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L211): macos-aarch64
 - [Implementation](../../thread/thread_win.ll#L206): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_thread_common.ll#L349)
+- [Direct test](../../tests/test_thread_common.ll#L356)
 
 ## lml_thread_yield
 
@@ -176,7 +176,7 @@ Read the monotonic clock in fractional seconds. Use differences, not absolute da
 - [Implementation](../../thread/thread_linux.ll#L37): linux-aarch64, linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L53): macos-aarch64
 - [Implementation](../../thread/thread_win.ll#L67): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_thread_common.ll#L337)
+- [Direct test](../../tests/test_thread_common.ll#L344)
 
 ## lml_time_sleep_ns
 
@@ -189,7 +189,7 @@ Request a relative delay in nanoseconds. Scheduling can extend the elapsed time.
 - [Implementation](../../thread/thread_linux.ll#L46): linux-aarch64, linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L62): macos-aarch64
 - [Implementation](../../thread/thread_win.ll#L76): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_thread_common.ll#L335)
+- [Direct test](../../tests/test_thread_common.ll#L342)
 
 ## lml_x64_gettid
 
@@ -200,4 +200,4 @@ declare i32 @lml_x64_gettid()
 Return the kernel thread ID, not a process handle or worker index.
 
 - [Implementation](../../thread/thread_linux_x64.ll#L35): linux-x86_64
-- [Direct test](../../tests/test_thread_x64.ll#L839)
+- [Direct test](../../tests/test_thread_x64.ll#L318)

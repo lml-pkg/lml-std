@@ -328,7 +328,15 @@ fail:
 emit:
   %lp = getelementptr %struct.LmlByteBuf, ptr %buf, i64 0, i32 1
   %old = load i32, ptr %lp
-  call void @lml_fmt_f64_general(ptr %buf, double %v, i32 15)
+  ; The next 15-digit decimal, 1.79769313486232e308, exceeds DBL_MAX.
+  ; Clamp only the last few ulps, preserving the sign (including -0).
+  %abs = and i64 %bits, 9223372036854775807
+  %edge = icmp ugt i64 %abs, 9218868437227405282
+  %sign = and i64 %bits, -9223372036854775808
+  %bound = or i64 %sign, 9218868437227405282
+  %bounded = select i1 %edge, i64 %bound, i64 %bits
+  %finite = bitcast i64 %bounded to double
+  call void @lml_fmt_f64_general(ptr %buf, double %finite, i32 15)
   %new = load i32, ptr %lp
   %wrote = icmp sgt i32 %new, %old
   %ok = zext i1 %wrote to i32

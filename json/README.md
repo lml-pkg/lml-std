@@ -19,3 +19,8 @@ Streaming RFC 8259 JSON cursor parser and string escaper.
 - **UTF-8 Note**: Both parsing and escaping pass raw non-ASCII bytes (`0x80..0xFF`) through verbatim without UTF-8 validation. Callers requiring strict UTF-8 validation on unescaped bytes should validate the buffer separately.
 
 Run `lml decls` in your project to generate exact LLVM IR `declare` signatures.
+
+`lml_json_write_f64` and the corresponding key/value writer use 15 significant
+digits, not a lossless binary64 round trip. The largest magnitudes round toward
+zero to `1.79769313486231e308` (with the original sign) so the result stays in
+range for `lml_json_parse_f64`. Infinities and NaNs are rejected.
