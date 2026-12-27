@@ -790,6 +790,8 @@ entry:
   ret i32 %status
 }
 
+declare hidden i32 @lml_env_key_len(ptr captures(address_is_null)) nounwind memory(argmem: read)
+
 define internal i32 @fs_env(ptr %name, ptr %out, i32 %cap) nounwind {
 entry:
   %valid = icmp ne ptr %out, null
@@ -797,7 +799,8 @@ entry:
   %can_write = and i1 %valid, %positive
   br i1 %can_write, label %lookup, label %fail
 lookup:
-  %invalid = icmp eq ptr %name, null
+  %len = call i32 @lml_env_key_len(ptr %name)
+  %invalid = icmp eq i32 %len, 0
   br i1 %invalid, label %clear, label %convert
 convert:
   %wide = call ptr @lml_utf8_to_utf16_alloc(ptr %name, i32 -1)
@@ -818,7 +821,7 @@ fail:
   ret i32 0
 }
 
-; API: Copy the entire UTF-8 value into cap bytes including NUL. Returns 0 on a missing variable or insufficient space.
+; API: Copy a complete UTF-8 environment value including NUL, even when empty. Return 0 for an empty name, a name containing "=", a missing variable or insufficient space.
 define dso_local i32 @lml_fs_get_env(ptr %name_u8, ptr %out_u8, i32 %cap) nounwind {
 entry:
   %r = call i32 @fs_env(ptr %name_u8, ptr %out_u8, i32 %cap)

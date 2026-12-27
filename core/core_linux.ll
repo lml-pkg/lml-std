@@ -558,3 +558,21 @@ advise:
 done:
   ret void
 }
+
+; Static entry points save envp. A hosted program can instead supply
+; environ through its C runtime, without adding a runtime dependency.
+@environ = extern_weak global ptr
+
+define hidden ptr @lml_linux_environ() nounwind memory(read) {
+entry:
+  %saved = call ptr @lml_os_envp()
+  %known = icmp ne ptr %saved, null
+  %absent = icmp eq ptr @environ, null
+  %use_saved = or i1 %known, %absent
+  br i1 %use_saved, label %startup, label %host
+startup:
+  ret ptr %saved
+host:
+  %vector = load ptr, ptr @environ, align 8
+  ret ptr %vector
+}

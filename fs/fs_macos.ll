@@ -29,6 +29,7 @@ declare ptr @lml_macos_readdir(ptr)
 
 ; libSystem.B.dylib POSIX / Darwin imports
 declare ptr @__error()
+declare hidden i32 @lml_env_key_len(ptr captures(address_is_null)) nounwind memory(argmem: read)
 declare ptr @getenv(ptr)
 declare i32 @getpid()
 declare i32 @access(ptr, i32)
@@ -569,66 +570,20 @@ ret1:
   ret i32 1
 }
 
-define internal i32 @fs_copy_env(ptr captures(address_is_null) %out, i32 %cap, ptr captures(address_is_null) %v, ptr captures(address_is_null) %suffix, i1 %trim) nounwind memory(argmem: readwrite) {
-entry:
-  %valid = icmp ne ptr %out, null
-  %positive = icmp sgt i32 %cap, 0
-  %can_write = and i1 %valid, %positive
-  br i1 %can_write, label %lookup, label %fail
-lookup:
-  %missing = icmp eq ptr %v, null
-  br i1 %missing, label %clear, label %measure
-measure:
-  %len = call i32 @lml_str_len(ptr %v)
-  %empty = icmp eq i32 %len, 0
-  br i1 %empty, label %clear, label %check_trim
-check_trim:
-  %long = icmp sgt i32 %len, 1
-  %check = and i1 %trim, %long
-  br i1 %check, label %last, label %size
-last:
-  %prev = sub i32 %len, 1
-  %lp = getelementptr i8, ptr %v, i32 %prev
-  %lc = load i8, ptr %lp, align 1
-  %slash = icmp eq i8 %lc, 47
-  %trimmed = select i1 %slash, i32 %prev, i32 %len
-  br label %size
-size:
-  %base = phi i32 [ %len, %check_trim ], [ %trimmed, %last ]
-  %extra = call i32 @lml_str_len(ptr %suffix)
-  ; Widen before adding so an unrepresentable length cannot wrap to a fit.
-  %base64 = zext i32 %base to i64
-  %suffix64 = zext i32 %extra to i64
-  %size64 = add i64 %base64, %suffix64
-  %required = add i64 %size64, 1
-  %limit = zext i32 %cap to i64
-  %fits = icmp ule i64 %required, %limit
-  br i1 %fits, label %copy, label %clear
-copy:
-  %base_cap = add i32 %base, 1
-  %n = call i32 @lml_str_copy(ptr %out, i32 %base_cap, ptr %v)
-  %tail = getelementptr i8, ptr %out, i32 %n
-  %remaining = sub i32 %cap, %n
-  %m = call i32 @lml_str_copy(ptr %tail, i32 %remaining, ptr %suffix)
-  ret i32 1
-clear:
-  store i8 0, ptr %out, align 1
-  br label %fail
-fail:
-  ret i32 0
-}
+declare hidden i32 @lml_fs_copy_env(ptr captures(address_is_null), i32, ptr captures(address_is_null), ptr captures(address_is_null), i1) nounwind memory(argmem: readwrite)
 
-; API: Copy the entire UTF-8 value into cap bytes including NUL. Returns 0 on a missing variable or insufficient space.
+; API: Copy a complete UTF-8 environment value including NUL, even when empty. Return 0 for an empty name, a name containing "=", a missing variable or insufficient space.
 define dso_local i32 @lml_fs_get_env(ptr %name_u8, ptr %out_u8, i32 %cap) nounwind {
 entry:
-  %valid = icmp ne ptr %name_u8, null
+  %len = call i32 @lml_env_key_len(ptr %name_u8)
+  %valid = icmp sgt i32 %len, 0
   br i1 %valid, label %lookup, label %copy
 lookup:
   %value = call ptr @getenv(ptr %name_u8)
   br label %copy
 copy:
   %v = phi ptr [ null, %entry ], [ %value, %lookup ]
-  %r = call i32 @fs_copy_env(ptr %out_u8, i32 %cap, ptr %v, ptr null, i1 false)
+  %r = call i32 @lml_fs_copy_env(ptr %out_u8, i32 %cap, ptr %v, ptr null, i1 false)
   ret i32 %r
 }
 
@@ -636,7 +591,7 @@ copy:
 define dso_local i32 @lml_fs_user_config_dir(ptr %out_u8, i32 %cap) nounwind {
 entry:
   %home = call ptr @getenv(ptr @s_fs_env_home)
-  %r = call i32 @fs_copy_env(ptr %out_u8, i32 %cap, ptr %home, ptr @s_fs_app_sup, i1 false)
+  %r = call i32 @lml_fs_copy_env(ptr %out_u8, i32 %cap, ptr %home, ptr @s_fs_app_sup, i1 false)
   ret i32 %r
 }
 
@@ -647,7 +602,7 @@ entry:
   %len = call i32 @lml_str_len(ptr %tmp)
   %empty = icmp eq i32 %len, 0
   %v = select i1 %empty, ptr @s_fs_tmp_dir, ptr %tmp
-  %r = call i32 @fs_copy_env(ptr %out_u8, i32 %cap, ptr %v, ptr null, i1 true)
+  %r = call i32 @lml_fs_copy_env(ptr %out_u8, i32 %cap, ptr %v, ptr null, i1 true)
   ret i32 %r
 }
 

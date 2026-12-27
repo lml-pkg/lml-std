@@ -2717,3 +2717,64 @@ entry:
   call void @lml_advise_hugepage(ptr %p, i64 %bytes)
   ret ptr %p
 }
+
+; Environment names are nonempty and end before the first '='. Return
+; zero for an invalid name so fallback providers use the same rule.
+define hidden i32 @lml_env_key_len(ptr captures(address_is_null) %name) nounwind memory(argmem: read) {
+entry:
+  %null = icmp eq ptr %name, null
+  br i1 %null, label %invalid, label %scan
+scan:
+  %i = phi i32 [ 0, %entry ], [ %next, %advance ]
+  %p = getelementptr i8, ptr %name, i32 %i
+  %c = load i8, ptr %p, align 1
+  %end = icmp eq i8 %c, 0
+  br i1 %end, label %done, label %advance
+advance:
+  %separator = icmp eq i8 %c, 61
+  %limit = icmp eq i32 %i, 2147483647
+  %bad = or i1 %separator, %limit
+  %next = add i32 %i, 1
+  br i1 %bad, label %invalid, label %scan
+done:
+  ret i32 %i
+invalid:
+  ret i32 0
+}
+
+; A validated name can only be followed by the first separator. Return
+; the borrowed value including an empty one, or null for no match.
+define hidden ptr @lml_env_match(ptr %entry_s, ptr captures(address_is_null) %name, i32 %len) nounwind memory(argmem: read) {
+entry:
+  %prefix = call i32 @lml_str_starts_with(ptr %entry_s, ptr %name)
+  %same = icmp ne i32 %prefix, 0
+  br i1 %same, label %delimiter, label %missing
+delimiter:
+  %p = getelementptr i8, ptr %entry_s, i32 %len
+  %c = load i8, ptr %p, align 1
+  %eq = icmp eq i8 %c, 61
+  %value = getelementptr i8, ptr %p, i32 1
+  %result = select i1 %eq, ptr %value, ptr null
+  ret ptr %result
+missing:
+  ret ptr null
+}
+
+define hidden ptr @lml_env_find(ptr captures(none) %envp, ptr captures(address_is_null) %name, i32 %len) nounwind memory(read) {
+entry:
+  br label %scan
+scan:
+  %p = phi ptr [ %envp, %entry ], [ %next, %compare ]
+  %item = load ptr, ptr %p, align 8
+  %end = icmp eq ptr %item, null
+  br i1 %end, label %missing, label %compare
+compare:
+  %value = call ptr @lml_env_match(ptr %item, ptr %name, i32 %len)
+  %hit = icmp ne ptr %value, null
+  %next = getelementptr ptr, ptr %p, i32 1
+  br i1 %hit, label %found, label %scan
+found:
+  ret ptr %value
+missing:
+  ret ptr null
+}

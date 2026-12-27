@@ -25,8 +25,10 @@ declare i32 @lml_buf64_push_u8(ptr, i8)
 declare i32 @lml_buf64_reserve_additional(ptr, i64)
 declare i32 @lml_str_len(ptr)
 declare i32 @lml_str_copy(ptr, i32, ptr)
-declare ptr @lml_os_envp()
-@environ = extern_weak global ptr
+declare hidden ptr @lml_linux_environ() nounwind memory(read)
+declare hidden i32 @lml_env_key_len(ptr captures(address_is_null)) nounwind memory(argmem: read)
+declare hidden ptr @lml_env_find(ptr captures(none), ptr captures(address_is_null), i32) nounwind memory(read)
+declare hidden ptr @lml_env_match(ptr, ptr captures(address_is_null), i32) nounwind memory(argmem: read)
 declare i32 @lml_sys_o_directory()
 declare i64 @lml_linux_syscall1_by_id(i32, i64)
 declare i64 @lml_linux_syscall2_by_id(i32, i64, i64)
@@ -85,44 +87,6 @@ fallback:
   %p1 = getelementptr i8, ptr %buf, i64 1
   store i8 0, ptr %p1, align 1
   ret void
-}
-
-; Matches NUL-terminated entry "KEY=VALUE" against key name_u8 of length nlen.
-; Returns pointer to VALUE if matched and non-empty, else null.
-define internal ptr @fs_match_env_entry(ptr %entry_s, ptr captures(none) %name_u8, i32 %nlen) nounwind memory(read) {
-entry:
-  br label %loop
-loop:
-  %i = phi i32 [ 0, %entry ], [ %i1, %next ]
-  %done = icmp sge i32 %i, %nlen
-  br i1 %done, label %chk_eq, label %cmp
-cmp:
-  %i64 = zext i32 %i to i64
-  %ep = getelementptr i8, ptr %entry_s, i64 %i64
-  %np = getelementptr i8, ptr %name_u8, i64 %i64
-  %ec = load i8, ptr %ep, align 1
-  %nc = load i8, ptr %np, align 1
-  %same = icmp eq i8 %ec, %nc
-  br i1 %same, label %next, label %no
-next:
-  %i1 = add i32 %i, 1
-  br label %loop
-chk_eq:
-  %n64 = zext i32 %nlen to i64
-  %eqp = getelementptr i8, ptr %entry_s, i64 %n64
-  %eqc = load i8, ptr %eqp, align 1
-  %is_eq = icmp eq i8 %eqc, 61 ; '='
-  br i1 %is_eq, label %chk_val, label %no
-chk_val:
-  %v64 = add i64 %n64, 1
-  %vp = getelementptr i8, ptr %entry_s, i64 %v64
-  %v0 = load i8, ptr %vp, align 1
-  %has_v = icmp ne i8 %v0, 0
-  br i1 %has_v, label %yes, label %no
-yes:
-  ret ptr %vp
-no:
-  ret ptr null
 }
 
 ; ============================================================================
@@ -680,36 +644,16 @@ ret1:
 ; A /proc result borrows storage from the caller's scratch buffer.
 define internal ptr @fs_lookup_env(ptr %name_u8, ptr %ebuf) nounwind {
 entry:
-  %nlen = call i32 @lml_str_len(ptr %name_u8)
+  %nlen = call i32 @lml_env_key_len(ptr %name_u8)
   %npos = icmp sgt i32 %nlen, 0
   br i1 %npos, label %chk_envp, label %ret0
 chk_envp:
-  %envp0 = call ptr @lml_os_envp()
-  %has_ep0 = icmp ne ptr %envp0, null
-  br i1 %has_ep0, label %ep_loop, label %chk_weak_env
-chk_weak_env:
-  %has_w = icmp ne ptr @environ, null
-  br i1 %has_w, label %load_weak_env, label %read_proc
-load_weak_env:
-  %w_envp = load ptr, ptr @environ, align 8
-  %has_we = icmp ne ptr %w_envp, null
-  br i1 %has_we, label %ep_loop, label %read_proc
-ep_loop:
-  %envp = phi ptr [ %envp0, %chk_envp ], [ %w_envp, %load_weak_env ], [ %envp, %ep_next ]
-  %idx = phi i64 [ 0, %chk_envp ], [ 0, %load_weak_env ], [ %idx1, %ep_next ]
-  %slot = getelementptr ptr, ptr %envp, i64 %idx
-  %es = load ptr, ptr %slot, align 8
-  %has_e = icmp ne ptr %es, null
-  br i1 %has_e, label %ep_cmp, label %ret0
-ep_cmp:
-  %vp = call ptr @fs_match_env_entry(ptr %es, ptr %name_u8, i32 %nlen)
-  %hit = icmp ne ptr %vp, null
-  br i1 %hit, label %found_entry, label %ep_next
-found_entry:
+  %envp = call ptr @lml_linux_environ()
+  %has_ep = icmp ne ptr %envp, null
+  br i1 %has_ep, label %lookup, label %read_proc
+lookup:
+  %vp = call ptr @lml_env_find(ptr %envp, ptr %name_u8, i32 %nlen)
   ret ptr %vp
-ep_next:
-  %idx1 = add i64 %idx, 1
-  br label %ep_loop
 
 read_proc:
   ; Fallback for allowCrt dynamic binaries where glibc _start ran instead of lml_linux_start
@@ -730,7 +674,7 @@ scan_loop:
 scan_chk:
   %o64 = zext i32 %off to i64
   %cur = getelementptr i8, ptr %data, i64 %o64
-  %vp2 = call ptr @fs_match_env_entry(ptr %cur, ptr %name_u8, i32 %nlen)
+  %vp2 = call ptr @lml_env_match(ptr %cur, ptr %name_u8, i32 %nlen)
   %hit2 = icmp ne ptr %vp2, null
   br i1 %hit2, label %proc_hit, label %scan_adv
 proc_hit:
@@ -760,47 +704,15 @@ unset:
   ret ptr null
 }
 
-define internal i32 @fs_copy_env(ptr captures(address_is_null) %out, i32 %cap, ptr captures(address_is_null) %v, ptr captures(address_is_null) %suffix) nounwind memory(argmem: readwrite) {
-entry:
-  %valid = icmp ne ptr %out, null
-  %positive = icmp sgt i32 %cap, 0
-  %can_write = and i1 %valid, %positive
-  br i1 %can_write, label %lookup, label %fail
-lookup:
-  %missing = icmp eq ptr %v, null
-  br i1 %missing, label %clear, label %measure
-measure:
-  %len = call i32 @lml_str_len(ptr %v)
-  %extra = call i32 @lml_str_len(ptr %suffix)
-  ; Widen before adding so an unrepresentable length cannot wrap to a fit.
-  %base64 = zext i32 %len to i64
-  %suffix64 = zext i32 %extra to i64
-  %size64 = add i64 %base64, %suffix64
-  %required = add i64 %size64, 1
-  %limit = zext i32 %cap to i64
-  %fits = icmp ule i64 %required, %limit
-  br i1 %fits, label %copy, label %clear
-copy:
-  %base_cap = add i32 %len, 1
-  %n = call i32 @lml_str_copy(ptr %out, i32 %base_cap, ptr %v)
-  %tail = getelementptr i8, ptr %out, i32 %n
-  %remaining = sub i32 %cap, %n
-  %m = call i32 @lml_str_copy(ptr %tail, i32 %remaining, ptr %suffix)
-  ret i32 1
-clear:
-  store i8 0, ptr %out, align 1
-  br label %fail
-fail:
-  ret i32 0
-}
+declare hidden i32 @lml_fs_copy_env(ptr captures(address_is_null), i32, ptr captures(address_is_null), ptr captures(address_is_null), i1) nounwind memory(argmem: readwrite)
 
-; API: Copy the entire UTF-8 value into cap bytes including NUL. Returns 0 on a missing variable or insufficient space.
+; API: Copy a complete UTF-8 environment value including NUL, even when empty. Return 0 for an empty name, a name containing "=", a missing variable or insufficient space.
 define dso_local i32 @lml_fs_get_env(ptr %name_u8, ptr %out_u8, i32 %cap) nounwind {
 entry:
   %scratch = alloca %struct.LmlByteBuf, align 8
   call void @lml_buf_init(ptr %scratch)
   %v = call ptr @fs_lookup_env(ptr %name_u8, ptr %scratch)
-  %r = call i32 @fs_copy_env(ptr %out_u8, i32 %cap, ptr %v, ptr null)
+  %r = call i32 @lml_fs_copy_env(ptr %out_u8, i32 %cap, ptr %v, ptr null, i1 false)
   call void @lml_buf_free(ptr %scratch)
   ret i32 %r
 }
@@ -820,7 +732,7 @@ fallback:
 copy:
   %v = phi ptr [ %xdg, %entry ], [ %home, %fallback ]
   %suffix = phi ptr [ null, %entry ], [ @s_fs_dot_cfg, %fallback ]
-  %r = call i32 @fs_copy_env(ptr %out_u8, i32 %cap, ptr %v, ptr %suffix)
+  %r = call i32 @lml_fs_copy_env(ptr %out_u8, i32 %cap, ptr %v, ptr %suffix, i1 false)
   call void @lml_buf_free(ptr %scratch)
   ret i32 %r
 }
@@ -833,7 +745,7 @@ entry:
   %xdg = call ptr @fs_xdg(ptr @s_fs_env_xdg_run, ptr %scratch)
   %missing = icmp eq ptr %xdg, null
   %v = select i1 %missing, ptr @s_fs_tmp_dir, ptr %xdg
-  %r = call i32 @fs_copy_env(ptr %out_u8, i32 %cap, ptr %v, ptr null)
+  %r = call i32 @lml_fs_copy_env(ptr %out_u8, i32 %cap, ptr %v, ptr null, i1 false)
   call void @lml_buf_free(ptr %scratch)
   ret i32 %r
 }

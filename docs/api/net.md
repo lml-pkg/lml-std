@@ -25,7 +25,7 @@ declare i32 @lml_ipv4_parse_host(ptr captures(address_is_null) %host, ptr captur
 Parse ASCII case-insensitive localhost or dotted IPv4 without a port. On 1 write the network-order address. On 0 leave the output untouched.
 
 - [Implementation](../../net/ipv4.ll#L123): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L225)
+- [Direct test](../../tests/test_streams.ll#L227)
 
 ## lml_tcp_accept_nonblock
 
@@ -38,7 +38,7 @@ Accept one peer. Return an owned descriptor, -1 if not ready or -2 on failure.
 - [Implementation](../../net/server_linux.ll#L102): linux-aarch64, linux-x86_64
 - [Implementation](../../net/server_macos.ll#L113): macos-aarch64
 - [Implementation](../../net/server_win.ll#L109): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L231)
+- [Direct test](../../tests/test_streams.ll#L233)
 
 ## lml_tcp_close
 
@@ -64,7 +64,7 @@ Connect to localhost or dotted IPv4. The timeout hint is in milliseconds. Return
 - [Implementation](../../net/server_linux.ll#L136): linux-aarch64, linux-x86_64
 - [Implementation](../../net/server_macos.ll#L163): macos-aarch64
 - [Implementation](../../net/server_win.ll#L154): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L229)
+- [Direct test](../../tests/test_streams.ll#L231)
 
 ## lml_tcp_connect_ipv4
 
@@ -90,7 +90,7 @@ Open a nonblocking IPv4 loopback listener. Port zero selects an ephemeral port. 
 - [Implementation](../../net/server_linux.ll#L23): linux-aarch64, linux-x86_64
 - [Implementation](../../net/server_macos.ll#L24): macos-aarch64
 - [Implementation](../../net/server_win.ll#L31): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L227)
+- [Direct test](../../tests/test_streams.ll#L229)
 
 ## lml_tcp_recv
 
@@ -103,7 +103,7 @@ Read up to cap bytes. Zero timeout polls. Return count, 0 on EOF, -1 on timeout 
 - [Implementation](../../net/server_linux.ll#L175): linux-aarch64, linux-x86_64
 - [Implementation](../../net/server_macos.ll#L202): macos-aarch64
 - [Implementation](../../net/server_win.ll#L172): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L233)
+- [Direct test](../../tests/test_streams.ll#L235)
 
 ## lml_tcp_send_all
 
@@ -129,4 +129,4 @@ Send all bytes with a millisecond timeout (default 50). Return 1 on success; fai
 - [Implementation](../../net/server_linux.ll#L272): linux-aarch64, linux-x86_64
 - [Implementation](../../net/server_macos.ll#L303): macos-aarch64
 - [Implementation](../../net/server_win.ll#L247): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L230)
+- [Direct test](../../tests/test_streams.ll#L232)

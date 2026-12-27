@@ -7,8 +7,9 @@ declare i32 @lml_buf_find_nl(ptr captures(none) %buf) nounwind memory(read)
 declare void @lml_buf_free(ptr captures(none) %buf) nounwind
 declare void @lml_buf_init(ptr captures(none) %buf) nounwind memory(argmem: write)
 declare i32 @lml_cli_env_read(ptr captures(address_is_null) %key, ptr captures(address_is_null) %out_buf, i32 %cap) nounwind
-declare i32 @lml_cli_stdin_read(ptr captures(none) %buf, i32 %cap) nounwind
-declare i32 @lml_cli_stdin_read_line(ptr captures(none) %ctx, ptr captures(none) %line_buf) nounwind
+declare i32 @lml_cli_stdin_read(ptr %buf, i32 %cap) nounwind
+declare hidden i32 @lml_cli_read_line_with(ptr, ptr captures(none), ptr captures(none)) nounwind
+declare i32 @lml_cli_stdin_read_line(ptr %ctx, ptr captures(none) %line_buf) nounwind
 declare i32 @lml_http1_decode_chunked(ptr captures(none) %data, i32 %len, ptr captures(none) %out_buf, i1 %do_write) nounwind
 declare i32 @lml_http1_header_end(ptr captures(none) %data, i32 %len) nounwind memory(argmem: read)
 declare i32 @lml_http1_parse_headers(ptr captures(none) %data, i32 %hdr_end, ptr captures(none) %out_status, ptr captures(none) %out_cl, ptr captures(none) %out_chunked) nounwind
@@ -174,6 +175,7 @@ entry:
   %name_streamok6 = and i32 %name_streamok5, %get1
   %name_streamok7 = and i32 %name_streamok6, %text
   call void @lml_test_record(ptr @name_stream, i32 %name_streamok7)
+  call void @test_line_end(ptr %line_state, ptr %buf)
   store %struct.LmlStdinReader zeroinitializer, ptr %line_state, align 8
   store i32 682863, ptr %line_state, align 4
   %state_len = getelementptr %struct.LmlStdinReader, ptr %line_state, i32 0, i32 2
@@ -286,5 +288,43 @@ entry:
   %valid = and i32 %a, %b
   %result = and i32 %valid, %checked
   call void @lml_test_record(ptr @containers, i32 %result)
+  ret void
+}
+
+@name_line_end = private unnamed_addr constant [37 x i8] c"cli/unterminated_line_and_read_error\00"
+
+define internal i32 @read_eof(ptr captures(none) %data, i32 %cap) nounwind memory(none) {
+entry:
+  ret i32 0
+}
+
+define internal i32 @read_error(ptr captures(none) %data, i32 %cap) nounwind memory(none) {
+entry:
+  ret i32 -1
+}
+
+define internal void @test_line_end(ptr %state, ptr captures(none) %buf) nounwind {
+entry:
+  %len = getelementptr %struct.LmlStdinReader, ptr %state, i32 0, i32 2
+  %size = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 1
+  store %struct.LmlStdinReader zeroinitializer, ptr %state, align 4
+  store i8 65, ptr %state
+  store i32 1, ptr %len, align 4
+  %last = call i32 @lml_cli_read_line_with(ptr %state, ptr %buf, ptr @read_eof)
+  %n = load i32, ptr %size, align 4
+  %once = call i32 @lml_cli_read_line_with(ptr %state, ptr %buf, ptr @read_eof)
+  store %struct.LmlStdinReader zeroinitializer, ptr %state, align 4
+  store i8 65, ptr %state
+  store i32 1, ptr %len, align 4
+  %failed = call i32 @lml_cli_read_line_with(ptr %state, ptr %buf, ptr @read_error)
+  %left = load i32, ptr %size, align 4
+  %unexpected = or i32 %once, %failed
+  %error = or i32 %unexpected, %left
+  %clean = icmp eq i32 %error, 0
+  %one = icmp eq i32 %n, 1
+  %both = and i1 %one, %clean
+  %flags = zext i1 %both to i32
+  %ok = and i32 %flags, %last
+  call void @lml_test_record(ptr @name_line_end, i32 %ok)
   ret void
 }

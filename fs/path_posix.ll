@@ -1,7 +1,7 @@
 ; lml/fs -- bounded, host-native lexical path resolution. Not a symlink check.
 
 declare i32 @lml_str_len(ptr captures(address_is_null)) nounwind memory(argmem: read)
-declare i32 @lml_str_copy(ptr, i32, ptr)
+declare i32 @lml_str_copy(ptr captures(none), i32, ptr captures(address_is_null)) nounwind memory(argmem: readwrite)
 declare hidden i32 @lml_fs_append_component(ptr captures(none), i32, i32, ptr captures(none), i32, i8) nounwind memory(argmem: readwrite)
 declare i32 @lml_fs_get_cwd(ptr, i32)
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg)
@@ -230,5 +230,59 @@ fail_nul:
   store i8 0, ptr %out, align 1
   br label %ret0
 ret0:
+  ret i32 0
+}
+
+; Copy the complete POSIX environment value or derived directory, with
+; optional trailing slash trimming. Clear writable output on failure.
+define hidden i32 @lml_fs_copy_env(ptr captures(address_is_null) %out, i32 %cap, ptr captures(address_is_null) %v, ptr captures(address_is_null) %suffix, i1 %trim) nounwind memory(argmem: readwrite) {
+entry:
+  %valid = icmp ne ptr %out, null
+  %positive = icmp sgt i32 %cap, 0
+  %can_write = and i1 %valid, %positive
+  br i1 %can_write, label %lookup, label %fail
+lookup:
+  %missing = icmp eq ptr %v, null
+  br i1 %missing, label %clear, label %measure
+measure:
+  %len = call i32 @lml_str_len(ptr %v)
+  %empty = icmp eq i32 %len, 0
+  ; Empty variables are valid, but an empty HOME cannot anchor a suffix.
+  %append = icmp ne ptr %suffix, null
+  %no_base = and i1 %empty, %append
+  br i1 %no_base, label %clear, label %check_trim
+check_trim:
+  %long = icmp sgt i32 %len, 1
+  %check = and i1 %trim, %long
+  br i1 %check, label %last, label %size
+last:
+  %prev = sub i32 %len, 1
+  %lp = getelementptr i8, ptr %v, i32 %prev
+  %lc = load i8, ptr %lp, align 1
+  %slash = icmp eq i8 %lc, 47
+  %trimmed = select i1 %slash, i32 %prev, i32 %len
+  br label %size
+size:
+  %base = phi i32 [ %len, %check_trim ], [ %trimmed, %last ]
+  %extra = call i32 @lml_str_len(ptr %suffix)
+  ; Widen before adding so an unrepresentable length cannot wrap to a fit.
+  %base64 = zext i32 %base to i64
+  %suffix64 = zext i32 %extra to i64
+  %size64 = add i64 %base64, %suffix64
+  %required = add i64 %size64, 1
+  %limit = zext i32 %cap to i64
+  %fits = icmp ule i64 %required, %limit
+  br i1 %fits, label %copy, label %clear
+copy:
+  %base_cap = add i32 %base, 1
+  %n = call i32 @lml_str_copy(ptr %out, i32 %base_cap, ptr %v)
+  %tail = getelementptr i8, ptr %out, i32 %n
+  %remaining = sub i32 %cap, %n
+  %m = call i32 @lml_str_copy(ptr %tail, i32 %remaining, ptr %suffix)
+  ret i32 1
+clear:
+  store i8 0, ptr %out, align 1
+  br label %fail
+fail:
   ret i32 0
 }

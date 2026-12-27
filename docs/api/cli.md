@@ -55,12 +55,12 @@ Match a dashless flag name ignoring ASCII case and read a borrowed argument stri
 declare i32 @lml_cli_env_read(ptr captures(address_is_null) %key, ptr captures(address_is_null) %out_buf, i32 %cap)
 ```
 
-Read an environment variable into a bounded NUL-terminated buffer. Return length or -1 for unavailable input.
+Read a nonempty environment name without "=". Return the full UTF-8 byte length (zero for an empty value), or -1 if unavailable. A short writable buffer receives a terminated prefix.
 
-- [Implementation](../../cli/input_linux.ll#L33): linux-aarch64, linux-x86_64
-- [Implementation](../../cli/input_macos.ll#L35): macos-aarch64
-- [Implementation](../../cli/input_win.ll#L49): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L189)
+- [Implementation](../../cli/input_linux.ll#L35): linux-aarch64, linux-x86_64
+- [Implementation](../../cli/input_macos.ll#L37): macos-aarch64
+- [Implementation](../../cli/input_win.ll#L51): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_linux.ll#L269)
 
 ## lml_cli_match_flag
 
@@ -136,18 +136,18 @@ declare i32 @lml_cli_stdin_read(ptr %buf, i32 %cap)
 
 Read up to cap bytes of standard input. Return byte count, 0 at EOF or -1 on failure.
 
-- [Implementation](../../cli/input_linux.ll#L9): linux-aarch64, linux-x86_64
-- [Implementation](../../cli/input_macos.ll#L11): macos-aarch64
+- [Implementation](../../cli/input_linux.ll#L11): linux-aarch64, linux-x86_64
+- [Implementation](../../cli/input_macos.ll#L13): macos-aarch64
 - [Implementation](../../cli/input_win.ll#L9): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L187)
+- [Direct test](../../tests/test_streams.ll#L189)
 
 ## lml_cli_stdin_read_line
 
 ```llvm
-declare i32 @lml_cli_stdin_read_line(ptr captures(none) %ctx, ptr captures(none) %line_buf)
+declare i32 @lml_cli_stdin_read_line(ptr %ctx, ptr captures(none) %line_buf)
 ```
 
-Use a zero-initialized LmlStdinReader and initialized ByteBuf. Replace buffer with one line including LF if present. Return 0 at EOF or failure.
+Start with a zeroed LmlStdinReader and an initialized ByteBuf. Return 1 for a line including LF or a final line at clean EOF. On failure discard partial input. EOF and failure return 0 with an empty buffer and stop the reader.
 
 - [Implementation](../../cli/line.ll#L11): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L181)
+- [Direct test](../../tests/test_streams.ll#L183)

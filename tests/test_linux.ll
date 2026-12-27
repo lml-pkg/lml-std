@@ -158,6 +158,7 @@ declare i64 @lml_linux_syscall6_by_id(i32, i64, i64, i64, i64, i64, i64)
 define dso_local void @test_std_platform_extra() nounwind {
 entry:
   call void @linux_contract()
+  call void @test_environment()
   %bad_id = call i64 @lml_linux_syscall6_by_id(i32 -1, i64 0, i64 0, i64 0, i64 0, i64 0, i64 0)
   %enosys = icmp eq i64 %bad_id, -38
   %id_rc = zext i1 %enosys to i32
@@ -237,5 +238,52 @@ entry:
   %passed = and i1 %startup, %known
   %result = zext i1 %passed to i32
   call void @lml_test_record(ptr @t_linux, i32 %result)
+  ret void
+}
+
+declare i32 @lml_cli_env_read(ptr, ptr, i32) nounwind
+declare i32 @lml_fs_get_env(ptr, ptr, i32) nounwind
+declare i32 @lml_fs_user_config_dir(ptr, i32) nounwind
+@env_test = private constant [41 x i8] c"linux/environment names and empty values\00"
+@env_item = private constant [8 x i8] c"KEY=a=b\00"
+@env_blank = private constant [6 x i8] c"HOME=\00"
+@env_wide = private constant [11 x i8] c"UTF=\ED\95\9C\EA\B8\80\00"
+@env_name = private constant [4 x i8] c"KEY\00"
+@env_bad = private constant [6 x i8] c"KEY=a\00"
+@env_empty = private constant [5 x i8] c"HOME\00"
+@env_expected = private constant [4 x i8] c"a=b\00"
+@env_utf = private constant [4 x i8] c"UTF\00"
+@env_fixture = private constant [4 x ptr] [ptr @env_item, ptr @env_blank, ptr @env_wide, ptr null]
+
+define internal void @test_environment() nounwind {
+entry:
+  %buf = alloca [16 x i8], align 1
+  %n = call i32 @lml_os_argc()
+  %argc = zext i32 %n to i64
+  %argv = call ptr @lml_os_argv()
+  %saved = call ptr @lml_os_envp()
+  call void @lml_linux_save_startup(i64 %argc, ptr %argv, ptr @env_fixture)
+  %full = call i32 @lml_fs_get_env(ptr @env_name, ptr %buf, i32 4)
+  %match = call i32 @lml_str_eq(ptr %buf, ptr @env_expected)
+  %alias = call i32 @lml_fs_get_env(ptr @env_bad, ptr %buf, i32 16)
+  %absent = call i32 @lml_cli_env_read(ptr @env_bad, ptr %buf, i32 16)
+  %length = call i32 @lml_cli_env_read(ptr @env_utf, ptr %buf, i32 3)
+  %cut = load i8, ptr %buf, align 1
+  %empty = call i32 @lml_fs_get_env(ptr @env_empty, ptr %buf, i32 1)
+  %config = call i32 @lml_fs_user_config_dir(ptr %buf, i32 16)
+  call void @lml_linux_save_startup(i64 %argc, ptr %argv, ptr %saved)
+  %ok_name = and i32 %full, %match
+  %values = and i32 %ok_name, %empty
+  %failures = or i32 %alias, %config
+  %rejected = icmp eq i32 %failures, 0
+  %not_found = icmp eq i32 %absent, -1
+  %len_ok = icmp eq i32 %length, 6
+  %boundary = icmp eq i8 %cut, 0
+  %invalid = and i1 %rejected, %not_found
+  %utf = and i1 %len_ok, %boundary
+  %checks = and i1 %invalid, %utf
+  %flags = zext i1 %checks to i32
+  %ok = and i32 %values, %flags
+  call void @lml_test_record(ptr @env_test, i32 %ok)
   ret void
 }

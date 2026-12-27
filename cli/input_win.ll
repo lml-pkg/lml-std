@@ -45,15 +45,14 @@ err:
 declare ptr @lml_utf8_to_utf16_alloc(ptr, i32)
 declare hidden i32 @lml_win_read_value(ptr, ptr, i32)
 
-; API: Read an environment variable into a bounded NUL-terminated buffer. Return length or -1 for unavailable input.
+declare hidden i32 @lml_env_key_len(ptr captures(address_is_null)) nounwind memory(argmem: read)
+
+; API: Read a nonempty environment name without "=". Return the full UTF-8 byte length (zero for an empty value), or -1 if unavailable. A short writable buffer receives a terminated prefix.
 define dso_local i32 @lml_cli_env_read(ptr captures(address_is_null) %key, ptr captures(address_is_null) %out_buf, i32 %cap) nounwind {
 entry:
-  %null = icmp eq ptr %key, null
-  br i1 %null, label %fail, label %check
-check:
-  %first = load i8, ptr %key, align 1
-  %blank = icmp eq i8 %first, 0
-  br i1 %blank, label %fail, label %convert
+  %len_key = call i32 @lml_env_key_len(ptr %key)
+  %valid = icmp sgt i32 %len_key, 0
+  br i1 %valid, label %convert, label %fail
 convert:
   %name = call ptr @lml_utf8_to_utf16_alloc(ptr %key, i32 -1)
   %ok = icmp ne ptr %name, null
