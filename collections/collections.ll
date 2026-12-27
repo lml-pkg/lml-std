@@ -12,6 +12,7 @@ declare i32 @lml_str_cmp(ptr captures(none), ptr captures(none)) nounwind memory
 declare void @lml_str_free_slot(ptr captures(none) %slot) nounwind
 declare ptr @lml_strdup(ptr) nounwind
 declare i32 @lml_str_eq_or_empty(ptr captures(address_is_null) %a, ptr captures(address_is_null) %b) nounwind memory(read)
+declare i32 @lml_vec_reserve(ptr captures(none) %v, i32 %stride, i32 %additional) nounwind
 declare ptr @lml_vec_insert(ptr captures(none) %v, i32 %stride, i32 %idx) nounwind
 declare ptr @lml_vec_push(ptr captures(none) %v, i32 %stride) nounwind
 declare ptr @lml_str_dup_or_empty(ptr %s) nounwind
@@ -338,26 +339,39 @@ entry:
   %arr = load ptr, ptr %src, align 8
   %lp = getelementptr %struct.LmlStrI32Map, ptr %src, i64 0, i32 1
   %len = load i32, ptr %lp, align 4
+  ; Source keys are already unique and sorted. Reserve once, then copy in
+  ; that order without doing a binary search or moving any earlier entries.
+  %reserved = call i32 @lml_vec_reserve(ptr %dst, i32 16, i32 %len)
+  %ok = icmp ne i32 %reserved, 0
+  br i1 %ok, label %start, label %fail
+start:
+  %entries = load ptr, ptr %dst, align 8
+  %count = getelementptr %struct.LmlStrI32Map, ptr %dst, i64 0, i32 1
   br label %loop
 loop:
-  %i = phi i32 [ 0, %entry ], [ %ni, %next ]
-  %lt = icmp slt i32 %i, %len
-  br i1 %lt, label %body, label %done
+  %i = phi i32 [ 0, %start ], [ %ni, %commit ]
+  %more = icmp slt i32 %i, %len
+  br i1 %more, label %body, label %done
 body:
-  %i64 = sext i32 %i to i64
-  %kp = getelementptr %struct.LmlStrI32Entry, ptr %arr, i64 %i64, i32 0
-  %vp = getelementptr %struct.LmlStrI32Entry, ptr %arr, i64 %i64, i32 1
+  %kp = getelementptr %struct.LmlStrI32Entry, ptr %arr, i32 %i, i32 0
   %k = load ptr, ptr %kp, align 8
+  %dup = call ptr @lml_str_dup_or_empty(ptr %k)
+  %oom = icmp eq ptr %dup, null
+  br i1 %oom, label %fail, label %commit
+commit:
+  %vp = getelementptr %struct.LmlStrI32Entry, ptr %arr, i32 %i, i32 1
   %v = load i32, ptr %vp, align 4
-  %ok = call i32 @lml_str_i32_map_set(ptr %dst, ptr %k, i32 %v)
-  %bad = icmp eq i32 %ok, 0
-  br i1 %bad, label %fail, label %next
+  %key = getelementptr %struct.LmlStrI32Entry, ptr %entries, i32 %i, i32 0
+  %value = getelementptr %struct.LmlStrI32Entry, ptr %entries, i32 %i, i32 1
+  store ptr %dup, ptr %key, align 8
+  store i32 %v, ptr %value, align 4
+  ; Cleanup must see only the prefix that owns initialized keys.
+  %ni = add i32 %i, 1
+  store i32 %ni, ptr %count, align 4
+  br label %loop
 fail:
   call void @lml_str_i32_map_free(ptr %dst)
   ret i32 0
-next:
-  %ni = add i32 %i, 1
-  br label %loop
 done:
   ret i32 1
 }

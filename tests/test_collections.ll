@@ -82,6 +82,7 @@ declare i32 @lml_vec_reserve(ptr captures(none) %v, i32 %stride, i32 %additional
 
 @keys = private constant [2 x ptr] [ptr @letter, ptr @b]
 
+@copy_name = private constant [21 x i8] c"map/owned_order_copy\00"
 @map_order = private constant [22 x i8] c"map/sorted_boundaries\00"
 @json_edge = private constant [19 x i8] c"json/finite_limits\00"
 
@@ -144,6 +145,7 @@ entry:
   call void @lml_pair_list_init(ptr %v)
   %pair = call i32 @lml_pair_list_push_dup(ptr %v, ptr @letter, ptr null)
   call void @lml_pair_list_free(ptr %v)
+  call void @test_map_copy()
   call void @lml_str_i32_map_init(ptr %v)
   call i32 @lml_str_i32_map_set(ptr %v, ptr @b, i32 4)
   call i32 @lml_str_i32_map_add(ptr %v, ptr @letter, i32 3)
@@ -260,4 +262,42 @@ entry:
   %both = and i32 %w, %r
   %ok = and i32 %match, %both
   ret i32 %ok
+}
+
+; Cover an empty source and more entries than the initial vector capacity.
+; Look up the copied keys only after releasing the original allocation.
+define internal void @test_map_copy() nounwind {
+entry:
+  %src = alloca { ptr, i32, i32 }, align 8
+  %dst = alloca { ptr, i32, i32 }, align 8
+  call void @lml_str_i32_map_init(ptr %src)
+  %empty = call i32 @lml_str_i32_map_copy(ptr %dst, ptr %src)
+  %missing = call i32 @lml_str_i32_map_find(ptr %dst, ptr null)
+  call void @lml_str_i32_map_free(ptr %dst)
+  call i32 @lml_str_i32_map_set(ptr %src, ptr @letters, i32 -99)
+  call i32 @lml_str_i32_map_set(ptr %src, ptr @b, i32 3)
+  call i32 @lml_str_i32_map_set(ptr %src, ptr @letter, i32 2)
+  call i32 @lml_str_i32_map_set(ptr %src, ptr @num, i32 1)
+  call i32 @lml_str_i32_map_set(ptr %src, ptr null, i32 17)
+  %copied = call i32 @lml_str_i32_map_copy(ptr %dst, ptr %src)
+  call void @lml_str_i32_map_free(ptr %src)
+  %first = call i32 @lml_str_i32_map_get(ptr %dst, ptr null)
+  %mid = call i32 @lml_str_i32_map_find(ptr %dst, ptr @letter)
+  %prefix = call i32 @lml_str_i32_map_get(ptr %dst, ptr @letters)
+  %last = call i32 @lml_str_i32_map_find(ptr %dst, ptr @b)
+  call void @lml_str_i32_map_free(ptr %dst)
+  %a = icmp eq i32 %missing, -1
+  %b = icmp eq i32 %first, 17
+  %c = icmp eq i32 %mid, 2
+  %d = icmp eq i32 %prefix, -99
+  %e = icmp eq i32 %last, 4
+  %ab = and i1 %a, %b
+  %cd = and i1 %c, %d
+  %abcd = and i1 %ab, %cd
+  %all = and i1 %abcd, %e
+  %checked = zext i1 %all to i32
+  %success = and i32 %empty, %copied
+  %rc = and i32 %success, %checked
+  call void @lml_test_record(ptr @copy_name, i32 %rc)
+  ret void
 }

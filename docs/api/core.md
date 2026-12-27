@@ -246,7 +246,7 @@ declare ptr @lml_buf_as_cstr(ptr captures(none) %buf)
 Borrow the NUL-terminated data of an initialized ByteBuf until mutation. Empty buffers return a static empty string.
 
 - [Implementation](../../core/strings.ll#L50): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L124)
+- [Direct test](../../tests/test_collections.ll#L125)
 
 ## lml_buf_clear
 
@@ -257,7 +257,7 @@ declare void @lml_buf_clear(ptr captures(none) %buf)
 Set length to zero, preserving capacity and a terminator when allocated.
 
 - [Implementation](../../core/core.ll#L481): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L221)
+- [Direct test](../../tests/test_collections.ll#L223)
 
 ## lml_buf_drain_prefix
 
@@ -279,7 +279,7 @@ declare i1 @lml_buf_eq_cstr(ptr captures(none) %buf, ptr captures(none) %lit)
 Compare the full buffer length and contents with a NUL-terminated string, including any embedded zero bytes in the buffer.
 
 - [Implementation](../../core/slice.ll#L181): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L230)
+- [Direct test](../../tests/test_collections.ll#L232)
 
 ## lml_buf_find_nl
 
@@ -301,7 +301,7 @@ declare void @lml_buf_free(ptr captures(none) %buf)
 Release ByteBuf storage, not the caller-owned descriptor. Existing data pointers become invalid.
 
 - [Implementation](../../core/core.ll#L497): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L241)
+- [Direct test](../../tests/test_collections.ll#L243)
 
 ## lml_buf_init
 
@@ -334,7 +334,7 @@ declare i32 @lml_buf_push_cstr(ptr captures(none) %buf, ptr captures(address) %s
 Append a string without its NUL and maintain a trailing NUL. Check for 1 before using the new data; growth may invalidate pointers.
 
 - [Implementation](../../core/core.ll#L656): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L123)
+- [Direct test](../../tests/test_collections.ll#L124)
 
 ## lml_buf_push_u32_dec
 
@@ -367,7 +367,7 @@ declare i32 @lml_buf_push_u8(ptr captures(none) %buf, i8 %b)
 Append a single byte and maintain a trailing NUL. Check for 1 before using the new data; growth may invalidate pointers.
 
 - [Implementation](../../core/core.ll#L561): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L222)
+- [Direct test](../../tests/test_collections.ll#L224)
 
 ## lml_buf_reserve_additional
 
@@ -389,7 +389,7 @@ declare ptr @lml_buf_take_cstr(ptr captures(none) %buf)
 Transfer a terminated ByteBuf allocation to the caller and reset the buffer. Free with lml_free. An unallocated empty buffer can return null on allocation failure.
 
 - [Implementation](../../core/strings.ll#L61): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L128)
+- [Direct test](../../tests/test_collections.ll#L129)
 
 ## lml_ceil_f32_to_i32_saturating
 
@@ -584,7 +584,7 @@ Release storage from the core allocator only, once. All derived pointers become 
 - [Implementation](../../core/core_linux.ll#L347): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L86): macos-aarch64
 - [Implementation](../../core/core_win.ll#L61): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L121)
+- [Direct test](../../tests/test_collections.ll#L122)
 
 ## lml_hash_f32
 
@@ -1085,7 +1085,7 @@ declare ptr @lml_str_dup_or_empty(ptr %s)
 Duplicate a nullable string, treating null as empty. Free with lml_free; null result means allocation failure.
 
 - [Implementation](../../core/strings.ll#L79): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L119)
+- [Direct test](../../tests/test_collections.ll#L120)
 
 ## lml_str_dup_slice
 
@@ -1096,7 +1096,7 @@ declare ptr @lml_str_dup_slice(ptr %s, i32 %len)
 Copy len bytes plus NUL. Null is valid only at length zero. Free with lml_free; null means invalid length or allocation failure.
 
 - [Implementation](../../core/strings.ll#L22): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L113)
+- [Direct test](../../tests/test_collections.ll#L114)
 
 ## lml_str_ends_with
 
@@ -1118,7 +1118,7 @@ declare i32 @lml_str_eq(ptr captures(address_is_null) %a, ptr captures(address_i
 Return 1 for byte-equal terminated strings and 0 otherwise. No Unicode normalization.
 
 - [Implementation](../../core/core.ll#L1171): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L129)
+- [Direct test](../../tests/test_collections.ll#L130)
 
 ## lml_str_eq_ascii_icase
 
@@ -1140,7 +1140,7 @@ declare i32 @lml_str_eq_or_empty(ptr captures(address_is_null) %a, ptr captures(
 Return 1 for equal C strings treating null as empty; otherwise 0.
 
 - [Implementation](../../core/strings.ll#L116): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L117)
+- [Direct test](../../tests/test_collections.ll#L118)
 
 ## lml_str_find
 
@@ -1162,7 +1162,7 @@ declare void @lml_str_free_slot(ptr captures(none) %slot)
 Free an owned nullable string and reset its slot to null.
 
 - [Implementation](../../core/strings.ll#L102): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L122)
+- [Direct test](../../tests/test_collections.ll#L123)
 
 ## lml_str_is_empty
 
@@ -1173,7 +1173,7 @@ declare i32 @lml_str_is_empty(ptr captures(address_is_null) %s)
 Return 1 for null or an empty C string, otherwise 0.
 
 - [Implementation](../../core/strings.ll#L127): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L120)
+- [Direct test](../../tests/test_collections.ll#L121)
 
 ## lml_str_len
 
@@ -1195,7 +1195,7 @@ declare ptr @lml_str_or_empty(ptr %s)
 Borrow the input C string, substituting a static empty string for null.
 
 - [Implementation](../../core/strings.ll#L14): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L118)
+- [Direct test](../../tests/test_collections.ll#L119)
 
 ## lml_str_set
 
@@ -1206,7 +1206,7 @@ declare i32 @lml_str_set(ptr captures(none) %slot, ptr %val)
 Replace an owned nullable string slot with a copy (null means empty); return 1 or leave the slot unchanged and return 0 on allocation failure.
 
 - [Implementation](../../core/strings.ll#L87): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L115)
+- [Direct test](../../tests/test_collections.ll#L116)
 
 ## lml_str_starts_with
 
@@ -1295,7 +1295,7 @@ declare i32 @lml_utf8_char_count(ptr captures(address_is_null) %s)
 Count non-continuation bytes in a NUL-terminated UTF-8 string (null gives zero); does not validate.
 
 - [Implementation](../../core/strings.ll#L141): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L125)
+- [Direct test](../../tests/test_collections.ll#L126)
 
 ## lml_utf8_next
 

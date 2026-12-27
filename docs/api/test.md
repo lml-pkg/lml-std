@@ -58,7 +58,7 @@ declare void @lml_test_record(ptr %name, i32 %ok)
 Print a named verdict and update global counters. Nonzero means success. Serialize reporting.
 
 - [Implementation](../../test/test.ll#L53): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L109)
+- [Direct test](../../tests/test_collections.ll#L110)
 
 ## lml_test_reset
 
