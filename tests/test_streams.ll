@@ -243,5 +243,48 @@ entry:
   %name_socketok0 = and i32 %name_socketflag, %host
   %name_socketok1 = and i32 %name_socketok0, %sent
   call void @lml_test_record(ptr @name_socket, i32 %name_socketok1)
+  call void @test_json_containers()
+  ret void
+}
+
+declare i32 @lml_json_obj_scan_keys(ptr, i32, ptr, ptr, i32) nounwind
+@containers = private constant [26 x i8] c"json/container_boundaries\00"
+@at_depth = private constant [69 x i8] c"{\22x\22:[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}"
+@past_depth = private constant [71 x i8] c"{\22x\22:[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}"
+@array_tail = private constant [7 x i8] c"[1,2] x"
+@array_comma = private constant [4 x i8] c"[1,]"
+
+define internal void @test_json_containers() nounwind {
+entry:
+  %keys = alloca ptr, align 8
+  %slice = alloca [3 x i32], align 4
+  %p = alloca ptr, align 8
+  %n = alloca i32, align 4
+  store ptr @key, ptr %keys, align 8
+  ; The object consumes one level. Its innermost number may be at depth 32.
+  %a = call i32 @lml_json_obj_scan_keys(ptr @at_depth, i32 69, ptr %slice, ptr %keys, i32 1)
+  %b = call i32 @lml_json_obj_get_raw(ptr @at_depth, i32 69, ptr @key, ptr %p, ptr %n)
+  %c = call i32 @lml_json_obj_scan_keys(ptr @past_depth, i32 71, ptr %slice, ptr %keys, i32 1)
+  %d = call i32 @lml_json_obj_get_raw(ptr @past_depth, i32 71, ptr @key, ptr %p, ptr %n)
+  ; A hit must not be committed before the rest of the array is validated.
+  %e = call i32 @lml_json_arr_get_raw(ptr @array_tail, i32 7, i32 0, ptr %p, ptr %n)
+  %f = call i32 @lml_json_array_len(ptr @array_tail, i32 7)
+  %g = call i32 @lml_json_arr_get_raw(ptr @array_comma, i32 4, i32 0, ptr %p, ptr %n)
+  %h = call i32 @lml_json_array_len(ptr @array_comma, i32 4)
+  %data = load ptr, ptr %p, align 8
+  %len = load i32, ptr %n, align 4
+  %none = icmp eq ptr %data, null
+  %obj = or i32 %c, %d
+  %tail = or i32 %e, %f
+  %comma = or i32 %g, %h
+  %arr = or i32 %tail, %comma
+  %all = or i32 %obj, %arr
+  %bad = or i32 %all, %len
+  %rejected = icmp eq i32 %bad, 0
+  %clear = and i1 %none, %rejected
+  %checked = zext i1 %clear to i32
+  %valid = and i32 %a, %b
+  %result = and i32 %valid, %checked
+  call void @lml_test_record(ptr @containers, i32 %result)
   ret void
 }

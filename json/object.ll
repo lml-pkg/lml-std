@@ -93,7 +93,8 @@ val_st:
   call void @lml_json_skip_ws(ptr %cur)
   %posp = getelementptr %struct.LmlJsonCursor, ptr %cur, i64 0, i32 2
   %vst = load i32, ptr %posp, align 4
-  %ok_v = call i32 @lml_json_skip_value(ptr %cur, i32 0)
+  ; The root object is already open. Match the validator's depth count.
+  %ok_v = call i32 @lml_json_skip_value(ptr %cur, i32 1)
   %bv = icmp ne i32 %ok_v, 0
   br i1 %bv, label %match_k, label %syn_err
 match_k:

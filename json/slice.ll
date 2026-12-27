@@ -1,12 +1,12 @@
 ; lml/json -- complete document validation and borrowed value slices.
 
-%struct.LmlByteBuf = type { ptr, i32, i32 }
+%struct.LmlJsonSlice = type { i32, i32, i32 }
 %struct.LmlJsonCursor = type { ptr, i32, i32 }
 
-declare void @lml_buf_init(ptr captures(none)) nounwind memory(argmem: write)
 declare void @lml_buf_clear(ptr captures(none)) nounwind
-declare void @lml_buf_free(ptr captures(none)) nounwind
 declare i32 @lml_parse_f64_slice(ptr, i64, ptr captures(address_is_null), ptr captures(address_is_null)) nounwind memory(argmem: readwrite)
+declare i32 @lml_json_obj_scan_keys(ptr, i32, ptr, ptr, i32) nounwind
+declare i32 @lml_json_peek_ws(ptr captures(none)) nounwind
 declare void @lml_json_init(ptr captures(none), ptr, i32) nounwind memory(argmem: write)
 declare i32 @lml_json_peek_byte(ptr captures(none)) nounwind memory(read)
 declare void @lml_json_advance_byte(ptr captures(none)) nounwind memory(argmem: readwrite)
@@ -16,7 +16,6 @@ declare i32 @lml_json_parse_string_append_to_buf(ptr captures(none), ptr capture
 declare i32 @lml_json_parse_bool(ptr captures(none), ptr captures(address_is_null)) nounwind
 declare i32 @lml_json_parse_i64(ptr captures(none), ptr captures(address_is_null)) nounwind
 declare i32 @lml_json_skip_value(ptr captures(none), i32) nounwind
-declare i1 @lml_buf_eq_cstr(ptr captures(none) %buf, ptr captures(none) %lit) nounwind memory(read)
 declare i32 @lml_parse_u64_digits(ptr captures(address_is_null) %s, i32 %len, i32 %allow_plus, ptr captures(none) %out_val) nounwind memory(argmem: readwrite)
 
 @s_slice_empty = private unnamed_addr constant [1 x i8] c"\00", align 1
@@ -112,163 +111,109 @@ ret0:
 ; API: Return 1 and a borrowed value slice for a C string key (last duplicate wins); invalid input or miss returns 0 and null/0.
 define dso_local i32 @lml_json_obj_get_raw(ptr %obj, i32 %obj_len, ptr captures(address_is_null) %key, ptr captures(none) %out_ptr, ptr captures(none) %out_len) nounwind {
 entry:
-  %jc = alloca %struct.LmlJsonCursor, align 8
-  %kbuf = alloca %struct.LmlByteBuf, align 8
+  %keys = alloca ptr, align 8
+  %slice = alloca %struct.LmlJsonSlice, align 4
+  %missing = icmp eq ptr %key, null
+  br i1 %missing, label %miss, label %scan
+scan:
+  store ptr %key, ptr %keys, align 8
+  %rc = call i32 @lml_json_obj_scan_keys(ptr %obj, i32 %obj_len, ptr %slice, ptr %keys, i32 1)
+  %ok = icmp eq i32 %rc, 1
+  br i1 %ok, label %check, label %miss
+check:
+  %present = load i32, ptr %slice, align 4
+  %hit = icmp ne i32 %present, 0
+  br i1 %hit, label %found, label %miss
+found:
+  %offp = getelementptr %struct.LmlJsonSlice, ptr %slice, i32 0, i32 1
+  %lenp = getelementptr %struct.LmlJsonSlice, ptr %slice, i32 0, i32 2
+  %off = load i32, ptr %offp, align 4
+  %size = load i32, ptr %lenp, align 4
+  %value = getelementptr i8, ptr %obj, i32 %off
+  store ptr %value, ptr %out_ptr, align 8
+  store i32 %size, ptr %out_len, align 4
+  ret i32 1
+miss:
   store ptr null, ptr %out_ptr, align 8
   store i32 0, ptr %out_len, align 4
-  %on = icmp eq ptr %obj, null
-  %le0 = icmp sle i32 %obj_len, 0
-  %kn = icmp eq ptr %key, null
-  %b0 = or i1 %on, %le0
-  %bad = or i1 %b0, %kn
-  br i1 %bad, label %ret0, label %validate
-validate:
-  %kind = call i32 @lml_json_validate(ptr %obj, i32 %obj_len)
-  %invalid = icmp eq i32 %kind, 0
-  br i1 %invalid, label %ret0, label %start
-start:
-  call void @lml_json_init(ptr %jc, ptr %obj, i32 %obj_len)
-  %open = call i32 @lml_json_consume_if_byte(ptr %jc, i32 123)
-  %is_open = icmp ne i32 %open, 0
-  br i1 %is_open, label %chk_empty, label %ret0
-chk_empty:
-  call void @lml_json_skip_ws(ptr %jc)
-  %pk0 = call i32 @lml_json_peek_byte(ptr %jc)
-  %is_close0 = icmp eq i32 %pk0, 125
-  br i1 %is_close0, label %ret0, label %init_kbuf
-init_kbuf:
-  call void @lml_buf_init(ptr %kbuf)
-  %p_pos = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 2
-  br label %loop
+  ret i32 0
+}
+
+; Scan once for both APIs. Keep the selected byte range private until
+; the final bracket and trailing whitespace have been checked. An empty
+; array and an invalid document have the same result for both callers.
+define internal { i32, i32, i32 } @scan_array(ptr %arr, i32 %len, i32 %target) nounwind {
+entry:
+  %jc = alloca %struct.LmlJsonCursor, align 8
+  %pos = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 2
+  call void @lml_json_init(ptr %jc, ptr %arr, i32 %len)
+  %open = call i32 @lml_json_consume_if_byte(ptr %jc, i32 91)
+  %array = icmp ne i32 %open, 0
+  br i1 %array, label %loop, label %empty
 loop:
-  %found = phi i32 [ 0, %init_kbuf ], [ %found_n, %comma ]
-  call void @lml_buf_clear(ptr %kbuf)
-  %kok = call i32 @lml_json_parse_string_append_to_buf(ptr %jc, ptr %kbuf)
-  %kb = icmp ne i32 %kok, 0
-  br i1 %kb, label %colon, label %done
-colon:
-  %col = call i32 @lml_json_consume_if_byte(ptr %jc, i32 58)
-  %cb = icmp ne i32 %col, 0
-  br i1 %cb, label %val, label %done
-val:
+  %i = phi i32 [ 0, %entry ], [ %count, %comma ]
+  %off = phi i32 [ 0, %entry ], [ %next_off, %comma ]
+  %size = phi i32 [ 0, %entry ], [ %next_size, %comma ]
   call void @lml_json_skip_ws(ptr %jc)
-  %vstart = load i32, ptr %p_pos, align 4
-  %vok = call i32 @lml_json_skip_value(ptr %jc, i32 0)
-  %vb = icmp ne i32 %vok, 0
-  br i1 %vb, label %chk_key, label %done
-chk_key:
-  %vend = load i32, ptr %p_pos, align 4
-  %hit = call i1 @lml_buf_eq_cstr(ptr %kbuf, ptr %key)
-  br i1 %hit, label %save_hit, label %after_hit
-save_hit:
-  %vs64 = zext i32 %vstart to i64
-  %vp = getelementptr i8, ptr %obj, i64 %vs64
-  %vl = sub i32 %vend, %vstart
-  store ptr %vp, ptr %out_ptr, align 8
-  store i32 %vl, ptr %out_len, align 4
-  br label %after_hit
-after_hit:
-  %found_n = phi i32 [ %found, %chk_key ], [ 1, %save_hit ]
-  call void @lml_json_skip_ws(ptr %jc)
-  %sep = call i32 @lml_json_peek_byte(ptr %jc)
-  %is_comma = icmp eq i32 %sep, 44
-  br i1 %is_comma, label %comma, label %done_found
+  %start = load i32, ptr %pos, align 4
+  %ok = call i32 @lml_json_skip_value(ptr %jc, i32 1)
+  %valid = icmp ne i32 %ok, 0
+  br i1 %valid, label %item, label %empty
+item:
+  %end = load i32, ptr %pos, align 4
+  %width = sub i32 %end, %start
+  %match = icmp eq i32 %i, %target
+  %next_off = select i1 %match, i32 %start, i32 %off
+  %next_size = select i1 %match, i32 %width, i32 %size
+  %count = add nuw nsw i32 %i, 1
+  %sep = call i32 @lml_json_peek_ws(ptr %jc)
+  switch i32 %sep, label %empty [ i32 44, label %comma
+                                   i32 93, label %close ]
 comma:
   call void @lml_json_advance_byte(ptr %jc)
   br label %loop
-done_found:
-  call void @lml_buf_free(ptr %kbuf)
-  ret i32 %found_n
+close:
+  call void @lml_json_advance_byte(ptr %jc)
+  %tail = call i32 @lml_json_peek_ws(ptr %jc)
+  %eof = icmp eq i32 %tail, -1
+  br i1 %eof, label %done, label %empty
 done:
-  call void @lml_buf_free(ptr %kbuf)
-  store ptr null, ptr %out_ptr, align 8
-  store i32 0, ptr %out_len, align 4
-  ret i32 0
-ret0:
-  ret i32 0
+  %r0 = insertvalue { i32, i32, i32 } poison, i32 %count, 0
+  %r1 = insertvalue { i32, i32, i32 } %r0, i32 %next_off, 1
+  %r2 = insertvalue { i32, i32, i32 } %r1, i32 %next_size, 2
+  ret { i32, i32, i32 } %r2
+empty:
+  ret { i32, i32, i32 } zeroinitializer
 }
 
 ; API: Return 1 and a borrowed element at a zero-based index. On invalid input or miss write null/0 and return 0.
 define dso_local i32 @lml_json_arr_get_raw(ptr %arr, i32 %arr_len, i32 %target_idx, ptr captures(none) %out_ptr, ptr captures(none) %out_len) nounwind {
 entry:
-  %jc = alloca %struct.LmlJsonCursor, align 8
+  %neg = icmp slt i32 %target_idx, 0
+  br i1 %neg, label %miss, label %scan
+scan:
+  %r = call { i32, i32, i32 } @scan_array(ptr %arr, i32 %arr_len, i32 %target_idx)
+  %size = extractvalue { i32, i32, i32 } %r, 2
+  %hit = icmp ne i32 %size, 0
+  br i1 %hit, label %found, label %miss
+found:
+  %off = extractvalue { i32, i32, i32 } %r, 1
+  %value = getelementptr i8, ptr %arr, i32 %off
+  store ptr %value, ptr %out_ptr, align 8
+  store i32 %size, ptr %out_len, align 4
+  ret i32 1
+miss:
   store ptr null, ptr %out_ptr, align 8
   store i32 0, ptr %out_len, align 4
-  %an = icmp eq ptr %arr, null
-  %le0 = icmp sle i32 %arr_len, 0
-  %neg = icmp slt i32 %target_idx, 0
-  %b0 = or i1 %an, %le0
-  %bad = or i1 %b0, %neg
-  br i1 %bad, label %ret0, label %validate
-validate:
-  %kind = call i32 @lml_json_validate(ptr %arr, i32 %arr_len)
-  %invalid = icmp eq i32 %kind, 0
-  br i1 %invalid, label %ret0, label %start
-start:
-  call void @lml_json_init(ptr %jc, ptr %arr, i32 %arr_len)
-  %open = call i32 @lml_json_consume_if_byte(ptr %jc, i32 91)
-  %is_open = icmp ne i32 %open, 0
-  br i1 %is_open, label %chk_empty, label %ret0
-chk_empty:
-  call void @lml_json_skip_ws(ptr %jc)
-  %pk0 = call i32 @lml_json_peek_byte(ptr %jc)
-  %is_rb0 = icmp eq i32 %pk0, 93
-  br i1 %is_rb0, label %ret0, label %loop_init
-loop_init:
-  %p_pos = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 2
-  br label %loop
-loop:
-  %idx = phi i32 [ 0, %loop_init ], [ %idx1, %comma ]
-  call void @lml_json_skip_ws(ptr %jc)
-  %vstart = load i32, ptr %p_pos, align 4
-  %vok = call i32 @lml_json_skip_value(ptr %jc, i32 0)
-  %vb = icmp ne i32 %vok, 0
-  br i1 %vb, label %chk_idx, label %ret0
-chk_idx:
-  %vend = load i32, ptr %p_pos, align 4
-  %is_hit = icmp eq i32 %idx, %target_idx
-  br i1 %is_hit, label %found, label %next
-found:
-  %vs64 = zext i32 %vstart to i64
-  %vp = getelementptr i8, ptr %arr, i64 %vs64
-  %vl = sub i32 %vend, %vstart
-  store ptr %vp, ptr %out_ptr, align 8
-  store i32 %vl, ptr %out_len, align 4
-  ret i32 1
-next:
-  call void @lml_json_skip_ws(ptr %jc)
-  %sep = call i32 @lml_json_peek_byte(ptr %jc)
-  %is_comma = icmp eq i32 %sep, 44
-  br i1 %is_comma, label %comma, label %ret0
-comma:
-  call void @lml_json_advance_byte(ptr %jc)
-  %idx1 = add i32 %idx, 1
-  br label %loop
-ret0:
   ret i32 0
 }
 
 ; API: Return 1 for a complete object, zero for other values or malformed input.
 define dso_local i32 @lml_json_slice_is_object(ptr %s, i32 %len) nounwind {
 entry:
-  %jc = alloca %struct.LmlJsonCursor, align 8
-  %sn = icmp eq ptr %s, null
-  %le0 = icmp sle i32 %len, 0
-  %bad = or i1 %sn, %le0
-  br i1 %bad, label %ret0, label %validate
-validate:
-  %kind = call i32 @lml_json_validate(ptr %s, i32 %len)
-  %invalid = icmp eq i32 %kind, 0
-  br i1 %invalid, label %ret0, label %chk
-chk:
-  call void @lml_json_init(ptr %jc, ptr %s, i32 %len)
-  call void @lml_json_skip_ws(ptr %jc)
-  %c = call i32 @lml_json_peek_byte(ptr %jc)
-  %ok = icmp eq i32 %c, 123
-  %r = zext i1 %ok to i32
-  ret i32 %r
-ret0:
-  ret i32 0
+  %ok = call i1 @lml_json_validate_object(ptr %s, i32 %len)
+  %result = zext i1 %ok to i32
+  ret i32 %result
 }
 
 ; API: Clear the output and decode one complete JSON string to a byte buffer. Return 1 on success.
@@ -384,45 +329,9 @@ ret0:
 ; API: Count top-level elements; invalid or non-array input also returns zero.
 define dso_local i32 @lml_json_array_len(ptr %s, i32 %len) nounwind {
 entry:
-  %jc = alloca %struct.LmlJsonCursor, align 8
-  %sn = icmp eq ptr %s, null
-  %le0 = icmp sle i32 %len, 0
-  %bad = or i1 %sn, %le0
-  br i1 %bad, label %ret0, label %validate
-validate:
-  %kind = call i32 @lml_json_validate(ptr %s, i32 %len)
-  %invalid = icmp eq i32 %kind, 0
-  br i1 %invalid, label %ret0, label %start
-start:
-  call void @lml_json_init(ptr %jc, ptr %s, i32 %len)
-  %open = call i32 @lml_json_consume_if_byte(ptr %jc, i32 91) ; '['
-  %is_open = icmp ne i32 %open, 0
-  br i1 %is_open, label %chk_empty, label %ret0
-chk_empty:
-  call void @lml_json_skip_ws(ptr %jc)
-  %pk0 = call i32 @lml_json_peek_byte(ptr %jc)
-  %is_end0 = icmp eq i32 %pk0, 93 ; ']'
-  br i1 %is_end0, label %ret0, label %loop
-loop:
-  %cnt = phi i32 [ 0, %chk_empty ], [ %cnt1, %comma ]
-  %ok = call i32 @lml_json_skip_value(ptr %jc, i32 0)
-  %is_ok = icmp ne i32 %ok, 0
-  br i1 %is_ok, label %next, label %ret0
-next:
-  %cnt1 = add i32 %cnt, 1
-  call void @lml_json_skip_ws(ptr %jc)
-  %sep = call i32 @lml_json_peek_byte(ptr %jc)
-  %is_comma = icmp eq i32 %sep, 44
-  br i1 %is_comma, label %comma, label %chk_close
-comma:
-  call void @lml_json_advance_byte(ptr %jc)
-  br label %loop
-chk_close:
-  %is_rb = icmp eq i32 %sep, 93
-  %res = select i1 %is_rb, i32 %cnt1, i32 0
-  ret i32 %res
-ret0:
-  ret i32 0
+  %r = call { i32, i32, i32 } @scan_array(ptr %s, i32 %len, i32 -1)
+  %count = extractvalue { i32, i32, i32 } %r, 0
+  ret i32 %count
 }
 
 ; API: Return true only for a syntactically complete object with optional surrounding whitespace.
