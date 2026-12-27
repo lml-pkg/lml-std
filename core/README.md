@@ -45,3 +45,50 @@ contract of `lml_alloc_zero`. `lml_advise_hugepage(ptr, i64 bytes)` is a hint
 for a valid private range, not an alignment or allocation guarantee. Linux
 tries MADV_HUGEPAGE for at least 2 MiB. Null, small, Windows and macOS calls
 are no-ops. Failure of the hint never fails the allocation.
+
+## LLVM 23 memory libcalls
+
+These are **bitcode definitions** of `memcpy`, `memmove` and `memset`, not
+imports from a system C runtime. They satisfy both ordinary calls and calls
+introduced late when the backend lowers a memory intrinsic. LLVM 23's
+[LTO libfunc handling](https://github.com/llvm/llvm-project/pull/164916)
+is automatic on supported paths. Keep both protections in `core.ll`:
+
+- `@llvm.compiler.used` preserves definitions through compiler optimization.
+  It is not a request to the linker to force-load an archive. In isolated
+  full and local thin LTO probes with dynamic lengths on Linux/Windows x64
+  and ARM64, removing it still linked all three primitives. Full LTO changed
+  layout, not the leaf bodies. This does not establish the same guarantee for
+  Mach-O or distributed ThinLTO. A platform-specific exception buys little.
+- `"no-builtins"` on the primitives addresses a different risk: folding their
+  bodies back into calls to the very operations they implement. Do not remove
+  it based on a successful link.
+
+`python3 tools/check-memory.py` (from the repository root) extracts the real
+leaves and checks optimized x64 and ARM64 Linux code for calls and direct
+recursive tail branches. This is a code-generation check, not an execution
+claim for other CPUs. The portable `test_core_math.ll` also calls these leaves
+through volatile function pointers: 258 lengths (0..257), disjoint copies,
+non-byte fill values, and eight gaps in both directions for moves. It checks
+returned pointers and every destination and guard byte against its original
+index, without using another copy as the oracle.
+
+### Fixed-size and SIMD review
+
+At `3a4c1bc` the 61 direct/intrinsic copy, move and fill call sites in tracked
+IR (including tests) included 7 literal-size copy intrinsics, 4 literal-size
+fill intrinsics and 15 literal-size direct fills. No fixed move was replaced.
+In temporary copies only, force the 11 intrinsic sites to `llvm.memcpy.inline`
+/ `llvm.memset.inline`, retaining widths, operands and alignment. Compile each
+of the five affected modules from stdin at `-x ir -O3 -march=x86-64-v3
+-ffp-contract=off` with Clang 23.1.8 and compare `.text` via `llvm-objcopy`.
+Four were identical. `compress/deflate.ll` grew from 23,134 to 24,302 bytes;
+its fills include a 4,096-byte table. Total: 44,618 → 45,786 bytes. No
+production change: fewer potential calls are not evidence of a speedup.
+
+Inspection of the extracted `-O3` leaves showed XMM operations on generic
+x86-64 and paired Q-register stores on AArch64. Do not hardcode wider ISA
+requirements. The short move paths must load overlapping lanes before stores;
+for larger moves the direction and preloaded edge matter. Direct ABI calls
+return a pointer; the inline intrinsics return void. They are not drop-in
+replacements, and no non-overlap assumption is made for `memmove`.

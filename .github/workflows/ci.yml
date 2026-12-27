@@ -240,6 +240,9 @@ jobs:
           done
           ./_lml/build/lml test
 
+      - name: Check optimized memory primitives for recursive calls
+        run: python3 tools/check-memory.py
+
       - name: Build, zero-libc check & run stdlib tests (Linux x86_64 & aarch64, -O0, -O1 and -O2)
         run: |
           set -euo pipefail

@@ -30,6 +30,7 @@
 
 @label_text = private unnamed_addr constant [53 x i8] c"core/byte order, bounds, wide trim and owned strings\00"
 
+@label_mem_ops = private constant [38 x i8] c"core/memory return, range and overlap\00"
 @label_memory = private unnamed_addr constant [54 x i8] c"core/64-bit append, allocation and zero-length writes\00"
 
 @label_cursor = private unnamed_addr constant [43 x i8] c"json/skip whitespace on unterminated slice\00"
@@ -174,6 +175,9 @@ entry:
   %text = call i1 @check_text()
   %rc_text = zext i1 %text to i32
   call void @lml_test_record(ptr @label_text, i32 %rc_text)
+  %ops = call i1 @check_mem_primitives()
+  %rc_ops = zext i1 %ops to i32
+  call void @lml_test_record(ptr @label_mem_ops, i32 %rc_ops)
   %memory = call i1 @check_memory()
   %rc_memory = zext i1 %memory to i32
   call void @lml_test_record(ptr @label_memory, i32 %rc_memory)
@@ -797,4 +801,109 @@ entry:
   %p39 = and i1 %p38, %ok_ip
   %p40 = and i1 %p39, %ok_iph
   ret i1 %p40
+}
+
+; Indirect volatile targets prevent built-in folding (including of the returned
+; pointer). The expected byte comes from the original index, never a libc copy.
+@mem_copy = private global ptr @memcpy
+@mem_fill = private global ptr @memset
+@mem_move = private global ptr @memmove
+@mem_gaps = private constant [8 x i64] [i64 0, i64 1, i64 7, i64 16, i64 31, i64 32, i64 63, i64 127]
+
+declare ptr @memcpy(ptr, ptr, i64)
+declare ptr @memmove(ptr, ptr, i64)
+declare ptr @memset(ptr, i32, i64)
+
+define internal i1 @check_mem_range(i64 %n, i64 %to, i64 %from, i32 %op) nounwind {
+entry:
+  %buf = alloca [768 x i8], align 64
+  br label %init
+init:
+  %i = phi i64 [ 0, %entry ], [ %next, %init ]
+  %addr = getelementptr i8, ptr %buf, i64 %i
+  %byte = trunc i64 %i to i8
+  store i8 %byte, ptr %addr, align 1
+  %next = add nuw i64 %i, 1
+  %more = icmp ult i64 %next, 768
+  br i1 %more, label %init, label %run
+run:
+  %dst = getelementptr i8, ptr %buf, i64 %to
+  %src = getelementptr i8, ptr %buf, i64 %from
+  %end = add nuw i64 %to, %n
+  %fill = icmp eq i32 %op, 0
+  br i1 %fill, label %set, label %transfer
+set:
+  %setfn = load volatile ptr, ptr @mem_fill
+  %setret = call ptr %setfn(ptr %dst, i32 421, i64 %n)
+  br label %result
+transfer:
+  %copy = icmp eq i32 %op, 1
+  %which = select i1 %copy, ptr @mem_copy, ptr @mem_move
+  %fn = load volatile ptr, ptr %which
+  %ret = call ptr %fn(ptr %dst, ptr %src, i64 %n)
+  br label %result
+result:
+  %actual = phi ptr [ %setret, %set ], [ %ret, %transfer ]
+  %same = icmp eq ptr %actual, %dst
+  br i1 %same, label %check, label %fail
+check:
+  %j = phi i64 [ 0, %result ], [ %jn, %advance ]
+  %p = getelementptr i8, ptr %buf, i64 %j
+  %got = load i8, ptr %p, align 1
+  %after = icmp uge i64 %j, %to
+  %before = icmp ult i64 %j, %end
+  %inside = and i1 %after, %before
+  %offset = sub i64 %j, %to
+  %original = add i64 %from, %offset
+  %copied = trunc i64 %original to i8
+  %changed = select i1 %fill, i8 -91, i8 %copied
+  %prior = trunc i64 %j to i8
+  %expected = select i1 %inside, i8 %changed, i8 %prior
+  %ok = icmp eq i8 %got, %expected
+  br i1 %ok, label %advance, label %fail
+advance:
+  %jn = add nuw i64 %j, 1
+  %again = icmp ult i64 %jn, 768
+  br i1 %again, label %check, label %pass
+fail:
+  ret i1 false
+pass:
+  ret i1 true
+}
+
+; Sweep every length through two 128-byte blocks and a tail. The disjoint
+; source is 353 bytes away. Test moves both ways plus source == destination.
+define internal i1 @check_mem_primitives() nounwind {
+entry:
+  br label %length
+length:
+  %n = phi i64 [ 0, %entry ], [ %nn, %advance ]
+  %skew = and i64 %n, 31
+  %base = add nuw i64 %skew, 32
+  %src = add nuw i64 %base, 353
+  %filled = call i1 @check_mem_range(i64 %n, i64 %base, i64 0, i32 0)
+  %copied = call i1 @check_mem_range(i64 %n, i64 %base, i64 %src, i32 1)
+  %ok = and i1 %filled, %copied
+  br i1 %ok, label %move, label %fail
+move:
+  %g = phi i64 [ 0, %length ], [ %gn, %step ]
+  %p = getelementptr i64, ptr @mem_gaps, i64 %g
+  %gap = load i64, ptr %p, align 8
+  %other = add nuw i64 %base, %gap
+  %a = call i1 @check_mem_range(i64 %n, i64 %base, i64 %other, i32 2)
+  %b = call i1 @check_mem_range(i64 %n, i64 %other, i64 %base, i32 2)
+  %both = and i1 %a, %b
+  br i1 %both, label %step, label %fail
+step:
+  %gn = add nuw i64 %g, 1
+  %more = icmp ult i64 %gn, 8
+  br i1 %more, label %move, label %advance
+advance:
+  %nn = add nuw i64 %n, 1
+  %again = icmp ule i64 %nn, 257
+  br i1 %again, label %length, label %pass
+fail:
+  ret i1 false
+pass:
+  ret i1 true
 }
