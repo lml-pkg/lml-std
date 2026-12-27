@@ -13,7 +13,7 @@ declare void @lml_buf_init(ptr)
 declare void @lml_buf_free(ptr)
 declare i32 @lml_buf_push_u8(ptr, i8)
 declare i32 @lml_buf_push_bytes(ptr, ptr, i32)
-declare i32 @lml_str_copy(ptr, i32, ptr)
+declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1 immarg)
 
 @s_hex = private unnamed_addr constant [17 x i8] c"0123456789abcdef\00", align 1
 @s_true = private unnamed_addr constant [5 x i8] c"true\00", align 1
@@ -471,6 +471,32 @@ fail:
   ret i32 0
 }
 
+; Stop before a closing quote, escape or unescaped control byte. The caller
+; has consumed the opening quote, so start is in [0, len] and data is live.
+define internal i32 @json_raw_end(ptr captures(none) %jc, i32 %start) nounwind memory(argmem: read) alwaysinline {
+entry:
+  %data = load ptr, ptr %jc, align 8
+  %lp = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 1
+  %len = load i32, ptr %lp, align 4
+  br label %scan
+scan:
+  %i = phi i32 [ %start, %entry ], [ %next, %read ]
+  %more = icmp ult i32 %i, %len
+  br i1 %more, label %read, label %done
+read:
+  %p = getelementptr i8, ptr %data, i32 %i
+  %c = load i8, ptr %p, align 1
+  %quote = icmp eq i8 %c, 34
+  %escape = icmp eq i8 %c, 92
+  %control = icmp ult i8 %c, 32
+  %special = or i1 %quote, %escape
+  %stop = or i1 %special, %control
+  %next = add nuw nsw i32 %i, 1
+  br i1 %stop, label %done, label %scan
+done:
+  ret i32 %i
+}
+
 define internal i32 @json_decode(ptr captures(none) %jc, ptr captures(address_is_null) %out_buf) nounwind {
 entry:
   %u1 = alloca i32, align 4
@@ -485,29 +511,29 @@ save_out_len:
   br label %after_save
 after_save:
   %saved_out_len = phi i32 [ 0, %entry ], [ %ol0, %save_out_len ]
-  call void @lml_json_skip_ws(ptr %jc)
-  %q = call i32 @lml_json_peek_byte(ptr %jc)
-  %is_q = icmp eq i32 %q, 34
-  br i1 %is_q, label %start, label %fail
-start:
-  call void @lml_json_advance_byte(ptr %jc)
-  br label %loop
+  %q = call i32 @lml_json_consume_if_byte(ptr %jc, i32 34)
+  %is_q = icmp ne i32 %q, 0
+  br i1 %is_q, label %loop, label %fail
 loop:
+  %begin = load i32, ptr %p_pos0, align 4
+  %end = call i32 @json_raw_end(ptr %jc, i32 %begin)
+  store i32 %end, ptr %p_pos0, align 4
+  %count = sub i32 %end, %begin
+  %nonempty = icmp ne i32 %count, 0
+  %emit = and i1 %has_out0, %nonempty
+  br i1 %emit, label %push_raw, label %delimiter
+push_raw:
+  %data = load ptr, ptr %jc, align 8
+  %src = getelementptr i8, ptr %data, i32 %begin
+  %ok_raw = call i32 @lml_buf_push_bytes(ptr %out_buf, ptr %src, i32 %count)
+  %rf = icmp eq i32 %ok_raw, 0
+  br i1 %rf, label %fail, label %delimiter
+delimiter:
   %c = call i32 @lml_json_peek_byte(ptr %jc)
-  %eof = icmp slt i32 %c, 0
-  br i1 %eof, label %fail, label %chk_end
-chk_end:
-  %is_end = icmp eq i32 %c, 34
-  br i1 %is_end, label %finish, label %chk_ctrl
-chk_ctrl:
-  ; RFC 8259 Section 7: unescaped control characters U+0000..U+001F are forbidden
-  %is_ctrl = icmp slt i32 %c, 32
-  br i1 %is_ctrl, label %fail, label %chk_bs
-chk_bs:
-  call void @lml_json_advance_byte(ptr %jc)
-  %is_bs = icmp eq i32 %c, 92
-  br i1 %is_bs, label %escape, label %emit_ch
+  switch i32 %c, label %fail [ i32 34, label %finish
+                               i32 92, label %escape ]
 escape:
+  call void @lml_json_advance_byte(ptr %jc)
   %e = call i32 @lml_json_peek_byte(ptr %jc)
   %e_eof = icmp slt i32 %e, 0
   br i1 %e_eof, label %fail, label %esc_disp
@@ -596,14 +622,6 @@ push_cp:
   %ok_cp = call i32 @push_utf8_cp(ptr %out_buf, i32 %cp_fin)
   %cpf = icmp eq i32 %ok_cp, 0
   br i1 %cpf, label %fail, label %loop
-emit_ch:
-  %has_b = icmp ne ptr %out_buf, null
-  br i1 %has_b, label %push_raw, label %loop
-push_raw:
-  %cb = trunc i32 %c to i8
-  %ok_raw = call i32 @lml_buf_push_u8(ptr %out_buf, i8 %cb)
-  %rf = icmp eq i32 %ok_raw, 0
-  br i1 %rf, label %fail, label %loop
 finish:
   call void @lml_json_advance_byte(ptr %jc)
   ret i32 1
@@ -637,46 +655,68 @@ entry:
 run:
   %p_pos = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 2
   %saved_pos = load i32, ptr %p_pos, align 4
+  %open = call i32 @lml_json_consume_if_byte(ptr %jc, i32 34)
+  %quoted = icmp ne i32 %open, 0
+  br i1 %quoted, label %scan, label %rollback
+scan:
+  %begin = load i32, ptr %p_pos, align 4
+  %end = call i32 @json_raw_end(ptr %jc, i32 %begin)
+  %count = sub i32 %end, %begin
+  %room = icmp ult i32 %count, %cap
+  br i1 %room, label %delimiter, label %rollback
+delimiter:
+  store i32 %end, ptr %p_pos, align 4
+  %c = call i32 @lml_json_peek_byte(ptr %jc)
+  switch i32 %c, label %rollback [ i32 34, label %plain
+                                   i32 92, label %escaped ]
+plain:
+  ; Commit only after the closing quote and capacity check. The destination
+  ; may overlap either end of the borrowed input, including the quote.
+  %input = load ptr, ptr %jc, align 8
+  %src = getelementptr i8, ptr %input, i32 %begin
+  %n = zext i32 %count to i64
+  call void @llvm.memmove.p0.p0.i64(ptr %dst, ptr %src, i64 %n, i1 false)
+  %term = getelementptr i8, ptr %dst, i64 %n
+  store i8 0, ptr %term, align 1
+  %next = add nuw nsw i32 %end, 1
+  store i32 %next, ptr %p_pos, align 4
+  ret i32 1
+escaped:
+  ; The escape decoder writes to a fresh buffer. Only this path can
+  ; introduce an embedded NUL or require temporary storage.
+  store i32 %saved_pos, ptr %p_pos, align 4
   call void @lml_buf_init(ptr %b)
-  %ok = call i32 @lml_json_parse_string_append_to_buf(ptr %jc, ptr %b)
+  %ok = call i32 @json_decode(ptr %jc, ptr %b)
   %is_ok = icmp ne i32 %ok, 0
   br i1 %is_ok, label %chk_fit, label %fail
 chk_fit:
-  %p_data = getelementptr %struct.LmlByteBuf, ptr %b, i32 0, i32 0
+  %data = load ptr, ptr %b, align 8
   %p_len = getelementptr %struct.LmlByteBuf, ptr %b, i32 0, i32 1
-  %data = load ptr, ptr %p_data, align 8
   %blen = load i32, ptr %p_len, align 4
-  ; Require strict fit (blen < cap) so no silent truncation occurs
-  %fits = icmp slt i32 %blen, %cap
-  br i1 %fits, label %chk_empty, label %fail
-chk_empty:
-  %is_empty = icmp eq i32 %blen, 0
-  br i1 %is_empty, label %copy_empty, label %chk_nul_loop
-copy_empty:
-  store i8 0, ptr %dst, align 1
-  call void @lml_buf_free(ptr %b)
-  ret i32 1
-chk_nul_loop:
-  ; Reject embedded NUL bytes (\u0000) which would silently truncate a C string
-  %i = phi i32 [ 0, %chk_empty ], [ %i1, %chk_nul_next ]
-  %done_chk = icmp sge i32 %i, %blen
-  br i1 %done_chk, label %copy, label %chk_nul_byte
-chk_nul_byte:
-  %i64 = zext i32 %i to i64
-  %bp = getelementptr i8, ptr %data, i64 %i64
+  %fits = icmp ult i32 %blen, %cap
+  br i1 %fits, label %chk_nul, label %fail
+chk_nul:
+  ; A successfully decoded escape always contributes at least one byte.
+  %i = phi i32 [ 0, %chk_fit ], [ %i1, %advance ]
+  %bp = getelementptr i8, ptr %data, i32 %i
   %ch = load i8, ptr %bp, align 1
   %is_nul = icmp eq i8 %ch, 0
-  br i1 %is_nul, label %fail, label %chk_nul_next
-chk_nul_next:
-  %i1 = add i32 %i, 1
-  br label %chk_nul_loop
+  br i1 %is_nul, label %fail, label %advance
+advance:
+  %i1 = add nuw nsw i32 %i, 1
+  %more = icmp ult i32 %i1, %blen
+  br i1 %more, label %chk_nul, label %copy
 copy:
-  %n = call i32 @lml_str_copy(ptr %dst, i32 %cap, ptr %data)
+  %len64 = zext i32 %blen to i64
+  %bytes = add i64 %len64, 1
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %data, i64 %bytes, i1 false)
   call void @lml_buf_free(ptr %b)
   ret i32 1
 fail:
-  store i32 %saved_pos, ptr %p_pos, align 4
   call void @lml_buf_free(ptr %b)
+  br label %rollback
+rollback:
+  store i32 %saved_pos, ptr %p_pos, align 4
   br label %ret0
 ret0:
   ret i32 0

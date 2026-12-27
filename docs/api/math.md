@@ -58,7 +58,7 @@ declare float @lml_add_then_next_up(float %a, float %b)
 Perform FP32 addition, then take one representable step up even when the finite result was exact. Not a hardware rounding-mode switch.
 
 - [Implementation](../../math/interval.ll#L13): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L955)
+- [Direct test](../../tests/test_math_compress.ll#L956)
 
 ## lml_add_then_next_up_f64
 
@@ -234,7 +234,7 @@ declare float @lml_diff_of_products(float %a, float %b, float %c, float %d)
 Compute a*b - c*d, returning a single float. The compensated variant in linalg is a distinct API.
 
 - [Implementation](../../math/float_bits.ll#L236): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L826)
+- [Direct test](../../tests/test_math_compress.ll#L827)
 
 ## lml_diff_of_products_f64
 
@@ -256,7 +256,7 @@ declare float @lml_div_then_next_down(float %a, float %b)
 Perform FP32 division, then take one representable step down even when the finite result was exact. Not a hardware rounding-mode switch.
 
 - [Implementation](../../math/interval.ll#L69): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L964)
+- [Direct test](../../tests/test_math_compress.ll#L965)
 
 ## lml_div_then_next_down_f64
 
@@ -278,7 +278,7 @@ declare float @lml_div_then_next_up(float %a, float %b)
 Perform FP32 division, then take one representable step up even when the finite result was exact. Not a hardware rounding-mode switch.
 
 - [Implementation](../../math/interval.ll#L61): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L963)
+- [Direct test](../../tests/test_math_compress.ll#L964)
 
 ## lml_div_then_next_up_f64
 
@@ -333,7 +333,7 @@ declare float @lml_erfinvf(float %x_in)
 Inverse error function after clamping to [-0x1.fffffep-1,0x1.fffffep-1]. Inputs of ±1 yield finite values rather than infinities.
 
 - [Implementation](../../math/libm_f32.ll#L1487): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L817)
+- [Direct test](../../tests/test_math_compress.ll#L818)
 
 ## lml_exp
 
@@ -399,7 +399,7 @@ declare <4 x float> @lml_exp4f_approx(<4 x float> %x)
 Evaluate the approximate exp polynomial on four independent FP32 lanes. Not the full exp4f implementation.
 
 - [Implementation](../../math/libm_f32.ll#L1551): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L864)
+- [Direct test](../../tests/test_math_compress.ll#L865)
 
 ## lml_expf
 
@@ -553,7 +553,7 @@ declare double @lml_hypot(double %x, double %y)
 FP64: Compute the Euclidean length of the two components, not its square.
 
 - [Implementation](../../math/libm_f64.ll#L1901): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L789)
+- [Direct test](../../tests/test_math_compress.ll#L790)
 
 ## lml_hypotf
 
@@ -575,7 +575,7 @@ declare %struct.LmlInterval @lml_interval_add(%struct.LmlInterval %a, %struct.Lm
 Enclose interval addition with outward-stepped FP32 endpoints. Pass ordered lower and upper bounds.
 
 - [Implementation](../../math/interval.ll#L94): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L977)
+- [Direct test](../../tests/test_math_compress.ll#L978)
 
 ## lml_interval_add_f64
 
@@ -597,7 +597,7 @@ declare %struct.LmlInterval @lml_interval_from_error(float %v, float %err)
 Enclose v with a nonnegative absolute error, not a relative percentage. Returns two FP32 endpoints.
 
 - [Implementation](../../math/interval.ll#L77): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L951)
+- [Direct test](../../tests/test_math_compress.ll#L952)
 
 ## lml_interval_from_error_f64
 
@@ -619,7 +619,7 @@ declare %struct.LmlInterval @lml_interval_mul(%struct.LmlInterval %a, %struct.Lm
 Enclose interval multiplication with outward-stepped FP32 endpoints. Pass ordered lower and upper bounds.
 
 - [Implementation](../../math/interval.ll#L122): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L971)
+- [Direct test](../../tests/test_math_compress.ll#L972)
 
 ## lml_interval_mul_f64
 
@@ -641,7 +641,7 @@ declare %struct.LmlInterval @lml_interval_sub(%struct.LmlInterval %a, %struct.Lm
 Enclose interval subtraction with outward-stepped FP32 endpoints. Pass ordered lower and upper bounds.
 
 - [Implementation](../../math/interval.ll#L108): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L978)
+- [Direct test](../../tests/test_math_compress.ll#L979)
 
 ## lml_interval_sub_f64
 
@@ -696,7 +696,7 @@ declare float @lml_lerpf(float %t, float %a, float %b)
 Interpolate from a at t=0 to b at t=1. Values outside [0,1] extrapolate.
 
 - [Implementation](../../math/float_bits.ll#L149): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L816)
+- [Direct test](../../tests/test_math_compress.ll#L817)
 
 ## lml_linear_to_srgb
 
@@ -784,7 +784,7 @@ declare <4 x float> @lml_log4f(<4 x float> %x)
 Natural logarithm per FP32 lane. Use positive finite inputs for finite results.
 
 - [Implementation](../../math/libm_f32.ll#L1637): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L854)
+- [Direct test](../../tests/test_math_compress.ll#L855)
 
 ## lml_logf
 
@@ -927,7 +927,7 @@ declare i32 @lml_quadratic(float %af, float %bf, float %cf, ptr captures(none) %
 Solve a*x² + b*x + c = 0. Supply two writable float slots and check success before using the real roots.
 
 - [Implementation](../../math/float_bits.ll#L266): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L830)
+- [Direct test](../../tests/test_math_compress.ll#L831)
 
 ## lml_quadratic_f64
 
@@ -1114,7 +1114,7 @@ declare float @lml_sub_then_next_down(float %a, float %b)
 Perform FP32 subtraction, then take one representable step down even when the finite result was exact. Not a hardware rounding-mode switch.
 
 - [Implementation](../../math/interval.ll#L37): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L956)
+- [Direct test](../../tests/test_math_compress.ll#L957)
 
 ## lml_sub_then_next_down_f64
 
@@ -1158,7 +1158,7 @@ declare float @lml_sum_of_products(float %a, float %b, float %c, float %d)
 Compute a*b + c*d, returning a single float. No caller storage required.
 
 - [Implementation](../../math/float_bits.ll#L251): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L827)
+- [Direct test](../../tests/test_math_compress.ll#L828)
 
 ## lml_sum_of_products_f64
 

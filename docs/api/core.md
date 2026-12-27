@@ -53,7 +53,7 @@ declare ptr @lml_alloc_zero_with_hugepage_hint(i64 %bytes)
 Allocate zeroed bytes or return null. Huge pages are advisory, not guaranteed. Free with `lml_free`.
 
 - [Implementation](../../core/core.ll#L2714): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L1001)
+- [Direct test](../../tests/test_math_compress.ll#L1002)
 
 ## lml_arch_linux_triple
 

@@ -112,7 +112,7 @@ declare i32 @lml_json_parse_bool(ptr captures(none) %jc, ptr captures(address_is
 
 Accept a delimiter-terminated true or false and write the Boolean. Failure returns 0 and rolls the cursor back.
 
-- [Implementation](../../json/json.ll#L686): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../json/json.ll#L726): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_math_compress.ll#L593)
 
 ## lml_json_parse_f64
@@ -134,7 +134,7 @@ declare i32 @lml_json_parse_i64(ptr captures(none) %jc, ptr captures(address_is_
 
 Read a signed JSON integer and check the following delimiter. On failure return 0 and restore the cursor.
 
-- [Implementation](../../json/json.ll#L728): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../json/json.ll#L768): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_math_compress.ll#L588)
 
 ## lml_json_parse_string_append_to_buf
@@ -167,8 +167,8 @@ declare i32 @lml_json_parse_string_cstr(ptr captures(none) %jc, ptr captures(add
 
 Decode into cap bytes including NUL. Reject embedded NUL, truncation and invalid escapes with 0.
 
-- [Implementation](../../json/json.ll#L630): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L596)
+- [Implementation](../../json/json.ll#L648): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_math_compress.ll#L1049)
 
 ## lml_json_parse_u64
 
@@ -211,7 +211,7 @@ declare i32 @lml_json_skip_value(ptr captures(none) %jc, i32 %depth)
 
 Skip one delimited value recursively. Start at depth 0; reject depths above 32, malformed input or trailing token characters.
 
-- [Implementation](../../json/json.ll#L806): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../json/json.ll#L846): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_math_compress.ll#L587)
 
 ## lml_json_skip_ws

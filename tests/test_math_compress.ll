@@ -763,6 +763,7 @@ entry:
   call void @test_stream_edges()
   call void @test_compress()
   call void @test_std2_math_comp_json()
+  call void @test_json_cstr()
   call void @test_inflate_11bit_subtbl()
   ret void
 }
@@ -1025,5 +1026,53 @@ check:
   ret void
 fail:
   call void @lml_test_record(ptr @t_dense_ep, i32 0)
+  ret void
+}
+
+@t_json_cstr = private constant [18 x i8] c"json/cstr_overlap\00"
+@raw_cstr = private constant [9 x i8] c" \09\22a\C3\A9z\22\00"
+@raw_value = private constant [5 x i8] c"a\C3\A9z\00"
+@esc_cstr = private constant [14 x i8] c"\22xy\5Cu0061\5Cnz\22\00"
+@esc_value = private constant [6 x i8] c"xya\0Az\00"
+@empty_cstr = private constant [2 x i8] c"\22\22"
+
+define internal void @test_json_cstr() nounwind {
+entry:
+  %jc = alloca %struct.LmlJsonCursor, align 8
+  %buf = alloca [14 x i8], align 1
+  %pos = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 2
+  ; Move a UTF-8 string one byte to the right. A short buffer must leave
+  ; both the source and the position before leading whitespace intact.
+  call void @llvm.memcpy.p0.p0.i64(ptr %buf, ptr @raw_cstr, i64 9, i1 false)
+  %dst = getelementptr i8, ptr %buf, i32 4
+  call void @lml_json_init(ptr %jc, ptr %buf, i32 8)
+  %short = call i32 @lml_json_parse_string_cstr(ptr %jc, ptr %dst, i32 4)
+  %before = load i32, ptr %pos, align 4
+  %intact = call i32 @lml_str_eq(ptr %buf, ptr @raw_cstr)
+  %raw = call i32 @lml_json_parse_string_cstr(ptr %jc, ptr %dst, i32 5)
+  %after = load i32, ptr %pos, align 4
+  %equal = call i32 @lml_str_eq(ptr %dst, ptr @raw_value)
+  %bad = or i32 %short, %before
+  %rolled = icmp eq i32 %bad, 0
+  %advanced = icmp eq i32 %after, 8
+  %positions = and i1 %rolled, %advanced
+  ; Escaped data can shrink to fit the destination, even in place.
+  call void @llvm.memcpy.p0.p0.i64(ptr %buf, ptr @esc_cstr, i64 14, i1 false)
+  call void @lml_json_init(ptr %jc, ptr %buf, i32 13)
+  %esc = call i32 @lml_json_parse_string_cstr(ptr %jc, ptr %buf, i32 6)
+  %decoded = call i32 @lml_str_eq(ptr %buf, ptr @esc_value)
+  call void @lml_json_init(ptr %jc, ptr @empty_cstr, i32 2)
+  %empty = call i32 @lml_json_parse_string_cstr(ptr %jc, ptr %buf, i32 1)
+  %nul = load i8, ptr %buf, align 1
+  %terminated = icmp eq i8 %nul, 0
+  %state = and i1 %positions, %terminated
+  %ok = zext i1 %state to i32
+  %a = and i32 %intact, %raw
+  %b = and i32 %equal, %esc
+  %c = and i32 %decoded, %empty
+  %ab = and i32 %a, %b
+  %abc = and i32 %ab, %c
+  %pass = and i32 %ok, %abc
+  call void @lml_test_record(ptr @t_json_cstr, i32 %pass)
   ret void
 }
