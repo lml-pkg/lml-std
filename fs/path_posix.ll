@@ -2,7 +2,7 @@
 
 declare i32 @lml_str_len(ptr captures(address_is_null)) nounwind memory(argmem: read)
 declare i32 @lml_str_copy(ptr, i32, ptr)
-declare i32 @lml_str_append(ptr, i32, ptr)
+declare hidden i32 @lml_fs_append_component(ptr captures(none), i32, i32, ptr captures(none), i32, i8) nounwind memory(argmem: readwrite)
 declare i32 @lml_fs_get_cwd(ptr, i32)
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg)
 
@@ -58,7 +58,6 @@ entry:
 ; API: Write an absolute path to caller storage without resolving symlinks or checking existence. Not a containment check.
 define dso_local i32 @lml_path_resolve_lexical(ptr %base, ptr %rel, ptr %out, i32 %cap) nounwind {
 entry:
-  %cwd = alloca [1024 x i8], align 1
   %raw = alloca [2048 x i8], align 1
   %seg_off = alloca [128 x i32], align 4
   %seg_len = alloca [128 x i32], align 4
@@ -75,69 +74,30 @@ check_rel:
   %rel_len = call i32 @lml_str_len(ptr %rel)
   %rel_abs = call i32 @lml_path_is_absolute(ptr %rel)
   %is_rabs = icmp ne i32 %rel_abs, 0
-  br i1 %is_rabs, label %use_rel, label %chk_base
-use_rel:
-  %ur_ok = icmp ult i32 %rel_len, 2048
-  br i1 %ur_ok, label %use_rel_cp, label %fail
-use_rel_cp:
-  %r0 = call i32 @lml_str_copy(ptr %raw, i32 2048, ptr %rel)
-  br label %norm_raw
+  br i1 %is_rabs, label %append_rel, label %chk_base
 chk_base:
   %blen = call i32 @lml_str_len(ptr %base)
   %has_b = icmp ne i32 %blen, 0
-  br i1 %has_b, label %chk_babs, label %use_cwd_rel
+  br i1 %has_b, label %chk_babs, label %cwd
 chk_babs:
   %b_abs = call i32 @lml_path_is_absolute(ptr %base)
   %is_babs = icmp ne i32 %b_abs, 0
-  br i1 %is_babs, label %join_base_rel, label %join_cwd_base_rel
-join_base_rel:
-  %jb_b64 = zext i32 %blen to i64
-  %jb_r64 = zext i32 %rel_len to i64
-  %jb_t1 = add i64 %jb_b64, 1
-  %jb_tot = add i64 %jb_t1, %jb_r64
-  %jb_ok = icmp ult i64 %jb_tot, 2048
-  br i1 %jb_ok, label %join_base_rel_cp, label %fail
-join_base_rel_cp:
-  %j1 = call i32 @lml_str_copy(ptr %raw, i32 2048, ptr %base)
-  %j2 = call i32 @lml_str_append(ptr %raw, i32 2048, ptr @s_slash)
-  %j3 = call i32 @lml_str_append(ptr %raw, i32 2048, ptr %rel)
-  br label %norm_raw
-join_cwd_base_rel:
-  %cw1 = call i32 @lml_fs_get_cwd(ptr %cwd, i32 1024)
-  %cw1_pos = icmp sgt i32 %cw1, 0
-  br i1 %cw1_pos, label %jc_chk, label %fail
-jc_chk:
-  %jc_c64 = zext i32 %cw1 to i64
-  %jc_b64 = zext i32 %blen to i64
-  %jc_r64 = zext i32 %rel_len to i64
-  %jc_t1 = add i64 %jc_c64, %jc_b64
-  %jc_t2 = add i64 %jc_t1, %jc_r64
-  %jc_tot = add i64 %jc_t2, 2
-  %jc_ok = icmp ult i64 %jc_tot, 2048
-  br i1 %jc_ok, label %jc_cp, label %fail
-jc_cp:
-  %jc1 = call i32 @lml_str_copy(ptr %raw, i32 2048, ptr %cwd)
-  %jc2 = call i32 @lml_str_append(ptr %raw, i32 2048, ptr @s_slash)
-  %jc3 = call i32 @lml_str_append(ptr %raw, i32 2048, ptr %base)
-  %jc4 = call i32 @lml_str_append(ptr %raw, i32 2048, ptr @s_slash)
-  %jc5 = call i32 @lml_str_append(ptr %raw, i32 2048, ptr %rel)
-  br label %norm_raw
-use_cwd_rel:
-  %cw2 = call i32 @lml_fs_get_cwd(ptr %cwd, i32 1024)
-  %cw2_pos = icmp sgt i32 %cw2, 0
-  br i1 %cw2_pos, label %ju_chk, label %fail
-ju_chk:
-  %ju_c64 = zext i32 %cw2 to i64
-  %ju_r64 = zext i32 %rel_len to i64
-  %ju_t1 = add i64 %ju_c64, 1
-  %ju_tot = add i64 %ju_t1, %ju_r64
-  %ju_ok = icmp ult i64 %ju_tot, 2048
-  br i1 %ju_ok, label %ju_cp, label %fail
-ju_cp:
-  %ju1 = call i32 @lml_str_copy(ptr %raw, i32 2048, ptr %cwd)
-  %ju2 = call i32 @lml_str_append(ptr %raw, i32 2048, ptr @s_slash)
-  %ju3 = call i32 @lml_str_append(ptr %raw, i32 2048, ptr %rel)
-  br label %norm_raw
+  br i1 %is_babs, label %append_base, label %cwd
+cwd:
+  %cw = call i32 @lml_fs_get_cwd(ptr %raw, i32 1024)
+  %got = icmp sgt i32 %cw, 0
+  br i1 %got, label %have_cwd, label %fail
+have_cwd:
+  br i1 %has_b, label %append_base, label %append_rel
+append_base:
+  %start = phi i32 [ 0, %chk_babs ], [ %cw, %have_cwd ]
+  %used = call i32 @lml_fs_append_component(ptr %raw, i32 %start, i32 2048, ptr %base, i32 %blen, i8 47)
+  br label %append_rel
+append_rel:
+  %prefix = phi i32 [ 0, %check_rel ], [ %cw, %have_cwd ], [ %used, %append_base ]
+  %total = call i32 @lml_fs_append_component(ptr %raw, i32 %prefix, i32 2048, ptr %rel, i32 %rel_len, i8 47)
+  %fits_input = icmp sge i32 %total, 0
+  br i1 %fits_input, label %norm_raw, label %fail
 
 norm_raw:
   call void @lml_path_normalize_separators_inplace(ptr %raw)

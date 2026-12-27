@@ -25,7 +25,7 @@ declare dllimport i32 @recv(i64, ptr, i32, i32)
 declare dllimport i32 @select(i32, ptr, ptr, ptr, ptr)
 declare dllimport i32 @WSAGetLastError()
 declare dllimport i32 @closesocket(i64)
-declare i32 @lml_ipv4_parse_host(ptr captures(address_is_null) %host, ptr captures(none) %out_ip_be) nounwind
+declare i32 @lml_ipv4_parse_host(ptr captures(address_is_null) %host, ptr captures(address_is_null) %out_ip_be) nounwind memory(argmem: readwrite)
 
 ; API: Open a nonblocking IPv4 loopback listener. Port zero selects an ephemeral port. Return descriptor or -1; close once with lml_tcp_close.
 define dso_local i64 @lml_tcp_listen_loopback(i32 %port, ptr captures(address_is_null) %out_bound_port) nounwind {

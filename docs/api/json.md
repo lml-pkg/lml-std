@@ -36,7 +36,7 @@ declare i32 @lml_json_arr_get_raw(ptr %arr, i32 %arr_len, i32 %target_idx, ptr c
 Return 1 and a borrowed element at a zero-based index. On invalid input or miss write null/0 and return 0.
 
 - [Implementation](../../json/slice.ll#L192): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L101)
+- [Direct test](../../tests/test_streams.ll#L146)
 
 ## lml_json_array_len
 
@@ -47,7 +47,7 @@ declare i32 @lml_json_array_len(ptr %s, i32 %len)
 Count top-level elements; invalid or non-array input also returns zero.
 
 - [Implementation](../../json/slice.ll#L385): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L99)
+- [Direct test](../../tests/test_streams.ll#L144)
 
 ## lml_json_consume_if_byte
 
@@ -91,7 +91,7 @@ declare i32 @lml_json_obj_get_raw(ptr %obj, i32 %obj_len, ptr captures(address_i
 Return 1 and a borrowed value slice for a C string key (last duplicate wins); invalid input or miss returns 0 and null/0.
 
 - [Implementation](../../json/slice.ll#L113): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L94)
+- [Direct test](../../tests/test_streams.ll#L139)
 
 ## lml_json_obj_scan_keys
 
@@ -234,7 +234,7 @@ declare i32 @lml_json_slice_is_object(ptr %s, i32 %len)
 Return 1 for a complete object, zero for other values or malformed input.
 
 - [Implementation](../../json/slice.ll#L252): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L91)
+- [Direct test](../../tests/test_streams.ll#L136)
 
 ## lml_json_slice_parse_bool
 
@@ -245,7 +245,7 @@ declare i32 @lml_json_slice_parse_bool(ptr %s, i32 %len, ptr captures(none) %out
 Parse an entire boolean slice into i32. On failure return 0 and write zero.
 
 - [Implementation](../../json/slice.ll#L296): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L104)
+- [Direct test](../../tests/test_streams.ll#L149)
 
 ## lml_json_slice_parse_f64
 
@@ -256,7 +256,7 @@ declare i32 @lml_json_slice_parse_f64(ptr %s, i32 %len, ptr captures(none) %out_
 Parse an entire finite JSON number. Return 1 on success; otherwise zero the output and return 0.
 
 - [Implementation](../../json/slice.ll#L338): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L87)
+- [Direct test](../../tests/test_streams.ll#L132)
 
 ## lml_json_slice_parse_i64
 
@@ -267,7 +267,7 @@ declare i32 @lml_json_slice_parse_i64(ptr %s, i32 %len, ptr captures(none) %out_
 Parse an entire integer slice into i64. On failure return 0 and write zero.
 
 - [Implementation](../../json/slice.ll#L317): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L85)
+- [Direct test](../../tests/test_streams.ll#L130)
 
 ## lml_json_slice_parse_u64
 
@@ -278,7 +278,7 @@ declare i32 @lml_json_slice_parse_u64(ptr %s, i32 %len, ptr captures(none) %out)
 Parse an entire unsigned integer slice. On failure return 0 and leave output untouched.
 
 - [Implementation](../../json/slice.ll#L437): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L82)
+- [Direct test](../../tests/test_streams.ll#L127)
 
 ## lml_json_slice_unquote
 
@@ -289,7 +289,7 @@ declare i32 @lml_json_slice_unquote(ptr %s, i32 %len, ptr captures(none) %out_bu
 Clear the output and decode one complete JSON string to a byte buffer. Return 1 on success.
 
 - [Implementation](../../json/slice.ll#L275): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L108)
+- [Direct test](../../tests/test_streams.ll#L153)
 
 ## lml_json_validate
 
@@ -300,7 +300,7 @@ declare i32 @lml_json_validate(ptr %s, i32 %len)
 Consume one entire JSON value plus optional whitespace. Return 1 for object, 2 for other values, 0 for invalid syntax; raw UTF-8 is not checked.
 
 - [Implementation](../../json/slice.ll#L84): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L92)
+- [Direct test](../../tests/test_streams.ll#L137)
 
 ## lml_json_validate_object
 
@@ -311,7 +311,7 @@ declare i1 @lml_json_validate_object(ptr %s, i32 %len)
 Return true only for a syntactically complete object with optional surrounding whitespace.
 
 - [Implementation](../../json/slice.ll#L429): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L90)
+- [Direct test](../../tests/test_streams.ll#L135)
 
 ## lml_json_write_bool
 

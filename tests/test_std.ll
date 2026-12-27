@@ -1258,6 +1258,59 @@ declare void @lml_path_stem_into(ptr, ptr, i32)
 @t_regular = private constant [16 x i8] c"fs/regular_only\00"
 @relative = private constant [12 x i8] c"dir/../x.ll\00"
 @file_leaf = private constant [5 x i8] c"x.ll\00"
+@t_join_limit = private constant [14 x i8] c"fs/join_limit\00"
+@join_posix = private constant [2 x i8] c"/\00"
+@join_win = private constant [8 x i8] c"\5C\5C?\5CC:\5C\00"
+
+; A root already ends in a separator. Fill the native input buffer exactly,
+; with short components, and then exceed the limit by one byte.
+define internal void @test_join_limit() nounwind {
+entry:
+  %rel = alloca [2048 x i8], align 1
+  %out = alloca [2049 x i8], align 1
+  %absolute = call i32 @lml_path_is_absolute(ptr @join_posix)
+  %posix = icmp ne i32 %absolute, 0
+  %root = select i1 %posix, ptr @join_posix, ptr @join_win
+  %sep = select i1 %posix, i8 47, i8 92
+  %max = select i1 %posix, i32 2047, i32 1023
+  %start = call i32 @lml_str_len(ptr %root)
+  %len = sub i32 %max, %start
+  br label %fill
+fill:
+  %i = phi i32 [ 0, %entry ], [ %next, %fill ]
+  %mod = urem i32 %i, 100
+  %break = icmp eq i32 %mod, 99
+  %byte = select i1 %break, i8 %sep, i8 97
+  %p = getelementptr i8, ptr %rel, i32 %i
+  store i8 %byte, ptr %p
+  %next = add i32 %i, 1
+  %more = icmp ult i32 %next, %len
+  br i1 %more, label %fill, label %check
+check:
+  %end = getelementptr i8, ptr %rel, i32 %len
+  store i8 0, ptr %end
+  %fit = call i32 @lml_path_resolve_lexical(ptr %root, ptr %rel, ptr %out, i32 2049)
+  %ok = icmp eq i32 %fit, 1
+  br i1 %ok, label %compare, label %finish
+compare:
+  %tail = getelementptr i8, ptr %out, i32 %start
+  %same = call i32 @lml_str_eq(ptr %tail, ptr %rel)
+  store i8 97, ptr %end
+  %z = getelementptr i8, ptr %end, i32 1
+  store i8 0, ptr %z
+  %over = call i32 @lml_path_resolve_lexical(ptr %root, ptr %rel, ptr %out, i32 2049)
+  %first = load i8, ptr %out
+  %cleared = icmp eq i8 %first, 0
+  %rejected = icmp eq i32 %over, 0
+  %safe = and i1 %cleared, %rejected
+  %both = select i1 %safe, i32 %same, i32 0
+  br label %finish
+finish:
+  %pass = phi i32 [ 0, %check ], [ %both, %compare ]
+  call void @lml_test_record(ptr @t_join_limit, i32 %pass)
+  ret void
+}
+
 @t_utf8_leaf = private constant [13 x i8] c"fs/utf8_leaf\00"
 @utf8_path = private constant [18 x i8] c"/x/A\C3\A9\ED\95\9C\F0\9F\99\82.ll/\00"
 @prefix1 = private constant [2 x i8] c"A\00"
@@ -1682,6 +1735,7 @@ entry:
   call void @test_quotes()
   call void @test_path()
   call void @test_native_path()
+  call void @test_join_limit()
   call void @test_utf8_leaf()
   call void @test_core_math()
   call void @test_math_compress_all()

@@ -15,7 +15,7 @@ Append a Linux worker pipe to a ByteBuf through EOF. Return 1 on success or 0 on
 
 - [Implementation](../../process/workers_linux.ll#L77): linux-aarch64, linux-x86_64
 - [Implementation](../../process/workers_fallback.ll#L10): macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L151)
+- [Direct test](../../tests/test_streams.ll#L196)
 
 ## lml_process_fd_write_all
 
@@ -27,7 +27,7 @@ Write all bytes to a Linux worker pipe. Return 1 on success or 0 on failure or u
 
 - [Implementation](../../process/workers_linux.ll#L20): linux-aarch64, linux-x86_64
 - [Implementation](../../process/workers_fallback.ll#L4): macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L150)
+- [Direct test](../../tests/test_streams.ll#L195)
 
 ## lml_process_fork_workers
 
@@ -39,7 +39,7 @@ Fork at least two Linux workers from a single-threaded parent, drain and reap. S
 
 - [Implementation](../../process/workers_linux.ll#L133): linux-aarch64, linux-x86_64
 - [Implementation](../../process/workers_fallback.ll#L16): macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L148)
+- [Direct test](../../tests/test_streams.ll#L193)
 
 ## lml_process_run_filter
 
@@ -52,4 +52,4 @@ Run an argv vector on Linux/macOS, write input then read stdout into a cleared b
 - [Implementation](../../process/run_linux.ll#L23): linux-aarch64, linux-x86_64
 - [Implementation](../../process/run_macos.ll#L27): macos-aarch64
 - [Implementation](../../process/run_win.ll#L6): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L146)
+- [Direct test](../../tests/test_streams.ll#L191)

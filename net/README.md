@@ -1,7 +1,7 @@
 # lml/net
 
 `i32 @lml_ipv4_parse_endpoint(ptr str, ptr ip, ptr port)` accepts a NUL-terminated
-`a.b.c.d:port` (decimal octets) or `localhost:port`. No DNS. Returns 1 and
+`a.b.c.d:port` (decimal octets) or `localhost:port`. Both this function and `lml_ipv4_parse_host` accept any ASCII letter case for `localhost`. No DNS. Returns 1 and
 writes two i32s (network-order address, host-order port 1–65535), or 0 and
 leaves both outputs untouched. Works on all LML targets (little-endian).
 

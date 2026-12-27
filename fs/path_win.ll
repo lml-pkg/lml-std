@@ -2,14 +2,12 @@
 
 declare i32 @lml_str_len(ptr captures(address_is_null)) nounwind memory(argmem: read)
 declare i32 @lml_str_copy(ptr, i32, ptr)
-declare i32 @lml_str_append(ptr, i32, ptr)
+declare hidden i32 @lml_fs_append_component(ptr captures(none), i32, i32, ptr captures(none), i32, i8) nounwind memory(argmem: readwrite)
 declare dllimport i32 @GetFullPathNameW(ptr, i32, ptr, ptr)
 declare dllimport i32 @MultiByteToWideChar(i32, i32, ptr, i32, ptr, i32)
 declare dllimport i32 @WideCharToMultiByte(i32, i32, ptr, i32, ptr, i32, ptr, ptr)
 
 declare hidden i64 @lml_fs_path_root(ptr captures(none), i64) nounwind memory(argmem: read)
-
-@s_bs = private constant [2 x i8] c"\5C\00"
 
 ; API: Rewrite separators in writable UTF-8 storage according to the target OS, not the filesystem contents.
 define dso_local void @lml_path_normalize_separators_inplace(ptr captures(none) %p) nounwind memory(argmem: readwrite) {
@@ -134,28 +132,18 @@ check_colon:
   %ch = load i8, ptr %second
   %drive_relative = icmp eq i8 %ch, 58
   br i1 %drive_relative, label %fail, label %do_join
-use_rel:
-  %ur_ok = icmp ult i32 %rlen, 1024
-  br i1 %ur_ok, label %use_rel_cp, label %fail
-use_rel_cp:
-  %c0 = call i32 @lml_str_copy(ptr %tmp, i32 1024, ptr %rel)
-  br label %canon
 do_join:
   %blen = call i32 @lml_str_len(ptr %base)
   %bempty = icmp eq i32 %blen, 0
-  br i1 %bempty, label %use_rel, label %join2
-join2:
-  %jb_b64 = zext i32 %blen to i64
-  %jb_r64 = zext i32 %rlen to i64
-  %jb_t1 = add i64 %jb_b64, 1
-  %jb_tot = add i64 %jb_t1, %jb_r64
-  %jb_ok = icmp ult i64 %jb_tot, 1024
-  br i1 %jb_ok, label %join2_cp, label %fail
-join2_cp:
-  %c1 = call i32 @lml_str_copy(ptr %tmp, i32 1024, ptr %base)
-  %c2 = call i32 @lml_str_append(ptr %tmp, i32 1024, ptr @s_bs)
-  %c3 = call i32 @lml_str_append(ptr %tmp, i32 1024, ptr %rel)
-  br label %canon
+  br i1 %bempty, label %use_rel, label %append_base
+append_base:
+  %used = call i32 @lml_fs_append_component(ptr %tmp, i32 0, i32 1024, ptr %base, i32 %blen, i8 92)
+  br label %use_rel
+use_rel:
+  %prefix = phi i32 [ 0, %check_rel ], [ 0, %do_join ], [ %used, %append_base ]
+  %total = call i32 @lml_fs_append_component(ptr %tmp, i32 %prefix, i32 1024, ptr %rel, i32 %rlen, i8 92)
+  %fits_input = icmp sge i32 %total, 0
+  br i1 %fits_input, label %canon, label %fail
 canon:
   call void @lml_path_normalize_separators_inplace(ptr %tmp)
   %wlen = call i32 @MultiByteToWideChar(i32 65001, i32 8, ptr %tmp, i32 -1, ptr %tw, i32 1024)

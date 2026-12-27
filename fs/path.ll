@@ -32,6 +32,51 @@ entry:
   ret i1 %sep
 }
 
+; Build a native lexical path from complete components. Return the new length
+; or -1 on overflow. A previous failure propagates without reading the prefix.
+define hidden i32 @lml_fs_append_component(ptr captures(none) %dst, i32 %used, i32 %cap, ptr captures(none) %part, i32 %len, i8 %sep) nounwind memory(argmem: readwrite) {
+entry:
+  %valid = icmp ult i32 %used, %cap
+  br i1 %valid, label %check, label %fail
+check:
+  %first = icmp eq i32 %used, 0
+  %empty = icmp eq i32 %len, 0
+  %skip = or i1 %first, %empty
+  br i1 %skip, label %size, label %tail
+tail:
+  ; Windows accepts both slashes. On POSIX a backslash is part of a name.
+  %last = sub i32 %used, 1
+  %last_p = getelementptr i8, ptr %dst, i32 %last
+  %c = load i8, ptr %last_p
+  %native = icmp eq i8 %c, %sep
+  %slash = icmp eq i8 %c, 47
+  %present = or i1 %native, %slash
+  %missing = xor i1 %present, true
+  br label %size
+size:
+  %insert = phi i1 [ false, %check ], [ %missing, %tail ]
+  %extra = zext i1 %insert to i32
+  %offset = add i32 %used, %extra
+  %available = sub i32 %cap, %offset
+  %fits = icmp ult i32 %len, %available
+  br i1 %fits, label %join, label %fail
+join:
+  br i1 %insert, label %put_sep, label %copy
+put_sep:
+  %at = getelementptr i8, ptr %dst, i32 %used
+  store i8 %sep, ptr %at
+  br label %copy
+copy:
+  %out = getelementptr i8, ptr %dst, i32 %offset
+  %bytes = add i32 %len, 1
+  %n = zext i32 %bytes to i64
+  call void @llvm.memcpy.p0.p0.i64(ptr %out, ptr %part, i64 %n, i1 false)
+  %total = add i32 %offset, %len
+  ret i32 %total
+fail:
+  ret i32 -1
+}
+
 ; Lowercase drive letter, or zero. Other colons are ordinary filename bytes.
 define internal i8 @path_drive(ptr captures(none) %p) #0 {
 entry:

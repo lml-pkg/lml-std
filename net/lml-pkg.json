@@ -8,8 +8,7 @@
     "macos"
   ],
   "sources": [
-    "ipv4.ll",
-    "host.ll"
+    "ipv4.ll"
   ],
   "targets": {
     "linux": {

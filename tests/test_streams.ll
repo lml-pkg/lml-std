@@ -13,7 +13,8 @@ declare i32 @lml_http1_decode_chunked(ptr captures(none) %data, i32 %len, ptr ca
 declare i32 @lml_http1_header_end(ptr captures(none) %data, i32 %len) nounwind memory(argmem: read)
 declare i32 @lml_http1_parse_headers(ptr captures(none) %data, i32 %hdr_end, ptr captures(none) %out_status, ptr captures(none) %out_cl, ptr captures(none) %out_chunked) nounwind
 declare i32 @lml_http1_post_json(ptr captures(address_is_null) %url, ptr captures(address_is_null) %body, i32 %body_len, ptr captures(address_is_null) %hdr1, ptr captures(address_is_null) %hdr2, ptr captures(none) %out_body_buf) nounwind
-declare i32 @lml_ipv4_parse_host(ptr captures(address_is_null) %host, ptr captures(none) %out_ip_be) nounwind
+declare i32 @lml_ipv4_parse_host(ptr captures(address_is_null) %host, ptr captures(address_is_null) %out_ip_be) nounwind memory(argmem: readwrite)
+declare i32 @lml_ipv4_parse_endpoint(ptr, ptr, ptr) nounwind
 declare i32 @lml_json_arr_get_raw(ptr %arr, i32 %arr_len, i32 %target_idx, ptr captures(none) %out_ptr, ptr captures(none) %out_len) nounwind
 declare i32 @lml_json_array_len(ptr %s, i32 %len) nounwind
 declare i32 @lml_json_obj_get_raw(ptr %obj, i32 %obj_len, ptr captures(address_is_null) %key, ptr captures(none) %out_ptr, ptr captures(none) %out_len) nounwind
@@ -54,6 +55,49 @@ declare void @lml_utf8_trim_slice(ptr %s, i32 %len, ptr captures(none) %out_ptr,
 @chunk = private unnamed_addr constant [13 x i8] c"2\0D\0Aok\0D\0A0\0D\0A\0D\0A\00"
 @badurl = private unnamed_addr constant [25 x i8] c"http://127.0.0.1/\0D\0Aextra\00"
 @host = private unnamed_addr constant [10 x i8] c"localhost\00"
+@mixed_host = private constant [10 x i8] c"LocalHOST\00"
+@mixed_endpoint = private constant [13 x i8] c"LocalHOST:80\00"
+@bad_host = private constant [14 x i8] c"localhostx:80\00"
+@bad_port = private constant [12 x i8] c"LOCALHOST:0\00"
+@name_ipv4 = private constant [19 x i8] c"net/localhost_case\00"
+
+define internal void @test_localhost() nounwind {
+entry:
+  %ip = alloca i32, align 4
+  %port = alloca i32, align 4
+  store i32 0, ptr %ip
+  store i32 0, ptr %port
+  %a = call i32 @lml_ipv4_parse_host(ptr @mixed_host, ptr %ip)
+  %host_ip = load i32, ptr %ip
+  store i32 0, ptr %ip
+  %b = call i32 @lml_ipv4_parse_endpoint(ptr @mixed_endpoint, ptr %ip, ptr %port)
+  %endpoint_ip = load i32, ptr %ip
+  %endpoint_port = load i32, ptr %port
+  %loopback = icmp eq i32 %host_ip, 16777343
+  %equal = icmp eq i32 %host_ip, %endpoint_ip
+  %http = icmp eq i32 %endpoint_port, 80
+  %addr = and i1 %loopback, %equal
+  %valid = and i1 %addr, %http
+  store i32 123, ptr %ip
+  store i32 456, ptr %port
+  %c = call i32 @lml_ipv4_parse_endpoint(ptr @bad_host, ptr %ip, ptr %port)
+  %d = call i32 @lml_ipv4_parse_endpoint(ptr @bad_port, ptr %ip, ptr %port)
+  %e = call i32 @lml_ipv4_parse_host(ptr @mixed_endpoint, ptr %ip)
+  %left = load i32, ptr %ip
+  %right = load i32, ptr %port
+  %ip_ok = icmp eq i32 %left, 123
+  %port_ok = icmp eq i32 %right, 456
+  %same = and i1 %ip_ok, %port_ok
+  %cd = or i32 %c, %d
+  %bad = or i32 %cd, %e
+  %rejected = icmp eq i32 %bad, 0
+  %safe = and i1 %same, %rejected
+  %checks = and i1 %safe, %valid
+  %ab = and i32 %a, %b
+  %pass = select i1 %checks, i32 %ab, i32 0
+  call void @lml_test_record(ptr @name_ipv4, i32 %pass)
+  ret void
+}
 @name_stream = private unnamed_addr constant [24 x i8] c"streams: slice and JSON\00"
 @name_wire = private unnamed_addr constant [25 x i8] c"streams: framing and I/O\00"
 @name_socket = private unnamed_addr constant [22 x i8] c"streams: TCP loopback\00"
@@ -68,6 +112,7 @@ entry:
   %v = alloca i64, align 8
   %line_state = alloca %struct.LmlStdinReader, align 8
   %byte = alloca i8, align 1
+  call void @test_localhost()
   call void @lml_buf_init(ptr %buf)
   call void @lml_utf8_trim_slice(ptr @space, i32 7, ptr %p, ptr %n)
   %len = load i32, ptr %n, align 4
