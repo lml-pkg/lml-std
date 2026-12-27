@@ -56,10 +56,19 @@ declare i32 @lml_wstr_len(ptr)
 ; Both counts include NUL. Existing verbatim or device namespaces stay intact.
 define hidden i32 @lml_win_expand_path(ptr %wide, i32 %units, ptr %out, i32 %cap) nounwind {
 entry:
+  %count = call i32 @fs_expand_path(ptr %wide, i32 %units, ptr %out, i32 %cap, ptr null)
+  ret i32 %count
+}
+
+; Keep the driver's length-or-zero interface. File APIs additionally need
+; the failure code before any temporary buffer is released.
+define internal i32 @fs_expand_path(ptr %wide, i32 %units, ptr %out, i32 %cap, ptr captures(address_is_null) %out_err) nounwind {
+entry:
   %enough = icmp uge i32 %units, 5
   %room = icmp uge i32 %cap, 10
-  %valid = and i1 %enough, %room
-  br i1 %valid, label %prefix, label %fail
+  br i1 %enough, label %capacity, label %invalid
+capacity:
+  br i1 %room, label %prefix, label %too_long
 prefix:
   %head = load i64, ptr %wide, align 2
   %literal = load i64, ptr @win_drive_prefix, align 2
@@ -70,7 +79,7 @@ prefix:
   br i1 %as_is, label %check_copy, label %normalize
 check_copy:
   %fits = icmp ule i32 %units, %cap
-  br i1 %fits, label %copy, label %fail
+  br i1 %fits, label %copy, label %too_long
 copy:
   %len = zext i32 %units to i64
   %bytes = shl i64 %len, 1
@@ -81,10 +90,14 @@ normalize:
   %space = sub i32 %cap, 6
   %dst = getelementptr i16, ptr %out, i64 6
   %n = call i32 @GetFullPathNameW(ptr %wide, i32 %space, ptr %dst, ptr null)
+  %zero = icmp eq i32 %n, 0
+  br i1 %zero, label %os_error, label %check_size
+check_size:
   %within = icmp ult i32 %n, %space
+  br i1 %within, label %check_name, label %too_long
+check_name:
   %full = icmp uge i32 %n, 3
-  %ok = and i1 %within, %full
-  br i1 %ok, label %kind, label %fail
+  br i1 %full, label %kind, label %invalid
 kind:
   %first = load i32, ptr %dst, align 2
   %unc = icmp eq i32 %first, 6029404 ; two backslashes
@@ -98,7 +111,7 @@ drive:
   %after = getelementptr i16, ptr %dst, i64 1
   %slash = load i32, ptr %after, align 2
   %abs = icmp eq i32 %slash, 6029370 ; colon and backslash
-  br i1 %abs, label %local, label %fail
+  br i1 %abs, label %local, label %invalid
 local:
   %body = getelementptr i16, ptr %out, i64 4
   %with_nul = add i32 %n, 1
@@ -108,16 +121,27 @@ local:
   store i64 %literal, ptr %out, align 2
   %drive_units = add i32 %n, 5
   ret i32 %drive_units
+os_error:
+  %error = call i32 @GetLastError()
+  %known = icmp ne i32 %error, 0
+  br i1 %known, label %fail, label %invalid
+invalid:
+  br label %fail
+too_long:
+  br label %fail
 fail:
+  ; ERROR_INVALID_NAME or ERROR_FILENAME_EXCED_RANGE for local checks.
+  %code = phi i32 [ %error, %os_error ], [ 123, %invalid ], [ 206, %too_long ]
+  call void @fs_store_err(ptr %out_err, i32 %code)
   ret i32 0
 }
 
 ; Reserve space for the absolute path only on the uncommon long path branch.
-define internal ptr @fs_path_wide(ptr %path, i32 %len) nounwind {
+define internal ptr @fs_path_wide(ptr %path, i32 %len, ptr captures(address_is_null) %out_err) nounwind {
 entry:
   %wide = call ptr @lml_utf8_to_utf16_alloc(ptr %path, i32 %len)
   %valid = icmp ne ptr %wide, null
-  br i1 %valid, label %measure, label %done
+  br i1 %valid, label %measure, label %oom
 measure:
   %n = call i32 @lml_wstr_len(ptr %wide)
   %long = icmp uge i32 %n, 240
@@ -142,17 +166,20 @@ alloc:
   %bytes = shl i64 %words, 1
   %out = call ptr @lml_alloc(i64 %bytes)
   %ok = icmp ne ptr %out, null
-  br i1 %ok, label %convert, label %free
+  br i1 %ok, label %convert, label %oom
+oom:
+  call void @fs_store_err(ptr %out_err, i32 8) ; ERROR_NOT_ENOUGH_MEMORY
+  br label %free
 convert:
   %units = add i32 %n, 1
-  %used = call i32 @lml_win_expand_path(ptr %wide, i32 %units, ptr %out, i32 %cap)
+  %used = call i32 @fs_expand_path(ptr %wide, i32 %units, ptr %out, i32 %cap, ptr %out_err)
   %valid_out = icmp ne i32 %used, 0
   br i1 %valid_out, label %free, label %fail
 fail:
   call void @lml_free(ptr %out)
   br label %free
 free:
-  %result = phi ptr [ null, %alloc ], [ %out, %convert ], [ null, %fail ]
+  %result = phi ptr [ null, %oom ], [ %out, %convert ], [ null, %fail ]
   call void @lml_free(ptr %wide)
   ret ptr %result
 done:
@@ -192,6 +219,7 @@ entry:
     i32 183, label %eexist ; ERROR_ALREADY_EXISTS
     i32 87,  label %einval ; ERROR_INVALID_PARAMETER
     i32 109, label %epipe  ; ERROR_BROKEN_PIPE
+    i32 123, label %einval ; ERROR_INVALID_NAME
     i32 131, label %einval ; ERROR_NEGATIVE_SEEK
     i32 112, label %enospc ; ERROR_DISK_FULL
     i32 206, label %enamet ; ERROR_FILENAME_EXCED_RANGE
@@ -236,7 +264,7 @@ entry:
   %okp = icmp ne ptr %path_u8, null
   br i1 %okp, label %do_chk, label %ret0
 do_chk:
-  %pw = call ptr @fs_path_wide(ptr %path_u8, i32 -1)
+  %pw = call ptr @fs_path_wide(ptr %path_u8, i32 -1, ptr null)
   %pnull = icmp eq ptr %pw, null
   br i1 %pnull, label %ret0, label %stat
 stat:
@@ -254,7 +282,7 @@ entry:
   %okp = icmp ne ptr %path_u8, null
   br i1 %okp, label %do_chk, label %ret0
 do_chk:
-  %pw = call ptr @fs_path_wide(ptr %path_u8, i32 -1)
+  %pw = call ptr @fs_path_wide(ptr %path_u8, i32 -1, ptr null)
   %pnull = icmp eq ptr %pw, null
   br i1 %pnull, label %ret0, label %stat
 stat:
@@ -342,7 +370,7 @@ inspect:
   br i1 %at_b, label %do_mk, label %next
 do_mk:
   store i8 0, ptr %cp, align 1
-  %pw = call ptr @fs_path_wide(ptr %buf, i32 %i)
+  %pw = call ptr @fs_path_wide(ptr %buf, i32 %i, ptr null)
   %pw_ok = icmp ne ptr %pw, null
   br i1 %pw_ok, label %call_mk, label %restore_c
 call_mk:
@@ -375,7 +403,7 @@ entry:
   %okp = icmp ne ptr %path_u8, null
   br i1 %okp, label %do_del, label %ret0
 do_del:
-  %pw = call ptr @fs_path_wide(ptr %path_u8, i32 -1)
+  %pw = call ptr @fs_path_wide(ptr %path_u8, i32 -1, ptr null)
   %pnull = icmp eq ptr %pw, null
   br i1 %pnull, label %ret0, label %del
 del:
@@ -403,11 +431,11 @@ entry:
   %ok = and i1 %ok1, %ok2
   br i1 %ok, label %do_mv, label %ret0
 do_mv:
-  %sw = call ptr @fs_path_wide(ptr %src_u8, i32 -1)
+  %sw = call ptr @fs_path_wide(ptr %src_u8, i32 -1, ptr null)
   %snull = icmp eq ptr %sw, null
   br i1 %snull, label %ret0, label %mk_dw
 mk_dw:
-  %dw = call ptr @fs_path_wide(ptr %dst_u8, i32 -1)
+  %dw = call ptr @fs_path_wide(ptr %dst_u8, i32 -1, ptr null)
   %dnull = icmp eq ptr %dw, null
   br i1 %dnull, label %free_sw_fail, label %mv
 mv:
@@ -457,11 +485,10 @@ fail_inval:
 do_open:
   %has_cap = icmp sgt i32 %max_bytes, 0
   %cap = select i1 %has_cap, i32 %max_bytes, i32 67108864
-  %pw = call ptr @fs_path_wide(ptr %path_u8, i32 -1)
+  %pw = call ptr @fs_path_wide(ptr %path_u8, i32 -1, ptr %out_err)
   %pnull = icmp eq ptr %pw, null
-  br i1 %pnull, label %fail_oom_pre, label %open_h
-fail_oom_pre:
-  call void @fs_store_err(ptr %out_err, i32 8) ; ERROR_NOT_ENOUGH_MEMORY
+  br i1 %pnull, label %fail_path, label %open_h
+fail_path:
   ret i32 0
 open_h:
   %h = call ptr @CreateFileW(ptr %pw, i32 -2147483648, i32 7, ptr null, i32 3, i32 128, ptr null)
@@ -629,11 +656,10 @@ fail_inval:
   call void @fs_store_err(ptr %out_err, i32 87) ; ERROR_INVALID_PARAMETER
   ret i32 0
 prep:
-  %dw = call ptr @fs_path_wide(ptr %path_u8, i32 -1)
+  %dw = call ptr @fs_path_wide(ptr %path_u8, i32 -1, ptr %out_err)
   %dwn = icmp eq ptr %dw, null
-  br i1 %dwn, label %fail_oom_dw, label %prep_tmp
-fail_oom_dw:
-  call void @fs_store_err(ptr %out_err, i32 8)
+  br i1 %dwn, label %fail_path, label %prep_tmp
+fail_path:
   ret i32 0
 prep_tmp:
   %pid = call i32 @GetCurrentProcessId()
@@ -657,13 +683,15 @@ open_try:
   br i1 %b_ok, label %mk_tw, label %fail_oom_open
 mk_tw:
   %tmp = load ptr, ptr %tbp, align 8
-  %tw = call ptr @fs_path_wide(ptr %tmp, i32 -1)
+  %tw = call ptr @fs_path_wide(ptr %tmp, i32 -1, ptr %out_err)
   %twn = icmp eq ptr %tw, null
-  br i1 %twn, label %fail_oom_open, label %do_create
+  br i1 %twn, label %fail_tmp, label %do_create
 fail_oom_open:
+  call void @fs_store_err(ptr %out_err, i32 8)
+  br label %fail_tmp
+fail_tmp:
   call void @lml_buf_free(ptr %tbuf)
   call void @lml_free(ptr %dw)
-  call void @fs_store_err(ptr %out_err, i32 8)
   ret i32 0
 do_create:
   ; GENERIC_WRITE(0x40000000), share=0, CREATE_NEW(1),
@@ -791,30 +819,41 @@ entry:
   ret i32 %result
 }
 
+; Empty strings are valid environment values, but never directories. Only a
+; missing primary variable permits fallback, not an empty or truncated value.
+define internal i32 @fs_user_dir(ptr %primary, ptr %fallback, ptr %out, i32 %cap) nounwind {
+entry:
+  %first = call i32 @fs_env(ptr %primary, ptr %out, i32 %cap)
+  %missing = icmp eq i32 %first, -1
+  br i1 %missing, label %alternate, label %check
+alternate:
+  %second = call i32 @fs_env(ptr %fallback, ptr %out, i32 %cap)
+  br label %check
+check:
+  %rc = phi i32 [ %first, %entry ], [ %second, %alternate ]
+  %ok = icmp eq i32 %rc, 1
+  br i1 %ok, label %inspect, label %fail
+inspect:
+  %c = load i8, ptr %out, align 1
+  %nonempty = icmp ne i8 %c, 0
+  %valid = zext i1 %nonempty to i32
+  ret i32 %valid
+fail:
+  ret i32 0
+}
+
 ; API: Write the user configuration directory to cap UTF-8 bytes including NUL. Returns 1 on success, not a descriptor.
 define dso_local i32 @lml_fs_user_config_dir(ptr %out_u8, i32 %cap) nounwind {
 entry:
-  %a = call i32 @fs_env(ptr @s_fs_env_appdata, ptr %out_u8, i32 %cap)
-  %ha = icmp ne i32 %a, -1
-  br i1 %ha, label %ret_primary, label %try_up
-try_up:
-  %u = call i32 @lml_fs_get_env(ptr @s_fs_env_userprof, ptr %out_u8, i32 %cap)
-  ret i32 %u
-ret_primary:
-  ret i32 %a
+  %rc = call i32 @fs_user_dir(ptr @s_fs_env_appdata, ptr @s_fs_env_userprof, ptr %out_u8, i32 %cap)
+  ret i32 %rc
 }
 
 ; API: Write the user runtime directory to cap UTF-8 bytes including NUL. Returns 0 if unavailable or too long.
 define dso_local i32 @lml_fs_user_runtime_dir(ptr %out_u8, i32 %cap) nounwind {
 entry:
-  %a = call i32 @fs_env(ptr @s_fs_env_localapp, ptr %out_u8, i32 %cap)
-  %ha = icmp ne i32 %a, -1
-  br i1 %ha, label %ret_primary, label %try_tmp
-try_tmp:
-  %t = call i32 @lml_fs_get_env(ptr @s_fs_env_temp, ptr %out_u8, i32 %cap)
-  ret i32 %t
-ret_primary:
-  ret i32 %a
+  %rc = call i32 @fs_user_dir(ptr @s_fs_env_localapp, ptr @s_fs_env_temp, ptr %out_u8, i32 %cap)
+  ret i32 %rc
 }
 
 declare dllimport i32 @GetCurrentDirectoryW(i32, ptr)
@@ -883,6 +922,7 @@ fail:
 ; API: Use modes 0=read, 1=truncate, 2=read/write-create, 3=append. On success close the returned descriptor with `lml_fs_close`.
 define dso_local i64 @lml_fs_open(ptr %path, i32 %flags, i32 %mode) nounwind {
 entry:
+  %path_err = alloca i32, align 4
   %null_p = icmp eq ptr %path, null
   %bad_f = icmp ugt i32 %flags, 3
   %bad = or i1 %null_p, %bad_f
@@ -890,11 +930,13 @@ entry:
 bad_arg:
   ret i64 -22 ; -EINVAL
 conv_path:
-  %pw = call ptr @fs_path_wide(ptr %path, i32 -1)
+  %pw = call ptr @fs_path_wide(ptr %path, i32 -1, ptr %path_err)
   %pnull = icmp eq ptr %pw, null
-  br i1 %pnull, label %ret_oom, label %sel_flags
-ret_oom:
-  ret i64 -12 ; -ENOMEM
+  br i1 %pnull, label %path_failed, label %sel_flags
+path_failed:
+  %path_code = load i32, ptr %path_err, align 4
+  %path_errno = call i64 @win_err_to_neg_errno(i32 %path_code)
+  ret i64 %path_errno
 sel_flags:
   %is_w = icmp eq i32 %flags, 1
   %is_rw = icmp eq i32 %flags, 2
@@ -1235,6 +1277,7 @@ do_close:
 ; API: Call cb for entries; nonzero stops successfully. Links are not directories. Negative errors indicate failed enumeration.
 define dso_local i32 @lml_fs_list_dir(ptr %dir_path, ptr %cb, ptr %ctx) nounwind {
 entry:
+  %path_err = alloca i32, align 4
   %wfd = alloca [608 x i8], align 8
   %u8name = alloca [1024 x i8], align 1
   %pat = alloca %struct.LmlByteBuf, align 8
@@ -1278,12 +1321,15 @@ pat_oom:
 to_w:
   %pdp = getelementptr %struct.LmlByteBuf, ptr %pat, i64 0, i32 0
   %pstr = load ptr, ptr %pdp, align 8
-  %pw = call ptr @fs_path_wide(ptr %pstr, i32 -1)
+  %pw = call ptr @fs_path_wide(ptr %pstr, i32 -1, ptr %path_err)
   call void @lml_buf_free(ptr %pat)
   %pwn = icmp eq ptr %pw, null
-  br i1 %pwn, label %ret_oom, label %find_first
-ret_oom:
-  ret i32 -12 ; -ENOMEM
+  br i1 %pwn, label %path_failed, label %find_first
+path_failed:
+  %path_code = load i32, ptr %path_err, align 4
+  %path_errno = call i64 @win_err_to_neg_errno(i32 %path_code)
+  %path_status = trunc i64 %path_errno to i32
+  ret i32 %path_status
 find_first:
   %h = call ptr @FindFirstFileW(ptr %pw, ptr %wfd)
   %we = call i32 @GetLastError()

@@ -62,6 +62,8 @@ define dso_local void @test_std_platform_extra() nounwind {
 entry:
   call void @win_contract()
   call void @win_utf8_contract()
+  call void @win_user_dirs()
+  call void @win_path_limit()
   call void @win_socket_contract()
   call void @win_affinity_contract()
   call void @test_thread_common()
@@ -364,5 +366,192 @@ finish:
   %passed = phi i1 [ false, %entry ], [ false, %limit ], [ %ok, %check ]
   %v = zext i1 %passed to i32
   call void @lml_test_record(ptr @win_affinity_name, i32 %v)
+  ret void
+}
+
+@win_path_limit_name = private constant [39 x i8] c"win/overlong paths report ENAMETOOLONG\00"
+@verbatim_drive = private constant [7 x i8] c"\5C\5C?\5CC:\5C"
+
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg)
+declare void @llvm.memset.p0.i64(ptr, i8, i64, i1 immarg)
+declare i32 @lml_fs_read_file_append_to_buf(ptr, ptr, i32, ptr)
+declare i32 @lml_fs_write_file_atomic(ptr, ptr, i32, i32, ptr)
+declare i64 @lml_fs_open(ptr, i32, i32)
+declare i32 @lml_fs_list_dir(ptr, ptr, ptr)
+declare void @lml_buf_free(ptr)
+
+define internal i32 @unexpected_entry(ptr %name, i32 %dir, ptr %ctx) nounwind {
+entry:
+  ret i32 1
+}
+
+; The verbatim path exceeds the UTF-16 limit before any filesystem access.
+; Native error outputs must get ERROR_FILENAME_EXCED_RANGE (206), whereas
+; the descriptor and enumeration APIs use negative errno (-ENAMETOOLONG).
+define internal void @win_path_limit() nounwind {
+entry:
+  %buf = alloca {ptr, i32, i32}, align 8
+  %err = alloca i32, align 4
+  %path = call ptr @lml_alloc_zero(i64 32769)
+  %ok = icmp ne ptr %path, null
+  br i1 %ok, label %test, label %finish
+test:
+  store {ptr, i32, i32} zeroinitializer, ptr %buf, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr %path, ptr @verbatim_drive, i64 7, i1 false)
+  %tail = getelementptr i8, ptr %path, i64 7
+  call void @llvm.memset.p0.i64(ptr %tail, i8 97, i64 32761, i1 false)
+  store i32 0, ptr %err, align 4
+  %read = call i32 @lml_fs_read_file_append_to_buf(ptr %path, ptr %buf, i32 64, ptr %err)
+  %er = load i32, ptr %err, align 4
+  call void @lml_buf_free(ptr %buf)
+  store i32 0, ptr %err, align 4
+  %write = call i32 @lml_fs_write_file_atomic(ptr %path, ptr null, i32 0, i32 0, ptr %err)
+  %ew = load i32, ptr %err, align 4
+  %open = call i64 @lml_fs_open(ptr %path, i32 0, i32 0)
+  %list = call i32 @lml_fs_list_dir(ptr %path, ptr @unexpected_entry, ptr null)
+  ; Now the destination including NUL fits exactly. Only the .tmp suffix
+  ; exceeds the buffer; its error must survive freeing the destination.
+  %end = getelementptr i8, ptr %path, i64 32767
+  store i8 0, ptr %end, align 1
+  store i32 0, ptr %err, align 4
+  %tmp = call i32 @lml_fs_write_file_atomic(ptr %path, ptr null, i32 0, i32 0, ptr %err)
+  %et = load i32, ptr %err, align 4
+  %failed = or i32 %read, %write
+  %all_failed = or i32 %failed, %tmp
+  %a = icmp eq i32 %all_failed, 0
+  %b = icmp eq i32 %er, 206
+  %c = icmp eq i32 %ew, 206
+  %d = icmp eq i64 %open, -36
+  %e = icmp eq i32 %list, -36
+  %bc = and i1 %b, %c
+  %de = and i1 %d, %e
+  %codes = and i1 %bc, %de
+  %tmp_code = icmp eq i32 %et, 206
+  %errors = and i1 %codes, %tmp_code
+  %passed = and i1 %a, %errors
+  call void @lml_free(ptr %path)
+  br label %finish
+finish:
+  %pass = phi i1 [ false, %entry ], [ %passed, %test ]
+  %result = zext i1 %pass to i32
+  call void @lml_test_record(ptr @win_path_limit_name, i32 %result)
+  ret void
+}
+
+@win_dirs_name = private constant [40 x i8] c"win/empty directory and fallback values\00"
+@cfg_key = private constant [8 x i8] c"APPDATA\00"
+@cfg_alt = private constant [12 x i8] c"USERPROFILE\00"
+@run_key = private constant [13 x i8] c"LOCALAPPDATA\00"
+@run_alt = private constant [5 x i8] c"TEMP\00"
+@dir_value = private constant [4 x i16] [i16 67, i16 58, i16 92, i16 0]
+@empty_value = private constant i16 0
+
+declare dllimport i32 @GetEnvironmentVariableW(ptr, ptr, i32)
+declare dllimport i32 @GetLastError()
+declare dllimport void @SetLastError(i32)
+declare i32 @lml_fs_get_env(ptr, ptr, i32)
+declare i32 @lml_fs_user_config_dir(ptr, i32)
+declare i32 @lml_fs_user_runtime_dir(ptr, i32)
+
+; Preserve unset, empty and nonempty variables across the test. Keep the
+; snapshot in UTF-16 so restoration is independent of the API under test.
+define internal i1 @snapshot_var(ptr %key, ptr %storage, ptr %saved) nounwind {
+entry:
+  call void @SetLastError(i32 0)
+  %n = call i32 @GetEnvironmentVariableW(ptr %key, ptr %storage, i32 32768)
+  %err = call i32 @GetLastError()
+  %zero = icmp eq i32 %n, 0
+  %not_found = icmp eq i32 %err, 203
+  %absent = and i1 %zero, %not_found
+  %value = select i1 %absent, ptr null, ptr %storage
+  store ptr %value, ptr %saved, align 8
+  %fits = icmp ult i32 %n, 32768
+  %success = icmp eq i32 %err, 0
+  %valid = or i1 %success, %absent
+  %ok = select i1 %zero, i1 %valid, i1 %fits
+  ret i1 %ok
+}
+
+define internal i1 @check_user_dir(ptr %primary, ptr %alternate, ptr %query) nounwind {
+entry:
+  %out = alloca [8 x i8], align 1
+  %a = alloca ptr, align 8
+  %b = alloca ptr, align 8
+  %key = call ptr @lml_utf8_to_utf16_alloc(ptr %primary, i32 -1)
+  %alt = call ptr @lml_utf8_to_utf16_alloc(ptr %alternate, i32 -1)
+  %storage = call ptr @lml_alloc_zero(i64 131072)
+  %ka = icmp ne ptr %key, null
+  %kb = icmp ne ptr %alt, null
+  %allocated = icmp ne ptr %storage, null
+  %keys = and i1 %ka, %kb
+  %ready = and i1 %keys, %allocated
+  br i1 %ready, label %snapshot, label %done
+snapshot:
+  %other = getelementptr i16, ptr %storage, i64 32768
+  %sa = call i1 @snapshot_var(ptr %key, ptr %storage, ptr %a)
+  %sb = call i1 @snapshot_var(ptr %alt, ptr %other, ptr %b)
+  %saved = and i1 %sa, %sb
+  br i1 %saved, label %test, label %done
+test:
+  %set_alt = call i32 @SetEnvironmentVariableW(ptr %alt, ptr @dir_value)
+  %empty = call i32 @SetEnvironmentVariableW(ptr %key, ptr @empty_value)
+  %env = call i32 @lml_fs_get_env(ptr %primary, ptr %out, i32 8)
+  %first = load i8, ptr %out, align 1
+  %blank = icmp eq i8 %first, 0
+  store i8 88, ptr %out, align 1
+  %bad = call i32 %query(ptr %out, i32 8)
+  %c = load i8, ptr %out, align 1
+  %clear = icmp eq i8 %c, 0
+  %unset = call i32 @SetEnvironmentVariableW(ptr %key, ptr null)
+  %fallback = call i32 %query(ptr %out, i32 8)
+  %drive = load i32, ptr %out, align 1
+  %found = icmp eq i32 %drive, 6044227 ; "C:\" and NUL
+  %empty_alt = call i32 @SetEnvironmentVariableW(ptr %alt, ptr @empty_value)
+  %bad_alt = call i32 %query(ptr %out, i32 8)
+  %last = load i8, ptr %out, align 1
+  %cleared = icmp eq i8 %last, 0
+  %av = load ptr, ptr %a, align 8
+  %bv = load ptr, ptr %b, align 8
+  %ra = call i32 @SetEnvironmentVariableW(ptr %key, ptr %av)
+  %rb = call i32 @SetEnvironmentVariableW(ptr %alt, ptr %bv)
+  %r1 = icmp ne i32 %set_alt, 0
+  %r2 = icmp ne i32 %empty, 0
+  %r3 = icmp ne i32 %unset, 0
+  %r4 = icmp ne i32 %empty_alt, 0
+  %r5 = icmp ne i32 %rb, 0
+  %not_set = icmp eq ptr %av, null
+  %restored = icmp ne i32 %ra, 0
+  %r6 = or i1 %not_set, %restored
+  %set1 = and i1 %r1, %r2
+  %set2 = and i1 %r3, %r4
+  %set3 = and i1 %r5, %r6
+  %changed = and i1 %set1, %set2
+  %safe = and i1 %changed, %set3
+  %successes = and i32 %env, %fallback
+  %accepted = icmp eq i32 %successes, 1
+  %failures = or i32 %bad, %bad_alt
+  %rejected = icmp eq i32 %failures, 0
+  %status = and i1 %accepted, %rejected
+  %before = and i1 %blank, %clear
+  %after = and i1 %found, %cleared
+  %values = and i1 %before, %after
+  %correct = and i1 %status, %values
+  %pass = and i1 %safe, %correct
+  br label %done
+done:
+  %ok = phi i1 [ false, %entry ], [ false, %snapshot ], [ %pass, %test ]
+  call void @lml_free(ptr %key)
+  call void @lml_free(ptr %alt)
+  call void @lml_free(ptr %storage)
+  ret i1 %ok
+}
+
+define internal void @win_user_dirs() nounwind {
+entry:
+  %cfg = call i1 @check_user_dir(ptr @cfg_key, ptr @cfg_alt, ptr @lml_fs_user_config_dir)
+  %run = call i1 @check_user_dir(ptr @run_key, ptr @run_alt, ptr @lml_fs_user_runtime_dir)
+  %ok = and i1 %cfg, %run
+  %result = zext i1 %ok to i32
+  call void @lml_test_record(ptr @win_dirs_name, i32 %result)
   ret void
 }

@@ -19,6 +19,8 @@ All paths are NUL-terminated UTF-8 strings. Metadata, environment, and standard 
 ## Buffer and path behavior
 
 - Environment and user directory queries require room for the entire UTF-8 result and its terminating NUL. A short buffer returns `0` and is cleared when writable. Linux ignores empty and relative XDG directory values.
+- On Windows `lml_fs_get_env` accepts a present but empty value. User directories must be nonempty: only a missing `APPDATA` or `LOCALAPPDATA` allows fallback to `USERPROFILE` or `TEMP`, respectively. Empty or truncated directory values fail.
+- Windows path expansion errors, including errors in the temporary name of an atomic write, are reported through `out_err`. A path that exceeds the expansion buffer reports `ERROR_FILENAME_EXCED_RANGE` (206); descriptor and directory enumeration APIs return `-ENAMETOOLONG` (-36).
 - `@lml_fs_list_dir` reports symbolic links and Windows reparse points with `is_dir = 0`. A nonzero callback result stops the scan successfully. Enumeration errors return negative errno values.
 - `@lml_fs_write` returns the number of bytes already written if a later write fails. With no progress it returns a negative errno. `@lml_fs_write_file_direct_status` returns `0` only after writing the full input and closing the file successfully.
 - `@lml_fs_read_file_alloc` reads through EOF and returns a NUL-terminated allocation. Free the result using `@lml_free`, as with `@lml_path_dirname_alloc` and `@lml_path_join_alloc`.
