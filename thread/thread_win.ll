@@ -4,8 +4,8 @@
 %struct.LmlThread = type { ptr, i64, i32, i32 }
 ; 0: HANDLE, 1: tid (i64), 2: active (i32), 3: pad (i32)
 %struct.WinThreadArgs = type { ptr, ptr }
-%struct.WinFutexBucket = type { ptr, ptr, i32, [44 x i8] }
-; 0: SRWLOCK (8B, 0=INIT), 1: CONDITION_VARIABLE (8B, 0=INIT), 2: waiters (i32), 3: pad
+%struct.WinFutexBucket = type { ptr, ptr, [48 x i8] } ; SRWLOCK, head, padding
+%struct.WinWaiter = type { ptr, ptr, ptr, ptr } ; CV, address, next, link to this node
 
 declare ptr @lml_alloc(i64)
 declare void @lml_free(ptr)
@@ -15,15 +15,16 @@ declare dllimport i32 @QueryPerformanceFrequency(ptr)
 declare dllimport void @Sleep(i32)
 declare dllimport i32 @SwitchToThread()
 declare dllimport i32 @GetCurrentThreadId()
-declare dllimport i32 @GetActiveProcessorCount(i16)
-declare dllimport void @GetSystemInfo(ptr)
+declare hidden i32 @lml_win_cpu_count()
+declare dllimport ptr @CreateWaitableTimerExW(ptr, ptr, i32, i32)
+declare dllimport i32 @SetWaitableTimer(ptr, ptr, i32, ptr, ptr, i32)
 declare dllimport ptr @CreateThread(ptr, i64, ptr, ptr, i32, ptr)
 declare dllimport i32 @WaitForSingleObject(ptr, i32)
 declare dllimport i32 @CloseHandle(ptr)
 declare dllimport void @AcquireSRWLockExclusive(ptr)
 declare dllimport void @ReleaseSRWLockExclusive(ptr)
 declare dllimport i32 @SleepConditionVariableSRW(ptr, ptr, i32, i32)
-declare dllimport void @WakeAllConditionVariable(ptr)
+declare dllimport void @WakeConditionVariable(ptr)
 
 @g_qpc_freq = internal global i64 0, align 8
 @g_win_futex = internal global [64 x %struct.WinFutexBucket] zeroinitializer, align 64
@@ -75,6 +76,7 @@ entry:
 ; API: Request a relative delay in nanoseconds. Scheduling can extend the elapsed time.
 define dso_local void @lml_time_sleep_ns(i64 %ns) nounwind {
 entry:
+  %due = alloca i64, align 8
   %nonpos = icmp sle i64 %ns, 0
   br i1 %nonpos, label %done, label %prep
 prep:
@@ -89,15 +91,37 @@ wait:
   %rem = sub i64 %ns, %elapsed
   %ms64 = udiv i64 %rem, 1000000
   %has_ms = icmp ugt i64 %ms64, 0
-  br i1 %has_ms, label %do_sleep, label %do_yield
+  br i1 %has_ms, label %do_sleep, label %fraction
 do_sleep:
   %big = icmp ugt i64 %ms64, 100000
   %ms_cl = select i1 %big, i64 100000, i64 %ms64
   %ms32 = trunc i64 %ms_cl to i32
   call void @Sleep(i32 %ms32)
   br label %loop
-do_yield:
-  %yr = call i32 @SwitchToThread()
+fraction:
+  ; A high-resolution relative timer avoids busy yielding for sub-ms tails.
+  ; Older systems reject CREATE_WAITABLE_TIMER_HIGH_RESOLUTION (2).
+  %timer = call ptr @CreateWaitableTimerExW(ptr null, ptr null, i32 2, i32 1048578)
+  %exists = icmp ne ptr %timer, null
+  br i1 %exists, label %arm, label %fallback
+arm:
+  %ceil = add i64 %rem, 99
+  %ticks = udiv i64 %ceil, 100
+  %relative = sub i64 0, %ticks
+  store i64 %relative, ptr %due, align 8
+  %set = call i32 @SetWaitableTimer(ptr %timer, ptr %due, i32 0, ptr null, ptr null, i32 0)
+  %armed = icmp ne i32 %set, 0
+  br i1 %armed, label %park, label %close
+park:
+  %wr = call i32 @WaitForSingleObject(ptr %timer, i32 -1)
+  %fired = icmp eq i32 %wr, 0
+  br label %close
+close:
+  %ok = phi i1 [ false, %arm ], [ %fired, %park ]
+  %closed = call i32 @CloseHandle(ptr %timer)
+  br i1 %ok, label %loop, label %fallback
+fallback:
+  call void @Sleep(i32 1)
   br label %loop
 done:
   ret void
@@ -106,21 +130,8 @@ done:
 ; API: Return the available logical CPU count for this thread, not the number of physical cores.
 define dso_local i32 @lml_thread_affinity_cpu_count() nounwind {
 entry:
-  %si = alloca [64 x i8], align 8
-  ; ALL_PROCESSOR_GROUPS = 0xFFFF = -1
-  %n = call i32 @GetActiveProcessorCount(i16 -1)
-  %ok = icmp sgt i32 %n, 0
-  br i1 %ok, label %ret_n, label %fallback
-ret_n:
+  %n = call i32 @lml_win_cpu_count()
   ret i32 %n
-fallback:
-  store i64 0, ptr %si, align 8
-  call void @GetSystemInfo(ptr %si)
-  %np = getelementptr i8, ptr %si, i64 32
-  %nc = load i32, ptr %np, align 4
-  %pos = icmp sgt i32 %nc, 0
-  %res = select i1 %pos, i32 %nc, i32 1
-  ret i32 %res
 }
 
 ; API: Yield to the scheduler. No memory ordering or fairness guarantee.
@@ -152,20 +163,41 @@ define dso_local void @lml_futex_wait(ptr %addr, i32 %expected) nounwind {
 entry:
   %b = call ptr @win_futex_bucket(ptr %addr)
   %lock = getelementptr %struct.WinFutexBucket, ptr %b, i64 0, i32 0
-  %cv = getelementptr %struct.WinFutexBucket, ptr %b, i64 0, i32 1
-  %wp = getelementptr %struct.WinFutexBucket, ptr %b, i64 0, i32 2
+  ; Each waiter owns its CV. Registration, notification and unlinking are
+  ; serialized by the bucket lock; no wake can outlive a waiter's stack.
+  %node = alloca %struct.WinWaiter, align 8
+  %head = getelementptr %struct.WinFutexBucket, ptr %b, i64 0, i32 1
+  %key = getelementptr %struct.WinWaiter, ptr %node, i64 0, i32 1
+  %next = getelementptr %struct.WinWaiter, ptr %node, i64 0, i32 2
+  %link = getelementptr %struct.WinWaiter, ptr %node, i64 0, i32 3
   call void @AcquireSRWLockExclusive(ptr %lock)
   %cur = load atomic i32, ptr %addr acquire, align 4
   %match = icmp eq i32 %cur, %expected
-  br i1 %match, label %sleep, label %unlock
+  br i1 %match, label %insert, label %unlock
+insert:
+  %old = load ptr, ptr %head, align 8
+  store ptr null, ptr %node, align 8
+  store ptr %addr, ptr %key, align 8
+  store ptr %old, ptr %next, align 8
+  store ptr %head, ptr %link, align 8
+  store ptr %node, ptr %head, align 8
+  %any = icmp ne ptr %old, null
+  br i1 %any, label %relink, label %sleep
+relink:
+  %prev = getelementptr %struct.WinWaiter, ptr %old, i64 0, i32 3
+  store ptr %next, ptr %prev, align 8
+  br label %sleep
 sleep:
-  %w0 = load i32, ptr %wp, align 4
-  %w1 = add i32 %w0, 1
-  store i32 %w1, ptr %wp, align 4
-  %sr = call i32 @SleepConditionVariableSRW(ptr %cv, ptr %lock, i32 -1, i32 0)
-  %w2 = load i32, ptr %wp, align 4
-  %w3 = sub i32 %w2, 1
-  store i32 %w3, ptr %wp, align 4
+  %sr = call i32 @SleepConditionVariableSRW(ptr %node, ptr %lock, i32 -1, i32 0)
+  ; Spurious wakes and OS errors also remove this entry; callers recheck.
+  %dest = load ptr, ptr %link, align 8
+  %after = load ptr, ptr %next, align 8
+  store ptr %after, ptr %dest, align 8
+  %more = icmp ne ptr %after, null
+  br i1 %more, label %repair, label %unlock
+repair:
+  %back = getelementptr %struct.WinWaiter, ptr %after, i64 0, i32 3
+  store ptr %dest, ptr %back, align 8
   br label %unlock
 unlock:
   call void @ReleaseSRWLockExclusive(ptr %lock)
@@ -175,17 +207,38 @@ unlock:
 ; API: Wake up to count waiters on an aligned futex word. Publish the condition separately with atomic ordering.
 define dso_local void @lml_futex_wake(ptr %addr, i32 %count) nounwind {
 entry:
-  %b = call ptr @win_futex_bucket(ptr %addr)
-  %lock = getelementptr %struct.WinFutexBucket, ptr %b, i64 0, i32 0
-  %cv = getelementptr %struct.WinFutexBucket, ptr %b, i64 0, i32 1
-  %wp = getelementptr %struct.WinFutexBucket, ptr %b, i64 0, i32 2
+  %positive = icmp sgt i32 %count, 0
+  br i1 %positive, label %begin, label %done
+begin:
+  %lock = call ptr @win_futex_bucket(ptr %addr)
+  %head = getelementptr %struct.WinFutexBucket, ptr %lock, i64 0, i32 1
   call void @AcquireSRWLockExclusive(ptr %lock)
-  %w = load i32, ptr %wp, align 4
-  call void @ReleaseSRWLockExclusive(ptr %lock)
-  %any = icmp sgt i32 %w, 0
-  br i1 %any, label %wake, label %done
+  %first = load ptr, ptr %head, align 8
+  br label %scan
+scan:
+  %node = phi ptr [ %first, %begin ], [ %next, %advance ]
+  %left = phi i32 [ %count, %begin ], [ %rem, %advance ]
+  %end = icmp eq ptr %node, null
+  br i1 %end, label %unlock, label %compare
+compare:
+  %key = getelementptr %struct.WinWaiter, ptr %node, i64 0, i32 1
+  %waiting = load ptr, ptr %key, align 8
+  %match = icmp eq ptr %waiting, %addr
+  br i1 %match, label %wake, label %advance
 wake:
-  call void @WakeAllConditionVariable(ptr %cv)
+  ; Do not count this waiter again before it has reacquired the lock.
+  store ptr null, ptr %key, align 8
+  call void @WakeConditionVariable(ptr %node)
+  %dec = sub i32 %left, 1
+  %last = icmp eq i32 %dec, 0
+  br i1 %last, label %unlock, label %advance
+advance:
+  %rem = phi i32 [ %dec, %wake ], [ %left, %compare ]
+  %np = getelementptr %struct.WinWaiter, ptr %node, i64 0, i32 2
+  %next = load ptr, ptr %np, align 8
+  br label %scan
+unlock:
+  call void @ReleaseSRWLockExclusive(ptr %lock)
   br label %done
 done:
   ret void
@@ -225,7 +278,7 @@ check_stack:
   %too_big = icmp ugt i64 %req, 268435456
   br i1 %too_big, label %fail, label %alloc_args
 alloc_args:
-  %pair = call ptr @lml_alloc(i64 16)
+  %pair = call ptr @lml_alloc(i64 ptrtoint (ptr getelementptr (%struct.WinThreadArgs, ptr null, i64 1) to i64))
   %pair_null = icmp eq ptr %pair, null
   br i1 %pair_null, label %fail, label %do_create
 do_create:

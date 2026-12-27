@@ -24,7 +24,7 @@ done:
   ret i64 %i
 }
 
-define internal i1 @path_separator(i8 %c) nounwind memory(none) {
+define hidden i1 @lml_fs_path_separator(i8 %c) nounwind memory(none) {
 entry:
   %slash = icmp eq i8 %c, 47
   %back = icmp eq i8 %c, 92
@@ -72,7 +72,7 @@ scan:
   %at = getelementptr i8, ptr %p, i64 %i
   %c = load i8, ptr %at, align 1
   %nul = icmp eq i8 %c, 0
-  %sep = call i1 @path_separator(i8 %c)
+  %sep = call i1 @lml_fs_path_separator(i8 %c)
   %done = or i1 %nul, %sep
   %next = add i64 %i, 1
   br i1 %done, label %end, label %scan
@@ -82,7 +82,7 @@ end:
 
 ; Minimum prefix preserved by dirname, including a drive's root separator
 ; or the full server/share pair for UNC and extended UNC paths.
-define internal i64 @path_root(ptr captures(none) %p, i64 %len) #0 {
+define hidden i64 @lml_fs_path_root(ptr captures(none) %p, i64 %len) #0 {
 entry:
   %ext = call i1 @path_extended(ptr %p, i64 %len)
   %base = select i1 %ext, i64 4, i64 0
@@ -94,7 +94,7 @@ drive_root:
   %after = add i64 %base, 2
   %third = getelementptr i8, ptr %p, i64 %after
   %c = load i8, ptr %third, align 1
-  %rooted = call i1 @path_separator(i8 %c)
+  %rooted = call i1 @lml_fs_path_separator(i8 %c)
   %extra = zext i1 %rooted to i64
   %size = add i64 %after, %extra
   ret i64 %size
@@ -110,7 +110,7 @@ check_unc:
   br i1 %unc, label %server, label %plain
 simple:
   %first = load i8, ptr %p, align 1
-  %abs = call i1 @path_separator(i8 %first)
+  %abs = call i1 @lml_fs_path_separator(i8 %first)
   br i1 %abs, label %second, label %plain
 second:
   %sp = getelementptr i8, ptr %p, i64 1
@@ -142,7 +142,7 @@ entry:
   %empty = icmp eq i64 %l, 0
   br i1 %empty, label %ret_dot, label %root
 root:
-  %prefix = call i64 @path_root(ptr %path, i64 %l)
+  %prefix = call i64 @lml_fs_path_root(ptr %path, i64 %l)
   br label %scan
 scan:
   %i = phi i64 [ %l, %root ], [ %im1, %scan_step ]
@@ -155,7 +155,7 @@ scan_step:
   %im1 = sub nuw i64 %i, 1
   %cp = getelementptr i8, ptr %path, i64 %im1
   %ch = load i8, ptr %cp, align 1
-  %sep = call i1 @path_separator(i8 %ch)
+  %sep = call i1 @lml_fs_path_separator(i8 %ch)
   br i1 %sep, label %use_len, label %scan
 use_len:
   %dlen = phi i64 [ %prefix, %no_parent ], [ %im1, %scan_step ]
@@ -191,7 +191,7 @@ chk_abs:
   %dl = call i64 @path_strlen64(ptr %dir)
   %empty = icmp eq i64 %dl, 0
   %c0 = load i8, ptr %rel, align 1
-  %abs = call i1 @path_separator(i8 %c0)
+  %abs = call i1 @lml_fs_path_separator(i8 %c0)
   %replace = or i1 %empty, %abs
   br i1 %replace, label %ret_rel, label %check_drive
 check_drive:
@@ -206,7 +206,7 @@ check_drive:
 drive_rel:
   %tail = getelementptr i8, ptr %rel, i64 2
   %third = load i8, ptr %tail, align 1
-  %rooted = call i1 @path_separator(i8 %third)
+  %rooted = call i1 @lml_fs_path_separator(i8 %third)
   %different = icmp ne i8 %drive, %other
   %foreign = and i1 %has_drive, %different
   %reset = or i1 %rooted, %foreign
@@ -223,7 +223,7 @@ join:
   %last_i = sub nuw i64 %dl, 1
   %last_p = getelementptr i8, ptr %dir, i64 %last_i
   %last_c = load i8, ptr %last_p, align 1
-  %ends_sep = call i1 @path_separator(i8 %last_c)
+  %ends_sep = call i1 @lml_fs_path_separator(i8 %last_c)
   %has_sep = or i1 %ends_sep, %bare_drive
   %sep_n = select i1 %has_sep, i64 0, i64 1
   %tot0 = add nuw i64 %dl, %sep_n
@@ -287,7 +287,7 @@ trim_chk:
   %e64 = zext i32 %em1 to i64
   %ep = getelementptr i8, ptr %path, i64 %e64
   %ec = load i8, ptr %ep, align 1
-  %esep = call i1 @path_separator(i8 %ec)
+  %esep = call i1 @lml_fs_path_separator(i8 %ec)
   br i1 %esep, label %trim_loop, label %scan
 all_sep:
   %has2 = icmp sge i32 %cap, 2
@@ -307,7 +307,7 @@ chk:
   %i64 = zext i32 %im1 to i64
   %cp = getelementptr i8, ptr %path, i64 %i64
   %c = load i8, ptr %cp, align 1
-  %sep = call i1 @path_separator(i8 %c)
+  %sep = call i1 @lml_fs_path_separator(i8 %c)
   br i1 %sep, label %copy_from, label %scan
 copy_from:
   %start = phi i32 [ 0, %scan ], [ %i, %chk ]

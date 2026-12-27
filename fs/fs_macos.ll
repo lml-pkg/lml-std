@@ -654,7 +654,7 @@ entry:
 declare ptr @getcwd(ptr, i64)
 
 ; Return UTF-8 byte count excluding NUL; clear writable output on failure.
-; API: Copy the current working directory into caller storage including NUL. Check for 1 before reading it.
+; API: Copy the current working directory including NUL. Return the UTF-8 byte length excluding NUL, or 0 on failure.
 define dso_local i32 @lml_fs_get_cwd(ptr %out_u8, i32 %cap) nounwind {
 entry:
   %present = icmp ne ptr %out_u8, null

@@ -37,7 +37,7 @@ Accept one peer. Return an owned descriptor, -1 if not ready or -2 on failure.
 
 - [Implementation](../../net/server_linux.ll#L102): linux-aarch64, linux-x86_64
 - [Implementation](../../net/server_macos.ll#L113): macos-aarch64
-- [Implementation](../../net/server_win.ll#L152): windows-aarch64, windows-x86_64
+- [Implementation](../../net/server_win.ll#L109): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_streams.ll#L186)
 
 ## lml_tcp_close
@@ -50,7 +50,7 @@ Release the socket once; return 0 or negative errno. Do not retry with a possibl
 
 - [Implementation](../../net/tcp_linux.ll#L16): linux-aarch64, linux-x86_64
 - [Implementation](../../net/tcp_macos.ll#L16): macos-aarch64
-- [Implementation](../../net/tcp_win.ll#L56): windows-aarch64, windows-x86_64
+- [Implementation](../../net/tcp_win.ll#L73): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_netmath_regress.ll#L1652)
 
 ## lml_tcp_connect_host
@@ -63,7 +63,7 @@ Connect to localhost or dotted IPv4. The timeout hint is in milliseconds. Return
 
 - [Implementation](../../net/server_linux.ll#L136): linux-aarch64, linux-x86_64
 - [Implementation](../../net/server_macos.ll#L163): macos-aarch64
-- [Implementation](../../net/server_win.ll#L193): windows-aarch64, windows-x86_64
+- [Implementation](../../net/server_win.ll#L154): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_streams.ll#L184)
 
 ## lml_tcp_connect_ipv4
@@ -76,7 +76,7 @@ Connect to a network-order IPv4 address and host-order port. Timeout is per oper
 
 - [Implementation](../../net/tcp_linux.ll#L23): linux-aarch64, linux-x86_64
 - [Implementation](../../net/tcp_macos.ll#L25): macos-aarch64
-- [Implementation](../../net/tcp_win.ll#L64): windows-aarch64, windows-x86_64
+- [Implementation](../../net/tcp_win.ll#L81): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_macos.ll#L102)
 
 ## lml_tcp_listen_loopback
@@ -89,7 +89,7 @@ Open a nonblocking IPv4 loopback listener. Port zero selects an ephemeral port. 
 
 - [Implementation](../../net/server_linux.ll#L23): linux-aarch64, linux-x86_64
 - [Implementation](../../net/server_macos.ll#L24): macos-aarch64
-- [Implementation](../../net/server_win.ll#L67): windows-aarch64, windows-x86_64
+- [Implementation](../../net/server_win.ll#L31): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_streams.ll#L182)
 
 ## lml_tcp_recv
@@ -102,7 +102,7 @@ Read up to cap bytes. Zero timeout polls. Return count, 0 on EOF, -1 on timeout 
 
 - [Implementation](../../net/server_linux.ll#L175): linux-aarch64, linux-x86_64
 - [Implementation](../../net/server_macos.ll#L202): macos-aarch64
-- [Implementation](../../net/server_win.ll#L233): windows-aarch64, windows-x86_64
+- [Implementation](../../net/server_win.ll#L172): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_streams.ll#L188)
 
 ## lml_tcp_send_all
@@ -115,7 +115,7 @@ Return 1 after sending all bytes, 0 on failure even after partial progress. Sock
 
 - [Implementation](../../net/tcp_linux.ll#L85): linux-aarch64, linux-x86_64
 - [Implementation](../../net/tcp_macos.ll#L90): macos-aarch64
-- [Implementation](../../net/tcp_win.ll#L117): windows-aarch64, windows-x86_64
+- [Implementation](../../net/tcp_win.ll#L189): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_macos.ll#L103)
 
 ## lml_tcp_send_timeout
@@ -128,5 +128,5 @@ Send all bytes with a millisecond timeout (default 50). Return 1 on success; fai
 
 - [Implementation](../../net/server_linux.ll#L272): linux-aarch64, linux-x86_64
 - [Implementation](../../net/server_macos.ll#L303): macos-aarch64
-- [Implementation](../../net/server_win.ll#L323): windows-aarch64, windows-x86_64
+- [Implementation](../../net/server_win.ll#L247): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_streams.ll#L185)

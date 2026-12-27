@@ -7,6 +7,8 @@ declare dllimport i32 @GetFullPathNameW(ptr, i32, ptr, ptr)
 declare dllimport i32 @MultiByteToWideChar(i32, i32, ptr, i32, ptr, i32)
 declare dllimport i32 @WideCharToMultiByte(i32, i32, ptr, i32, ptr, i32, ptr, ptr)
 
+declare hidden i64 @lml_fs_path_root(ptr captures(none), i64) nounwind memory(argmem: read)
+
 @s_bs = private constant [2 x i8] c"\5C\00"
 
 ; API: Rewrite separators in writable UTF-8 storage according to the target OS, not the filesystem contents.
@@ -30,20 +32,12 @@ next:
   br label %loop
 trim:
   %len = trunc i64 %i to i32
-  ; Preserve drive root "X:\" (min_k = 3) only when len >= 2 and p[1] == ':'
-  %has2 = icmp sge i32 %len, 2
-  br i1 %has2, label %chk_drv, label %set_min1
-chk_drv:
-  %p1 = getelementptr i8, ptr %p, i64 1
-  %c1 = load i8, ptr %p1, align 1
-  %is_drv = icmp eq i8 %c1, 58 ; ':'
-  %min_d = select i1 %is_drv, i32 3, i32 1
-  br label %tloop
-set_min1:
+  ; Use the same root boundary as dirname, including extended drive paths.
+  %root = call i64 @lml_fs_path_root(ptr %p, i64 %i)
+  %min_k = trunc i64 %root to i32
   br label %tloop
 tloop:
-  %min_k = phi i32 [ %min_d, %chk_drv ], [ 1, %set_min1 ], [ %min_k, %tchop ]
-  %k = phi i32 [ %len, %chk_drv ], [ %len, %set_min1 ], [ %km1, %tchop ]
+  %k = phi i32 [ %len, %trim ], [ %km1, %tchop ]
   %gt_m = icmp sgt i32 %k, %min_k
   br i1 %gt_m, label %tchk, label %done
 tchk:
@@ -60,13 +54,7 @@ done:
   ret void
 }
 
-define internal i1 @win_sep(i8 %c) nounwind memory(none) {
-entry:
-  %a = icmp eq i8 %c, 47
-  %b = icmp eq i8 %c, 92
-  %r = or i1 %a, %b
-  ret i1 %r
-}
+declare hidden i1 @lml_fs_path_separator(i8) nounwind memory(none)
 
 ; API: Return 1 for an absolute path under the target's lexical rules, 0 otherwise. Does not check existence.
 define dso_local i32 @lml_path_is_absolute(ptr captures(none) %p) nounwind memory(argmem: read) {
@@ -85,13 +73,13 @@ drive:
   %letter = sub i8 %lc, 97
   %alpha = icmp ult i8 %letter, 26
   %c2 = load i8, ptr %p2
-  %root = call i1 @win_sep(i8 %c2)
+  %root = call i1 @lml_fs_path_separator(i8 %c2)
   %full = and i1 %alpha, %root
   %r = zext i1 %full to i32
   ret i32 %r
 unc:
-  %a = call i1 @win_sep(i8 %c)
-  %b = call i1 @win_sep(i8 %c1)
+  %a = call i1 @lml_fs_path_separator(i8 %c)
+  %b = call i1 @lml_fs_path_separator(i8 %c1)
   %pair = and i1 %a, %b
   br i1 %pair, label %server, label %no
 server:
@@ -100,14 +88,14 @@ server:
   %end = icmp eq i8 %ch, 0
   br i1 %end, label %no, label %check_sep
 check_sep:
-  %sep = call i1 @win_sep(i8 %ch)
+  %sep = call i1 @lml_fs_path_separator(i8 %ch)
   %next = getelementptr i8, ptr %q, i64 1
   br i1 %sep, label %share, label %server
 share:
   %nonempty = icmp ne ptr %q, %p2
   %first = load i8, ptr %next
   %blank = icmp eq i8 %first, 0
-  %slash = call i1 @win_sep(i8 %first)
+  %slash = call i1 @lml_fs_path_separator(i8 %first)
   %bad = or i1 %blank, %slash
   %valid = select i1 %bad, i1 false, i1 %nonempty
   %res = zext i1 %valid to i32

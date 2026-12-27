@@ -4,12 +4,17 @@
 %struct.WinFdSet = type { i32, i32, [64 x i64] }
 %struct.WinTimeVal = type { i32, i32 }
 
-declare void @lml_cpu_relax()
-declare i64 @lml_tcp_connect_ipv4(i32, i32, i32)
+declare hidden i64 @lml_win_open_tcp()
+declare hidden i64 @lml_win_connect(i32, i32, i32, i1)
 declare i64 @lml_time_monotonic_ns()
-declare void @lml_time_sleep_ns(i64)
-declare dllimport i32 @WSAStartup(i16, ptr)
-declare dllimport i64 @socket(i32, i32, i32)
+declare dllimport i32 @SetHandleInformation(ptr, i32, i32)
+declare dllimport ptr @CreateEventW(ptr, i32, i32, ptr)
+declare dllimport i32 @WaitForSingleObject(ptr, i32)
+declare dllimport i32 @ResetEvent(ptr)
+declare dllimport i32 @CancelIoEx(ptr, ptr)
+declare dllimport i32 @CloseHandle(ptr)
+declare dllimport i32 @WSASend(i64, ptr, i32, ptr, i32, ptr, ptr)
+declare dllimport i32 @WSAGetOverlappedResult(i64, ptr, ptr, i32, ptr)
 declare dllimport i32 @bind(i64, ptr, i32)
 declare dllimport i32 @listen(i64, i32)
 declare dllimport i64 @accept(i64, ptr, ptr)
@@ -17,51 +22,10 @@ declare dllimport i32 @getsockname(i64, ptr, ptr)
 declare dllimport i32 @setsockopt(i64, i32, i32, ptr, i32)
 declare dllimport i32 @ioctlsocket(i64, i32, ptr)
 declare dllimport i32 @recv(i64, ptr, i32, i32)
-declare dllimport i32 @send(i64, ptr, i32, i32)
 declare dllimport i32 @select(i32, ptr, ptr, ptr, ptr)
 declare dllimport i32 @WSAGetLastError()
 declare dllimport i32 @closesocket(i64)
 declare i32 @lml_ipv4_parse_host(ptr captures(address_is_null) %host, ptr captures(none) %out_ip_be) nounwind
-
-@g_lml_wsa_state = internal global i32 0, align 4 ; 0=uninit, 1=initing, 2=ready, 3=failed
-
-define internal i32 @lml_win_wsa_ensure() nounwind {
-entry:
-  %wsa = alloca [512 x i8], align 8
-  %st = load atomic i32, ptr @g_lml_wsa_state acquire, align 4
-  %ready = icmp eq i32 %st, 2
-  br i1 %ready, label %ok, label %chk_fail
-chk_fail:
-  %failed = icmp eq i32 %st, 3
-  br i1 %failed, label %fail, label %try_init
-try_init:
-  %res = cmpxchg ptr @g_lml_wsa_state, i32 0, i32 1 acq_rel acquire, align 4
-  %won = extractvalue { i32, i1 } %res, 1
-  br i1 %won, label %do_init, label %spin
-do_init:
-  ; MAKEWORD(2, 2) = 0x0202 = 514
-  %rc = call i32 @WSAStartup(i16 514, ptr %wsa)
-  %is_ok = icmp eq i32 %rc, 0
-  br i1 %is_ok, label %mark_ok, label %mark_fail
-mark_ok:
-  store atomic i32 2, ptr @g_lml_wsa_state release, align 4
-  br label %ok
-mark_fail:
-  store atomic i32 3, ptr @g_lml_wsa_state release, align 4
-  br label %fail
-spin:
-  call void @lml_cpu_relax()
-  %s2 = load atomic i32, ptr @g_lml_wsa_state acquire, align 4
-  %r2 = icmp eq i32 %s2, 2
-  br i1 %r2, label %ok, label %spin_chk
-spin_chk:
-  %f2 = icmp eq i32 %s2, 3
-  br i1 %f2, label %fail, label %spin
-ok:
-  ret i32 1
-fail:
-  ret i32 0
-}
 
 ; API: Open a nonblocking IPv4 loopback listener. Port zero selects an ephemeral port. Return descriptor or -1; close once with lml_tcp_close.
 define dso_local i64 @lml_tcp_listen_loopback(i32 %port, ptr captures(address_is_null) %out_bound_port) nounwind {
@@ -73,16 +37,9 @@ entry:
   %p_ge0 = icmp sge i32 %port, 0
   %p_le = icmp sle i32 %port, 65535
   %p_ok = and i1 %p_ge0, %p_le
-  br i1 %p_ok, label %init_wsa, label %fail
-
-init_wsa:
-  %wr = call i32 @lml_win_wsa_ensure()
-  %wok = icmp ne i32 %wr, 0
-  br i1 %wok, label %open_sock, label %fail
-
+  br i1 %p_ok, label %open_sock, label %fail
 open_sock:
-  ; AF_INET=2, SOCK_STREAM=1, IPPROTO_TCP=6
-  %fd = call i64 @socket(i32 2, i32 1, i32 6)
+  %fd = call i64 @lml_win_open_tcp()
   %bad_fd = icmp eq i64 %fd, -1
   br i1 %bad_fd, label %fail, label %set_opts
 
@@ -172,7 +129,11 @@ set_opts:
   store i32 1, ptr %one, align 4
   %ir = call i32 @ioctlsocket(i64 %cfd, i32 -2147195266, ptr %one)
   %ir_ok = icmp eq i32 %ir, 0
-  br i1 %ir_ok, label %set_nd, label %close_err
+  %handle = inttoptr i64 %cfd to ptr
+  %inherit = call i32 @SetHandleInformation(ptr %handle, i32 1, i32 0)
+  %safe = icmp ne i32 %inherit, 0
+  %ok = and i1 %ir_ok, %safe
+  br i1 %ok, label %set_nd, label %close_err
 
 set_nd:
   store i32 1, ptr %one, align 4
@@ -193,38 +154,16 @@ err_other:
 define dso_local i64 @lml_tcp_connect_host(ptr captures(address_is_null) %host, i32 %port, i32 %timeout_ms) nounwind {
 entry:
   %ip_be = alloca i32, align 4
-  %one = alloca i32, align 4
-  %p_ge1 = icmp sge i32 %port, 1
-  %p_le = icmp sle i32 %port, 65535
-  %p_ok = and i1 %p_ge1, %p_le
-  br i1 %p_ok, label %parse, label %fail
-
-parse:
   %ok = call i32 @lml_ipv4_parse_host(ptr %host, ptr %ip_be)
   %parsed = icmp ne i32 %ok, 0
   br i1 %parsed, label %do_conn, label %fail
 
 do_conn:
-  %nonpos = icmp sle i32 %timeout_ms, 0
-  %big = icmp sgt i32 %timeout_ms, 2000000000
-  %t_cl = select i1 %big, i32 2000000000, i32 %timeout_ms
-  %t_up = add i32 %t_cl, 999
-  %t_div = sdiv i32 %t_up, 1000
-  %t_pos = icmp sgt i32 %t_div, 0
-  %t_sec0 = select i1 %t_pos, i32 %t_div, i32 1
-  %t_sec = select i1 %nonpos, i32 1, i32 %t_sec0
+  %positive = icmp sgt i32 %timeout_ms, 0
+  %ms = select i1 %positive, i32 %timeout_ms, i32 1000
   %ip = load i32, ptr %ip_be, align 4
-  %fd = call i64 @lml_tcp_connect_ipv4(i32 %ip, i32 %port, i32 %t_sec)
-  %bad = icmp eq i64 %fd, -1
-  br i1 %bad, label %fail, label %set_opts
-
-set_opts:
-  store i32 1, ptr %one, align 4
-  %nd = call i32 @setsockopt(i64 %fd, i32 6, i32 1, ptr %one, i32 4)
-  store i32 1, ptr %one, align 4
-  %ir = call i32 @ioctlsocket(i64 %fd, i32 -2147195266, ptr %one)
+  %fd = call i64 @lml_win_connect(i32 %ip, i32 %port, i32 %ms, i1 false)
   ret i64 %fd
-
 fail:
   ret i64 -1
 }
@@ -237,29 +176,14 @@ entry:
   %bad_fd = icmp eq i64 %fd, -1
   %bad_cap = icmp sle i32 %cap, 0
   %bad = or i1 %bad_fd, %bad_cap
-  br i1 %bad, label %ret_err, label %chk_mode
-
-chk_mode:
-  %nonblock = icmp sle i32 %timeout_ms, 0
-  br i1 %nonblock, label %nb_loop, label %timed_prep
-
-nb_loop:
-  %rn = call i32 @recv(i64 %fd, ptr %buf, i32 %cap, i32 0)
-  %rn_ge0 = icmp sge i32 %rn, 0
-  br i1 %rn_ge0, label %nb_ok, label %nb_err
-nb_ok:
-  ret i32 %rn
-nb_err:
-  %e0 = call i32 @WSAGetLastError()
-  %e0_intr = icmp eq i32 %e0, 10004
-  br i1 %e0_intr, label %nb_loop, label %nb_chk_wb
-nb_chk_wb:
-  %e0_wb = icmp eq i32 %e0, 10035
-  br i1 %e0_wb, label %ret_wb, label %ret_err
+  br i1 %bad, label %ret_err, label %timed_prep
 
 timed_prep:
+  ; Poll even a blocking socket via a zero timeval, never a bare recv.
   %now0 = call i64 @lml_time_monotonic_ns()
-  %tms64 = zext i32 %timeout_ms to i64
+  %positive = icmp sgt i32 %timeout_ms, 0
+  %ms = select i1 %positive, i32 %timeout_ms, i32 0
+  %tms64 = zext i32 %ms to i64
   %t_ns = mul i64 %tms64, 1000000
   %deadline = add i64 %now0, %t_ns
   %fd_cnt_p = getelementptr %struct.WinFdSet, ptr %rfds, i64 0, i32 0
@@ -302,7 +226,7 @@ t_ok:
 t_err:
   %te = call i32 @WSAGetLastError()
   %te_intr = icmp eq i32 %te, 10004
-  br i1 %te_intr, label %do_recv, label %t_chk_wb
+  br i1 %te_intr, label %sel_retry, label %t_chk_wb
 t_chk_wb:
   %te_wb = icmp eq i32 %te, 10035
   br i1 %te_wb, label %sel_retry, label %ret_err
@@ -322,6 +246,10 @@ ret_err:
 ; API: Send all bytes with a millisecond timeout (default 50). Return 1 on success; failure can follow a partial write.
 define dso_local i32 @lml_tcp_send_timeout(i64 %fd, ptr captures(none) %buf, i32 %len, i32 %timeout_ms) nounwind {
 entry:
+  %ov = alloca [4 x i64], align 8 ; OVERLAPPED: 2 pointer-sized fields, offset, hEvent
+  %wbuf = alloca { i32, ptr }, align 8
+  %sent = alloca i32, align 4
+  %flags = alloca i32, align 4
   %is_zero = icmp eq i32 %len, 0
   br i1 %is_zero, label %ret1, label %chk_args
 
@@ -338,52 +266,75 @@ prep:
   %ms64 = zext i32 %eff_ms to i64
   %dur_ns = mul i64 %ms64, 1000000
   %deadline = add i64 %now0, %dur_ns
-  br label %loop
-
+  ; An overlapped operation does not change FIONBIO or SO_SNDTIMEO on a
+  ; shared socket. Wait only for this operation, with one transfer deadline.
+  %event = call ptr @CreateEventW(ptr null, i32 1, i32 0, ptr null)
+  %valid = icmp ne ptr %event, null
+  %hp = getelementptr i64, ptr %ov, i64 3
+  %data = getelementptr { i32, ptr }, ptr %wbuf, i64 0, i32 1
+  br i1 %valid, label %loop, label %ret0
 loop:
-  %off = phi i32 [ 0, %prep ], [ %off_n, %adv ], [ %off, %retry_imm ], [ %off, %retry_sleep ]
-  %done = icmp sge i32 %off, %len
-  br i1 %done, label %ret1, label %step
-
-step:
-  %off64 = zext i32 %off to i64
-  %p = getelementptr i8, ptr %buf, i64 %off64
+  %off = phi i32 [ 0, %prep ], [ %next, %reset ]
+  %now = call i64 @lml_time_monotonic_ns()
+  %expired = icmp sge i64 %now, %deadline
+  br i1 %expired, label %failed, label %issue
+issue:
+  %p = getelementptr i8, ptr %buf, i32 %off
   %rem = sub i32 %len, %off
-  %big = icmp sgt i32 %rem, 1048576
+  %big = icmp ugt i32 %rem, 1048576
   %chunk = select i1 %big, i32 1048576, i32 %rem
-  %n = call i32 @send(i64 %fd, ptr %p, i32 %chunk, i32 0)
-  %pos = icmp sgt i32 %n, 0
-  br i1 %pos, label %adv, label %chk_err
-
-adv:
-  %off_n = add i32 %off, %n
-  br label %loop
-
-chk_err:
-  %is_z = icmp eq i32 %n, 0
-  br i1 %is_z, label %ret0, label %get_err
-
-get_err:
-  %err = call i32 @WSAGetLastError()
-  %is_intr = icmp eq i32 %err, 10004
-  br i1 %is_intr, label %retry_imm, label %chk_wb
-
-retry_imm:
-  br label %loop
-
-chk_wb:
-  %is_wb = icmp eq i32 %err, 10035
-  br i1 %is_wb, label %chk_deadline, label %ret0
-
-chk_deadline:
-  %now1 = call i64 @lml_time_monotonic_ns()
-  %expired = icmp sge i64 %now1, %deadline
-  br i1 %expired, label %ret0, label %retry_sleep
-
-retry_sleep:
-  call void @lml_time_sleep_ns(i64 1000000)
-  br label %loop
-
+  store [4 x i64] zeroinitializer, ptr %ov, align 8
+  store ptr %event, ptr %hp, align 8
+  store i32 %chunk, ptr %wbuf, align 8
+  store ptr %p, ptr %data, align 8
+  %rc = call i32 @WSASend(i64 %fd, ptr %wbuf, i32 1, ptr null, i32 0, ptr %ov, ptr null)
+  %sync = icmp eq i32 %rc, 0
+  br i1 %sync, label %result, label %check
+check:
+  %e = call i32 @WSAGetLastError()
+  %pending = icmp eq i32 %e, 997 ; WSA_IO_PENDING
+  br i1 %pending, label %wait, label %failed
+wait:
+  %current = call i64 @lml_time_monotonic_ns()
+  %left = sub i64 %deadline, %current
+  %positive = icmp sgt i64 %left, 0
+  %ns = select i1 %positive, i64 %left, i64 0
+  %ceil = add i64 %ns, 999999
+  %wait64 = udiv i64 %ceil, 1000000
+  %ms = trunc i64 %wait64 to i32
+  %wr = call i32 @WaitForSingleObject(ptr %event, i32 %ms)
+  %ready = icmp eq i32 %wr, 0
+  br i1 %ready, label %result, label %cancel
+cancel:
+  ; CancelIoEx may race a completion. Drain before releasing the caller's
+  ; buffer, stack OVERLAPPED or event, even if cancellation lost the race.
+  %handle = inttoptr i64 %fd to ptr
+  %cancelled = call i32 @CancelIoEx(ptr %handle, ptr %ov)
+  %drained = call i32 @WSAGetOverlappedResult(i64 %fd, ptr %ov, ptr %sent, i32 1, ptr %flags)
+  br label %failed
+result:
+  %gr = call i32 @WSAGetOverlappedResult(i64 %fd, ptr %ov, ptr %sent, i32 0, ptr %flags)
+  %ok = icmp ne i32 %gr, 0
+  br i1 %ok, label %count, label %failed
+count:
+  %n = load i32, ptr %sent, align 4
+  %progress = icmp sgt i32 %n, 0
+  br i1 %progress, label %advance, label %failed
+advance:
+  %next = add i32 %off, %n
+  %done = icmp eq i32 %next, %len
+  br i1 %done, label %finish, label %reset
+reset:
+  ; Do not reuse a signal from the previous chunk for a pending send.
+  %cleared = call i32 @ResetEvent(ptr %event)
+  %fresh = icmp ne i32 %cleared, 0
+  br i1 %fresh, label %loop, label %failed
+failed:
+  br label %finish
+finish:
+  %success = phi i32 [ 0, %failed ], [ 1, %advance ]
+  %closed = call i32 @CloseHandle(ptr %event)
+  ret i32 %success
 ret1:
   ret i32 1
 ret0:

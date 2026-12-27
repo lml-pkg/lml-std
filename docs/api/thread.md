@@ -15,7 +15,7 @@ Wait on an aligned i32 while it matches expected. Recheck the condition after ev
 
 - [Implementation](../../thread/thread_linux.ll#L139): linux-aarch64, linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L156): macos-aarch64
-- [Implementation](../../thread/thread_win.ll#L151): windows-aarch64, windows-x86_64
+- [Implementation](../../thread/thread_win.ll#L162): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_thread_common.ll#L330)
 
 ## lml_futex_wake
@@ -28,7 +28,7 @@ Wake up to count waiters on an aligned futex word. Publish the condition separat
 
 - [Implementation](../../thread/thread_linux.ll#L149): linux-aarch64, linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L181): macos-aarch64
-- [Implementation](../../thread/thread_win.ll#L176): windows-aarch64, windows-x86_64
+- [Implementation](../../thread/thread_win.ll#L208): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_thread_common.ll#L43)
 
 ## lml_parallel_cleanup
@@ -96,7 +96,7 @@ Return the available logical CPU count for this thread, not the number of physic
 
 - [Implementation](../../thread/thread_linux.ll#L81): linux-aarch64, linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L96): macos-aarch64
-- [Implementation](../../thread/thread_win.ll#L107): windows-aarch64, windows-x86_64
+- [Implementation](../../thread/thread_win.ll#L131): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_thread_common.ll#L340)
 
 ## lml_thread_current_id
@@ -110,7 +110,7 @@ Return the calling thread's OS thread identifier as an i64, not a pool worker in
 - [Implementation](../../thread/thread_linux_arm64.ll#L32): linux-aarch64
 - [Implementation](../../thread/thread_linux_x64.ll#L50): linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L116): macos-aarch64
-- [Implementation](../../thread/thread_win.ll#L134): windows-aarch64, windows-x86_64
+- [Implementation](../../thread/thread_win.ll#L145): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_thread_common.ll#L333)
 
 ## lml_thread_join
@@ -123,7 +123,7 @@ Wait for a spawned thread and reclaim its stack. Join once, never from the targe
 
 - [Implementation](../../thread/thread_linux.ll#L223): linux-aarch64, linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L269): macos-aarch64
-- [Implementation](../../thread/thread_win.ll#L255): windows-aarch64, windows-x86_64
+- [Implementation](../../thread/thread_win.ll#L308): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_thread_common.ll#L376)
 
 ## lml_thread_spawn
@@ -136,7 +136,7 @@ Start a callback on a separate stack. Keep the output handle and argument alive 
 
 - [Implementation](../../thread/thread_linux.ll#L163): linux-aarch64, linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L211): macos-aarch64
-- [Implementation](../../thread/thread_win.ll#L206): windows-aarch64, windows-x86_64
+- [Implementation](../../thread/thread_win.ll#L259): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_thread_common.ll#L356)
 
 ## lml_thread_yield
@@ -149,7 +149,7 @@ Yield to the scheduler. No memory ordering or fairness guarantee.
 
 - [Implementation](../../thread/thread_linux.ll#L132): linux-aarch64, linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L109): macos-aarch64
-- [Implementation](../../thread/thread_win.ll#L127): windows-aarch64, windows-x86_64
+- [Implementation](../../thread/thread_win.ll#L138): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_thread_common.ll#L130)
 
 ## lml_time_monotonic_ns
@@ -162,7 +162,7 @@ Read the monotonic clock in nanoseconds, not a calendar or Unix timestamp.
 
 - [Implementation](../../thread/thread_linux.ll#L19): linux-aarch64, linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L36): macos-aarch64
-- [Implementation](../../thread/thread_win.ll#L50): windows-aarch64, windows-x86_64
+- [Implementation](../../thread/thread_win.ll#L51): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_thread_common.ll#L123)
 
 ## lml_time_monotonic_sec
@@ -175,7 +175,7 @@ Read the monotonic clock in fractional seconds. Use differences, not absolute da
 
 - [Implementation](../../thread/thread_linux.ll#L37): linux-aarch64, linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L53): macos-aarch64
-- [Implementation](../../thread/thread_win.ll#L67): windows-aarch64, windows-x86_64
+- [Implementation](../../thread/thread_win.ll#L68): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_thread_common.ll#L344)
 
 ## lml_time_sleep_ns
@@ -188,7 +188,7 @@ Request a relative delay in nanoseconds. Scheduling can extend the elapsed time.
 
 - [Implementation](../../thread/thread_linux.ll#L46): linux-aarch64, linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L62): macos-aarch64
-- [Implementation](../../thread/thread_win.ll#L76): windows-aarch64, windows-x86_64
+- [Implementation](../../thread/thread_win.ll#L77): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_thread_common.ll#L342)
 
 ## lml_x64_gettid

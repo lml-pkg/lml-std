@@ -15,7 +15,7 @@ Best-effort large-page hint for a live region. Does not transfer ownership or pr
 
 - [Implementation](../../core/core_linux.ll#L542): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L154): macos-aarch64
-- [Implementation](../../core/core_win.ll#L162): windows-aarch64, windows-x86_64
+- [Implementation](../../core/core_win.ll#L208): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_core_math.ll#L330)
 
 ## lml_alloc
@@ -103,7 +103,7 @@ Borrow this backend’s static target triple. Do not free it or assume that it d
 
 - [Implementation](../../core/core_win_arm64.ll#L36): windows-aarch64
 - [Implementation](../../core/core_win_x64.ll#L36): windows-x86_64
-- [Direct test](../../tests/test_win.ll#L171)
+- [Direct test](../../tests/test_win.ll#L172)
 
 ## lml_arena_alloc
 
@@ -460,7 +460,7 @@ Terminate the process with the supplied status. No caller cleanup runs afterward
 
 - [Implementation](../../core/core_linux.ll#L531): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L146): macos-aarch64
-- [Implementation](../../core/core_win.ll#L128): windows-aarch64, windows-x86_64
+- [Implementation](../../core/core_win.ll#L174): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_linux.ll#L204)
 
 ## lml_fclamp
@@ -800,7 +800,7 @@ Return the saved process argument count. Initialize startup state first.
 
 - [Implementation](../../core/core_linux.ll#L33): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L28): macos-aarch64
-- [Implementation](../../core/core_win.ll#L147): windows-aarch64, windows-x86_64
+- [Implementation](../../core/core_win.ll#L193): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_linux.ll#L223)
 
 ## lml_os_argv
@@ -813,7 +813,7 @@ Borrow the saved process argument vector, valid for the startup storage lifetime
 
 - [Implementation](../../core/core_linux.ll#L40): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L35): macos-aarch64
-- [Implementation](../../core/core_win.ll#L154): windows-aarch64, windows-x86_64
+- [Implementation](../../core/core_win.ll#L200): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_linux.ll#L224)
 
 ## lml_os_envp
@@ -1016,7 +1016,7 @@ Write the specified number of bytes to standard error without a trailing newline
 
 - [Implementation](../../core/core_linux.ll#L524): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L139): macos-aarch64
-- [Implementation](../../core/core_win.ll#L121): windows-aarch64, windows-x86_64
+- [Implementation](../../core/core_win.ll#L167): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_core_math.ll#L336)
 
 ## lml_stdout_write
@@ -1029,7 +1029,7 @@ Write the specified number of bytes to standard output without a trailing newlin
 
 - [Implementation](../../core/core_linux.ll#L517): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L132): macos-aarch64
-- [Implementation](../../core/core_win.ll#L114): windows-aarch64, windows-x86_64
+- [Implementation](../../core/core_win.ll#L160): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_core_math.ll#L335)
 
 ## lml_str_append
@@ -1328,7 +1328,7 @@ declare ptr @lml_utf8_to_utf16_alloc(ptr captures(address_is_null) %utf8, i32 %u
 Transcode into a new terminated allocation. Length counts UTF-16 units; on success free with `lml_free`. Null means failure.
 
 - [Implementation](../../core/core.ll#L2456): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L32)
+- [Direct test](../../tests/test_win.ll#L222)
 
 ## lml_utf8_to_utf16_buf
 
@@ -1371,8 +1371,8 @@ declare void @lml_win_save_startup(i32 %argc, ptr %argv)
 
 Record startup arguments before use. Keep the original storage alive for the process; do not race readers.
 
-- [Implementation](../../core/core_win.ll#L139): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L158)
+- [Implementation](../../core/core_win.ll#L185): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_win.ll#L159)
 
 ## lml_wstr_append
 

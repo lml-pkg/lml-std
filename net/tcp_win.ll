@@ -6,7 +6,11 @@
 declare void @lml_cpu_relax()
 
 declare dllimport i32 @WSAStartup(i16, ptr)
-declare dllimport i64 @socket(i32, i32, i32)
+declare dllimport i64 @WSASocketW(i32, i32, i32, ptr, i32, i32)
+declare dllimport i32 @WSAGetLastError()
+declare dllimport i32 @ioctlsocket(i64, i32, ptr)
+declare dllimport i32 @select(i32, ptr, ptr, ptr, ptr)
+declare dllimport i32 @getsockopt(i64, i32, i32, ptr, ptr)
 declare dllimport i32 @setsockopt(i64, i32, i32, ptr, i32)
 declare dllimport i32 @connect(i64, ptr, i32)
 declare dllimport i32 @send(i64, ptr, i32, i32)
@@ -52,6 +56,19 @@ fail:
   ret i32 0
 }
 
+; WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT, including listeners.
+define hidden i64 @lml_win_open_tcp() nounwind {
+entry:
+  %ready = call i32 @win_wsa_ensure()
+  %ok = icmp ne i32 %ready, 0
+  br i1 %ok, label %open, label %fail
+open:
+  %sock = call i64 @WSASocketW(i32 2, i32 1, i32 6, ptr null, i32 0, i32 129)
+  ret i64 %sock
+fail:
+  ret i64 -1
+}
+
 ; API: Release the socket once; return 0 or negative errno. Do not retry with a possibly reused descriptor.
 define dso_local i64 @lml_tcp_close(i64 %fd) nounwind {
 entry:
@@ -63,32 +80,40 @@ entry:
 ; API: Connect to a network-order IPv4 address and host-order port. Timeout is per operation in seconds. Returns -1 or a socket to close with tcp_close.
 define dso_local i64 @lml_tcp_connect_ipv4(i32 %ip_be, i32 %port_h, i32 %timeout_seconds) nounwind {
 entry:
-  %sa = alloca %struct.SockAddrIn, align 8
-  %ms_p = alloca i32, align 4
-  %offset = sub i32 %port_h, 1
-  %port_ok = icmp ult i32 %offset, 65535
-  %pos = icmp sgt i32 %timeout_seconds, 0
-  %no_ovf = icmp sle i32 %timeout_seconds, 2147483
-  %t_ok = and i1 %pos, %no_ovf
-  %ok = and i1 %port_ok, %t_ok
-  br i1 %ok, label %init_wsa, label %fail
-init_wsa:
-  %wr = call i32 @win_wsa_ensure()
-  %wok = icmp ne i32 %wr, 0
-  br i1 %wok, label %open_sock, label %fail
-open_sock:
-  ; AF_INET=2, SOCK_STREAM=1, IPPROTO_TCP=6
-  %fd = call i64 @socket(i32 2, i32 1, i32 6)
-  %bad_fd = icmp eq i64 %fd, -1
-  br i1 %bad_fd, label %fail, label %set_timeo
-set_timeo:
-  ; SOL_SOCKET=0xFFFF (65535), SO_SNDTIMEO=0x1005 (4101), value = DWORD milliseconds
+  %offset = sub i32 %timeout_seconds, 1
+  %valid = icmp ult i32 %offset, 2147483
+  br i1 %valid, label %open, label %fail
+open:
   %ms = mul i32 %timeout_seconds, 1000
-  store i32 %ms, ptr %ms_p, align 4
-  %rc = call i32 @setsockopt(i64 %fd, i32 65535, i32 4101, ptr %ms_p, i32 4)
-  %set = icmp eq i32 %rc, 0
-  br i1 %set, label %do_conn, label %close_fail
-do_conn:
+  %fd = call i64 @lml_win_connect(i32 %ip_be, i32 %port_h, i32 %ms, i1 true)
+  ret i64 %fd
+fail:
+  ret i64 -1
+}
+
+; Connect in nonblocking mode so the connect budget is independent of the
+; kernel TCP retry policy. Only the IPv4 API returns to blocking mode.
+define hidden i64 @lml_win_connect(i32 %ip_be, i32 %port_h, i32 %ms, i1 %blocking) nounwind {
+entry:
+  %sa = alloca %struct.SockAddrIn, align 8
+  %flag = alloca i32, align 4
+  %writing = alloca [65 x i64], align 8
+  %except = alloca [65 x i64], align 8
+  %tv = alloca [2 x i32], align 4
+  %size = alloca i32, align 4
+  %offset = sub i32 %port_h, 1
+  %valid = icmp ult i32 %offset, 65535
+  br i1 %valid, label %open, label %fail
+open:
+  %fd = call i64 @lml_win_open_tcp()
+  %bad = icmp eq i64 %fd, -1
+  br i1 %bad, label %fail, label %set
+set:
+  store i32 1, ptr %flag, align 4
+  %ir = call i32 @ioctlsocket(i64 %fd, i32 -2147195266, ptr %flag)
+  %nb = icmp eq i32 %ir, 0
+  br i1 %nb, label %connect, label %close_fail
+connect:
   %p16 = trunc i32 %port_h to i16
   %hi = lshr i16 %p16, 8
   %lo = shl i16 %p16, 8
@@ -103,7 +128,54 @@ do_conn:
   store i64 0, ptr %s3, align 8
   %cr = call i32 @connect(i64 %fd, ptr %sa, i32 16)
   %cok = icmp eq i32 %cr, 0
-  br i1 %cok, label %success, label %close_fail
+  br i1 %cok, label %mode, label %pending
+pending:
+  %err = call i32 @WSAGetLastError()
+  %in_progress = icmp eq i32 %err, 10035 ; WSAEWOULDBLOCK
+  br i1 %in_progress, label %wait, label %close_fail
+wait:
+  ; Windows fd_set starts with a count padded to the SOCKET alignment.
+  %wf = getelementptr i64, ptr %writing, i64 1
+  %ef = getelementptr i64, ptr %except, i64 1
+  store i64 1, ptr %writing, align 8
+  store i64 1, ptr %except, align 8
+  store i64 %fd, ptr %wf, align 8
+  store i64 %fd, ptr %ef, align 8
+  %sec = udiv i32 %ms, 1000
+  %rem = urem i32 %ms, 1000
+  %us = mul i32 %rem, 1000
+  %frac = getelementptr i32, ptr %tv, i64 1
+  store i32 %sec, ptr %tv, align 4
+  store i32 %us, ptr %frac, align 4
+  %n = call i32 @select(i32 0, ptr null, ptr %writing, ptr %except, ptr %tv)
+  %ready = icmp sgt i32 %n, 0
+  br i1 %ready, label %status, label %close_fail
+status:
+  store i32 4, ptr %size, align 4
+  %gr = call i32 @getsockopt(i64 %fd, i32 65535, i32 4103, ptr %flag, ptr %size) ; SO_ERROR
+  %got = icmp eq i32 %gr, 0
+  %code = load i32, ptr %flag, align 4
+  %clear = icmp eq i32 %code, 0
+  %count = load i32, ptr %writing, align 4
+  %written = icmp eq i32 %count, 1
+  %checked = and i1 %got, %clear
+  %connected = and i1 %checked, %written
+  br i1 %connected, label %mode, label %close_fail
+mode:
+  br i1 %blocking, label %restore, label %nodelay
+nodelay:
+  store i32 1, ptr %flag, align 4
+  %nd = call i32 @setsockopt(i64 %fd, i32 6, i32 1, ptr %flag, i32 4)
+  br label %success
+restore:
+  store i32 0, ptr %flag, align 4
+  %back = call i32 @ioctlsocket(i64 %fd, i32 -2147195266, ptr %flag)
+  %restored = icmp eq i32 %back, 0
+  store i32 %ms, ptr %flag, align 4
+  %rc = call i32 @setsockopt(i64 %fd, i32 65535, i32 4101, ptr %flag, i32 4) ; SO_SNDTIMEO
+  %timed = icmp eq i32 %rc, 0
+  %ok = and i1 %restored, %timed
+  br i1 %ok, label %success, label %close_fail
 success:
   ret i64 %fd
 close_fail:

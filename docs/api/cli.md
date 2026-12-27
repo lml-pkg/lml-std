@@ -59,7 +59,7 @@ Read an environment variable into a bounded NUL-terminated buffer. Return length
 
 - [Implementation](../../cli/input_linux.ll#L33): linux-aarch64, linux-x86_64
 - [Implementation](../../cli/input_macos.ll#L35): macos-aarch64
-- [Implementation](../../cli/input_win.ll#L51): windows-aarch64, windows-x86_64
+- [Implementation](../../cli/input_win.ll#L49): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_streams.ll#L144)
 
 ## lml_cli_match_flag
@@ -138,7 +138,7 @@ Read up to cap bytes of standard input. Return byte count, 0 at EOF or -1 on fai
 
 - [Implementation](../../cli/input_linux.ll#L9): linux-aarch64, linux-x86_64
 - [Implementation](../../cli/input_macos.ll#L11): macos-aarch64
-- [Implementation](../../cli/input_win.ll#L14): windows-aarch64, windows-x86_64
+- [Implementation](../../cli/input_win.ll#L9): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_streams.ll#L142)
 
 ## lml_cli_stdin_read_line

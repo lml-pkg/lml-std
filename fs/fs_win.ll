@@ -24,7 +24,6 @@ declare i32 @lml_str_len(ptr)
 declare i32 @lml_str_copy(ptr, i32, ptr)
 declare ptr @lml_utf8_to_utf16_alloc(ptr, i32)
 declare i32 @lml_utf16_to_utf8_buf(ptr, i32, ptr, i32)
-declare ptr @lml_utf16_to_utf8_alloc(ptr, ptr)
 
 ; Win32 kernel32.lib imports
 declare dllimport i32 @GetLastError()
@@ -44,8 +43,121 @@ declare dllimport i32 @CloseHandle(ptr)
 declare dllimport ptr @FindFirstFileW(ptr, ptr)
 declare dllimport i32 @FindNextFileW(ptr, ptr)
 declare dllimport i32 @FindClose(ptr)
-declare dllimport i32 @GetEnvironmentVariableW(ptr, ptr, i32)
-declare dllimport i32 @GetModuleFileNameW(ptr, ptr, i32)
+
+declare dllimport i32 @GetFullPathNameW(ptr, i32, ptr, ptr)
+declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1 immarg)
+declare i32 @lml_wstr_len(ptr)
+
+@win_drive_prefix = private constant [4 x i16] [i16 92, i16 92, i16 63, i16 92]
+@win_unc_prefix = private constant [8 x i16] [i16 92, i16 92, i16 63, i16 92, i16 85, i16 78, i16 67, i16 92]
+
+; Expand only at the Win32 file boundary, not in logical paths, cache keys or
+; command lines. The explicit namespace requires absolute, normalized paths.
+; Both counts include NUL. Existing verbatim or device namespaces stay intact.
+define hidden i32 @lml_win_expand_path(ptr %wide, i32 %units, ptr %out, i32 %cap) nounwind {
+entry:
+  %enough = icmp uge i32 %units, 5
+  %room = icmp uge i32 %cap, 10
+  %valid = and i1 %enough, %room
+  br i1 %valid, label %prefix, label %fail
+prefix:
+  %head = load i64, ptr %wide, align 2
+  %literal = load i64, ptr @win_drive_prefix, align 2
+  %verbatim = icmp eq i64 %head, %literal
+  %device_head = xor i64 %literal, 73014444032 ; '?' -> '.' at UTF-16 index 2
+  %device = icmp eq i64 %head, %device_head
+  %as_is = or i1 %verbatim, %device
+  br i1 %as_is, label %check_copy, label %normalize
+check_copy:
+  %fits = icmp ule i32 %units, %cap
+  br i1 %fits, label %copy, label %fail
+copy:
+  %len = zext i32 %units to i64
+  %bytes = shl i64 %len, 1
+  call void @llvm.memmove.p0.p0.i64(ptr %out, ptr %wide, i64 %bytes, i1 false)
+  ret i32 %units
+normalize:
+  ; Reserve room for the longer UNC form. No alias between input and output.
+  %space = sub i32 %cap, 6
+  %dst = getelementptr i16, ptr %out, i64 6
+  %n = call i32 @GetFullPathNameW(ptr %wide, i32 %space, ptr %dst, ptr null)
+  %within = icmp ult i32 %n, %space
+  %full = icmp uge i32 %n, 3
+  %ok = and i1 %within, %full
+  br i1 %ok, label %kind, label %fail
+kind:
+  %first = load i32, ptr %dst, align 2
+  %unc = icmp eq i32 %first, 6029404 ; two backslashes
+  br i1 %unc, label %network, label %drive
+network:
+  ; Overwrite both leading separators with the tail of the UNC prefix.
+  call void @llvm.memmove.p0.p0.i64(ptr %out, ptr @win_unc_prefix, i64 16, i1 false)
+  %unc_units = add i32 %n, 7
+  ret i32 %unc_units
+drive:
+  %after = getelementptr i16, ptr %dst, i64 1
+  %slash = load i32, ptr %after, align 2
+  %abs = icmp eq i32 %slash, 6029370 ; colon and backslash
+  br i1 %abs, label %local, label %fail
+local:
+  %body = getelementptr i16, ptr %out, i64 4
+  %with_nul = add i32 %n, 1
+  %size = zext i32 %with_nul to i64
+  %count = shl i64 %size, 1
+  call void @llvm.memmove.p0.p0.i64(ptr %body, ptr %dst, i64 %count, i1 false)
+  store i64 %literal, ptr %out, align 2
+  %drive_units = add i32 %n, 5
+  ret i32 %drive_units
+fail:
+  ret i32 0
+}
+
+; Reserve space for the absolute path only on the uncommon long path branch.
+define internal ptr @fs_path_wide(ptr %path, i32 %len) nounwind {
+entry:
+  %wide = call ptr @lml_utf8_to_utf16_alloc(ptr %path, i32 %len)
+  %valid = icmp ne ptr %wide, null
+  br i1 %valid, label %measure, label %done
+measure:
+  %n = call i32 @lml_wstr_len(ptr %wide)
+  %long = icmp uge i32 %n, 240
+  br i1 %long, label %alloc, label %done
+alloc:
+  ; The UTF-16 length bounds the normalized absolute drive/UNC form
+  ; plus its prefix. Relative names can grow by the working directory.
+  %first = load i16, ptr %wide, align 2
+  %slash = icmp eq i16 %first, 92
+  %second = getelementptr i16, ptr %wide, i64 1
+  %pair = load i32, ptr %second, align 2
+  %drive = icmp eq i32 %pair, 6029370
+  %next = load i16, ptr %second, align 2
+  %slash2 = icmp eq i16 %next, 92
+  %unc = and i1 %slash, %slash2
+  %absolute = or i1 %drive, %unc
+  %bound = add i32 %n, 8
+  %small = icmp ult i32 %bound, 32768
+  %sized = and i1 %absolute, %small
+  %cap = select i1 %sized, i32 %bound, i32 32768
+  %words = zext i32 %cap to i64
+  %bytes = shl i64 %words, 1
+  %out = call ptr @lml_alloc(i64 %bytes)
+  %ok = icmp ne ptr %out, null
+  br i1 %ok, label %convert, label %free
+convert:
+  %units = add i32 %n, 1
+  %used = call i32 @lml_win_expand_path(ptr %wide, i32 %units, ptr %out, i32 %cap)
+  %valid_out = icmp ne i32 %used, 0
+  br i1 %valid_out, label %free, label %fail
+fail:
+  call void @lml_free(ptr %out)
+  br label %free
+free:
+  %result = phi ptr [ null, %alloc ], [ %out, %convert ], [ null, %fail ]
+  call void @lml_free(ptr %wide)
+  ret ptr %result
+done:
+  ret ptr %wide
+}
 
 @g_fs_tmp_seq = internal global i32 0, align 4
 
@@ -124,7 +236,7 @@ entry:
   %okp = icmp ne ptr %path_u8, null
   br i1 %okp, label %do_chk, label %ret0
 do_chk:
-  %pw = call ptr @lml_utf8_to_utf16_alloc(ptr %path_u8, i32 -1)
+  %pw = call ptr @fs_path_wide(ptr %path_u8, i32 -1)
   %pnull = icmp eq ptr %pw, null
   br i1 %pnull, label %ret0, label %stat
 stat:
@@ -142,7 +254,7 @@ entry:
   %okp = icmp ne ptr %path_u8, null
   br i1 %okp, label %do_chk, label %ret0
 do_chk:
-  %pw = call ptr @lml_utf8_to_utf16_alloc(ptr %path_u8, i32 -1)
+  %pw = call ptr @fs_path_wide(ptr %path_u8, i32 -1)
   %pnull = icmp eq ptr %pw, null
   br i1 %pnull, label %ret0, label %stat
 stat:
@@ -172,6 +284,8 @@ entry:
   %r = call i32 @fs_is_kind(ptr %path, i1 false)
   ret i32 %r
 }
+
+declare hidden i64 @lml_fs_path_root(ptr captures(none), i64) nounwind memory(argmem: read)
 
 ; API: Create missing parent directories and the leaf. Returns 1 on success; mode interpretation depends on the OS.
 define dso_local i32 @lml_fs_mkdir_p(ptr %dir_u8, i32 %mode) nounwind {
@@ -207,25 +321,15 @@ walk:
   %buf = phi ptr [ %stk, %use_stk ], [ %hbuf, %copy_heap ]
   %is_heap = phi i1 [ false, %use_stk ], [ true, %copy_heap ]
   call void @fs_norm_slashes(ptr %buf)
-  ; Do not try to create a bare drive prefix or the leading slash of a UNC path.
-  %ge2 = icmp sge i32 %len, 2
-  br i1 %ge2, label %chk_drive, label %set_min
-chk_drive:
-  %p1 = getelementptr i8, ptr %buf, i64 1
-  %c1 = load i8, ptr %p1, align 1
-  %is_colon = icmp eq i8 %c1, 58 ; ':'
-  %first = load i8, ptr %buf, align 1
-  %slash0 = icmp eq i8 %first, 92
-  %slash1 = icmp eq i8 %c1, 92
-  %unc = and i1 %slash0, %slash1
-  %prefix = or i1 %is_colon, %unc
-  br label %set_min
-set_min:
-  %has_prefix = phi i1 [ false, %walk ], [ %prefix, %chk_drive ]
-  %start_i = select i1 %has_prefix, i32 3, i32 1
+  ; Only visit components below the drive or UNC share. This also skips
+  ; the namespace in extended drive and extended UNC paths.
+  %n = zext i32 %len to i64
+  %root = call i64 @lml_fs_path_root(ptr %buf, i64 %n)
+  %start = trunc i64 %root to i32
+  %start_i = add i32 %start, 1
   br label %loop
 loop:
-  %i = phi i32 [ %start_i, %set_min ], [ %i1, %next ]
+  %i = phi i32 [ %start_i, %walk ], [ %i1, %next ]
   %end = icmp sgt i32 %i, %len
   br i1 %end, label %chk_final, label %inspect
 inspect:
@@ -238,7 +342,7 @@ inspect:
   br i1 %at_b, label %do_mk, label %next
 do_mk:
   store i8 0, ptr %cp, align 1
-  %pw = call ptr @lml_utf8_to_utf16_alloc(ptr %buf, i32 %i)
+  %pw = call ptr @fs_path_wide(ptr %buf, i32 %i)
   %pw_ok = icmp ne ptr %pw, null
   br i1 %pw_ok, label %call_mk, label %restore_c
 call_mk:
@@ -271,7 +375,7 @@ entry:
   %okp = icmp ne ptr %path_u8, null
   br i1 %okp, label %do_del, label %ret0
 do_del:
-  %pw = call ptr @lml_utf8_to_utf16_alloc(ptr %path_u8, i32 -1)
+  %pw = call ptr @fs_path_wide(ptr %path_u8, i32 -1)
   %pnull = icmp eq ptr %pw, null
   br i1 %pnull, label %ret0, label %del
 del:
@@ -299,11 +403,11 @@ entry:
   %ok = and i1 %ok1, %ok2
   br i1 %ok, label %do_mv, label %ret0
 do_mv:
-  %sw = call ptr @lml_utf8_to_utf16_alloc(ptr %src_u8, i32 -1)
+  %sw = call ptr @fs_path_wide(ptr %src_u8, i32 -1)
   %snull = icmp eq ptr %sw, null
   br i1 %snull, label %ret0, label %mk_dw
 mk_dw:
-  %dw = call ptr @lml_utf8_to_utf16_alloc(ptr %dst_u8, i32 -1)
+  %dw = call ptr @fs_path_wide(ptr %dst_u8, i32 -1)
   %dnull = icmp eq ptr %dw, null
   br i1 %dnull, label %free_sw_fail, label %mv
 mv:
@@ -353,7 +457,7 @@ fail_inval:
 do_open:
   %has_cap = icmp sgt i32 %max_bytes, 0
   %cap = select i1 %has_cap, i32 %max_bytes, i32 67108864
-  %pw = call ptr @lml_utf8_to_utf16_alloc(ptr %path_u8, i32 -1)
+  %pw = call ptr @fs_path_wide(ptr %path_u8, i32 -1)
   %pnull = icmp eq ptr %pw, null
   br i1 %pnull, label %fail_oom_pre, label %open_h
 fail_oom_pre:
@@ -525,7 +629,7 @@ fail_inval:
   call void @fs_store_err(ptr %out_err, i32 87) ; ERROR_INVALID_PARAMETER
   ret i32 0
 prep:
-  %dw = call ptr @lml_utf8_to_utf16_alloc(ptr %path_u8, i32 -1)
+  %dw = call ptr @fs_path_wide(ptr %path_u8, i32 -1)
   %dwn = icmp eq ptr %dw, null
   br i1 %dwn, label %fail_oom_dw, label %prep_tmp
 fail_oom_dw:
@@ -553,7 +657,7 @@ open_try:
   br i1 %b_ok, label %mk_tw, label %fail_oom_open
 mk_tw:
   %tmp = load ptr, ptr %tbp, align 8
-  %tw = call ptr @lml_utf8_to_utf16_alloc(ptr %tmp, i32 -1)
+  %tw = call ptr @fs_path_wide(ptr %tmp, i32 -1)
   %twn = icmp eq ptr %tw, null
   br i1 %twn, label %fail_oom_open, label %do_create
 fail_oom_open:
@@ -637,70 +741,17 @@ ret1:
   ret i32 1
 }
 
-; Return -1 only for an absent variable, 0 for other failures, 1 on success.
-; A null wide name selects GetModuleFileNameW.
+declare hidden i32 @lml_win_read_value(ptr, ptr, i32)
+
+; fs callers require the entire value; only absence allows directory fallback.
 define internal i32 @fs_wide_value(ptr %name, ptr %out, i32 %cap) nounwind {
 entry:
-  %stack = alloca [1024 x i16], align 2
-  %len_p = alloca i32, align 4
-  %exe = icmp eq ptr %name, null
-  br label %loop
-loop:
-  %heap = phi ptr [ null, %entry ], [ %next, %grow ]
-  %size = phi i32 [ 1024, %entry ], [ %larger, %grow ]
-  %first = icmp eq ptr %heap, null
-  %wide = select i1 %first, ptr %stack, ptr %heap
-  br i1 %exe, label %module, label %env
-module:
-  %path_len = call i32 @GetModuleFileNameW(ptr null, ptr %wide, i32 %size)
-  br label %check
-env:
-  %value_len = call i32 @GetEnvironmentVariableW(ptr %name, ptr %wide, i32 %size)
-  br label %check
-check:
-  %n = phi i32 [ %path_len, %module ], [ %value_len, %env ]
-  %zero = icmp eq i32 %n, 0
-  br i1 %zero, label %empty, label %check_size
-empty:
-  %error = call i32 @GetLastError()
-  %absent = icmp eq i32 %error, 203 ; ERROR_ENVVAR_NOT_FOUND
-  %status = select i1 %absent, i32 -1, i32 0
-  br label %done
-check_size:
-  %fits = icmp ult i32 %n, %size
-  br i1 %fits, label %convert, label %retry
-retry:
-  %can_grow = icmp ult i32 %size, 32768
-  br i1 %can_grow, label %grow, label %done
-grow:
-  %larger = shl i32 %size, 1
-  %units = zext i32 %larger to i64
-  %bytes = shl i64 %units, 1
-  %next = call ptr @lml_alloc(i64 %bytes)
-  call void @lml_free(ptr %heap)
-  %oom = icmp eq ptr %next, null
-  br i1 %oom, label %fail, label %loop
-convert:
-  %utf8 = call ptr @lml_utf16_to_utf8_alloc(ptr %wide, ptr %len_p)
-  %null = icmp eq ptr %utf8, null
-  br i1 %null, label %done, label %measure
-measure:
-  %len = load i32, ptr %len_p, align 4
-  %room = icmp ult i32 %len, %cap
-  br i1 %room, label %copy, label %release
-copy:
-  %written = call i32 @lml_str_copy(ptr %out, i32 %cap, ptr %utf8)
-  br label %release
-release:
-  call void @lml_free(ptr %utf8)
-  %ok = zext i1 %room to i32
-  br label %done
-done:
-  %result = phi i32 [ %status, %empty ], [ 0, %retry ], [ 0, %convert ], [ %ok, %release ]
-  call void @lml_free(ptr %heap)
-  ret i32 %result
-fail:
-  ret i32 0
+  %len = call i32 @lml_win_read_value(ptr %name, ptr %out, i32 %cap)
+  %fits = icmp ult i32 %len, %cap
+  %missing = icmp eq i32 %len, -2
+  %failed = select i1 %missing, i32 -1, i32 0
+  %status = select i1 %fits, i32 1, i32 %failed
+  ret i32 %status
 }
 
 define internal i32 @fs_env(ptr %name, ptr %out, i32 %cap) nounwind {
@@ -770,7 +821,7 @@ declare dllimport i32 @GetCurrentDirectoryW(i32, ptr)
 declare dllimport i32 @WideCharToMultiByte(i32, i32, ptr, i32, ptr, i32, ptr, ptr)
 
 ; Return UTF-8 byte count excluding NUL; clear writable output on failure.
-; API: Copy the current working directory into caller storage including NUL. Check for 1 before reading it.
+; API: Copy the current working directory including NUL. Return the UTF-8 byte length excluding NUL, or 0 on failure.
 define dso_local i32 @lml_fs_get_cwd(ptr %out_u8, i32 %cap) nounwind {
 entry:
   %cw = alloca [32768 x i16], align 2
@@ -839,7 +890,7 @@ entry:
 bad_arg:
   ret i64 -22 ; -EINVAL
 conv_path:
-  %pw = call ptr @lml_utf8_to_utf16_alloc(ptr %path, i32 -1)
+  %pw = call ptr @fs_path_wide(ptr %path, i32 -1)
   %pnull = icmp eq ptr %pw, null
   br i1 %pnull, label %ret_oom, label %sel_flags
 ret_oom:
@@ -1227,7 +1278,7 @@ pat_oom:
 to_w:
   %pdp = getelementptr %struct.LmlByteBuf, ptr %pat, i64 0, i32 0
   %pstr = load ptr, ptr %pdp, align 8
-  %pw = call ptr @lml_utf8_to_utf16_alloc(ptr %pstr, i32 -1)
+  %pw = call ptr @fs_path_wide(ptr %pstr, i32 -1)
   call void @lml_buf_free(ptr %pat)
   %pwn = icmp eq ptr %pw, null
   br i1 %pwn, label %ret_oom, label %find_first
