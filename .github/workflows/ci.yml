@@ -127,6 +127,25 @@ jobs:
             Write-Host "Built $outExe ($((Get-Item $outExe).Length) bytes, zero-CRT OK)"
             & ".\$outExe"
             if ($LASTEXITCODE -ne 0) { throw "Windows $tag stdlib tests failed" }
+
+            if ($Opt -eq '-O2') {
+              # Test the real Windows ABI without adding a DLL to the shipped library.
+              $client = for ($i = 0; $i -lt $srcs.Count; $i++) {
+                if ($srcs[$i] -match '^(core|http)\\') { $bcs[$i] }
+              }
+              lld-link /dll /noentry /nodefaultlib /out:build/lml-winhttp-test.dll `
+                /export:lml_http_session_init /export:lml_http_session_close /export:lml_http_request_w `
+                /export:lml_buf_init /export:lml_buf_free "/libpath:$sdkLib" @client kernel32.lib winhttp.lib
+              if ($LASTEXITCODE -ne 0) { throw "WinHTTP test link failed ($tag)" }
+              # Keep the plaintext client independently linkable without winhttp.lib.
+              $plain = for ($i = 0; $i -lt $srcs.Count; $i++) {
+                if ($srcs[$i] -match '^(core|net|thread|http1)\\') { $bcs[$i] }
+              }
+              lld-link /dll /noentry /nodefaultlib /out:build/lml-http1-test.dll `
+                /export:lml_http1_post_json "/libpath:$sdkLib" @plain kernel32.lib ws2_32.lib
+              if ($LASTEXITCODE -ne 0) { throw "Standalone HTTP/1 link failed ($tag)" }
+              ./tests/winhttp-loopback.ps1
+            }
           }
 
           foreach ($opt in @('-O0', '-O1', '-O2')) {

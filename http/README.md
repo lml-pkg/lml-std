@@ -32,3 +32,52 @@ Linux allows up to 16 interim responses, 64 KiB per status and header block, 8 K
 A nonpositive `recv_timeout_ms` selects 30 seconds. Windows uses WinHTTP receive timeouts. On Linux, synchronous DNS resolution (`getaddrinfo`) is outside the timeout budget. All resolved addresses share an eight-second TCP connect deadline. For HTTPS, one monotonic deadline starts after TCP connect and covers TLS setup, handshake, writes and response processing. Plain HTTP starts its receive deadline after sending the request.
 
 Linux reports timeout as `12002`, clock failure as `12004`, malformed HTTP framing as `12030`, and TLS setup, certificate or protocol failure as `12175`.
+
+## Windows: POST UTF-8 JSON over HTTPS
+
+Use the existing synchronous `lml_http_request_w`; no subprocess or shared adapter is
+needed. On both Windows x64 and ARM64 link `lml/core` and `lml/http` for the same
+architecture with `kernel32.lib` and `winhttp.lib` (`/NODEFAULTLIB`). The separate
+[`lml/http1`](../http1/README.md) client is plaintext only, **not** a TLS fallback.
+
+1. Parse the URL first. For `https://example.org/items?q=%E2%98%83`, use host
+   `example.org`, port `443`, secure `1` and target `/items?q=%E2%98%83`. Use an
+   ASCII DNS name (IDNA if needed); percent-encode non-ASCII UTF-8 path/query bytes
+   once. Do not pass a scheme, port or path in the host argument.
+2. Pass NUL-terminated UTF-16 for the agent (or null), verb, host, target and
+   optional headers. For UTF-8 input, validate it and reject embedded NULs first.
+   Convert each field separately with `lml_utf8_to_utf16_alloc(bytes, byte_count)`;
+   check for null, keep the results through the call and `lml_free` each allocation
+   on every exit. Use ASCII header values for portability. Never build headers from
+   untrusted values containing CR or LF.
+3. Send the JSON **unchanged** as UTF-8 without BOM or trailing NUL. Count bytes,
+   not characters or UTF-16 units; check the length fits a nonnegative `i32`.
+   WinHTTP supplies `Content-Length`. Example (pseudocode, `W` denotes UTF-16):
+
+   ```text
+   lml_http_session_init(&session)
+   lml_buf_init(&response)
+   ok = lml_http_request_w(&session, null, W("POST"), W("example.org"), 443, 1,
+       W("/items?q=%E2%98%83"), W("Content-Type: application/json\r\nAccept: application/json"),
+       json_bytes, byte_count, 5000, &response, &status, &error)
+   // Read response.data[0:response.len] only on transport success; check status too.
+   lml_buf_free(&response)
+   lml_http_session_close(&session)
+   ```
+
+`1` means transport success, **including** 4xx/5xx; `error` is zero. On `0`, status
+is zero and `error` identifies the failure (e.g. `87` invalid input, `12002`
+timeout, `12175` TLS validation failure). Do not disable certificate checks. With
+a reused buffer, save the original length and consume only the appended range.
+On failure the old prefix remains valid; reload the data pointer because a partial
+read may have reallocated it. Always free the buffer, even on error.
+
+The receive timeout is not a wall-clock deadline (resolve/connect: 8 s each,
+send: 15 s). There is **no per-request cancellation**. Session close is not an
+abort signal; a request that acquired its reference can finish. To abandon a
+result, let the worker return before releasing its inputs or outputs. Do not
+blindly retry a timed-out POST: the server may already have processed it.
+
+The Windows CI jobs run a [loopback TLS test](../tests/WinHttpLoopback.cs) on
+both architectures. Only the disposable runner temporarily trusts the test
+server's loopback leaf; a different, untrusted certificate must still fail.
