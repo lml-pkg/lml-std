@@ -103,7 +103,7 @@ Borrow this backend’s static target triple. Do not free it or assume that it d
 
 - [Implementation](../../core/core_win_arm64.ll#L36): windows-aarch64
 - [Implementation](../../core/core_win_x64.ll#L36): windows-x86_64
-- [Direct test](../../tests/test_win.ll#L174)
+- [Direct test](../../tests/test_win.ll#L175)
 
 ## lml_arena_alloc
 
@@ -1328,7 +1328,7 @@ declare ptr @lml_utf8_to_utf16_alloc(ptr captures(address_is_null) %utf8, i32 %u
 Transcode into a new terminated allocation. Length counts UTF-16 units; on success free with `lml_free`. Null means failure.
 
 - [Implementation](../../core/core.ll#L2456): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L224)
+- [Direct test](../../tests/test_win.ll#L225)
 
 ## lml_utf8_to_utf16_buf
 
@@ -1372,7 +1372,7 @@ declare void @lml_win_save_startup(i32 %argc, ptr %argv)
 Record startup arguments before use. Keep the original storage alive for the process; do not race readers.
 
 - [Implementation](../../core/core_win.ll#L185): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L161)
+- [Direct test](../../tests/test_win.ll#L162)
 
 ## lml_wstr_append
 

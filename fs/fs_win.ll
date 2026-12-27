@@ -64,11 +64,8 @@ entry:
 ; the failure code before any temporary buffer is released.
 define internal i32 @fs_expand_path(ptr %wide, i32 %units, ptr %out, i32 %cap, ptr captures(address_is_null) %out_err) nounwind {
 entry:
-  %enough = icmp uge i32 %units, 5
-  %room = icmp uge i32 %cap, 10
-  br i1 %enough, label %capacity, label %invalid
-capacity:
-  br i1 %room, label %prefix, label %too_long
+  %enough = icmp sge i32 %units, 4
+  br i1 %enough, label %prefix, label %invalid
 prefix:
   %head = load i64, ptr %wide, align 2
   %literal = load i64, ptr @win_drive_prefix, align 2
@@ -76,19 +73,24 @@ prefix:
   %device_head = xor i64 %literal, 73014444032 ; '?' -> '.' at UTF-16 index 2
   %device = icmp eq i64 %head, %device_head
   %as_is = or i1 %verbatim, %device
-  br i1 %as_is, label %check_copy, label %normalize
+  br i1 %as_is, label %check_copy, label %capacity
 check_copy:
-  %fits = icmp ule i32 %units, %cap
+  %fits = icmp sle i32 %units, %cap
   br i1 %fits, label %copy, label %too_long
 copy:
   %len = zext i32 %units to i64
   %bytes = shl i64 %len, 1
   call void @llvm.memmove.p0.p0.i64(ptr %out, ptr %wide, i64 %bytes, i1 false)
   ret i32 %units
+capacity:
+  ; The shortest expanded drive root takes four prefix units, C:\ and NUL.
+  %room = icmp sge i32 %cap, 8
+  br i1 %room, label %normalize, label %too_long
 normalize:
-  ; Reserve room for the longer UNC form. No alias between input and output.
-  %space = sub i32 %cap, 6
-  %dst = getelementptr i16, ptr %out, i64 6
+  ; Normalize directly into the final drive position. The normalized path
+  ; determines whether we need the longer UNC prefix.
+  %space = sub i32 %cap, 4
+  %dst = getelementptr i16, ptr %out, i64 4
   %n = call i32 @GetFullPathNameW(ptr %wide, i32 %space, ptr %dst, ptr null)
   %zero = icmp eq i32 %n, 0
   br i1 %zero, label %os_error, label %check_size
@@ -103,7 +105,18 @@ kind:
   %unc = icmp eq i32 %first, 6029404 ; two backslashes
   br i1 %unc, label %network, label %drive
 network:
-  ; Overwrite both leading separators with the tail of the UNC prefix.
+  ; Replacing two separators with eight prefix units costs two more slots.
+  %unc_space = sub i32 %space, 2
+  %unc_fits = icmp ult i32 %n, %unc_space
+  br i1 %unc_fits, label %shift, label %too_long
+shift:
+  ; Move the tail (n - 2 units plus NUL) before overwriting the prefix.
+  %src = getelementptr i16, ptr %dst, i64 2
+  %body = getelementptr i16, ptr %out, i64 8
+  %with_nul = sub i32 %n, 1
+  %size = zext i32 %with_nul to i64
+  %count = shl i64 %size, 1
+  call void @llvm.memmove.p0.p0.i64(ptr %body, ptr %src, i64 %count, i1 false)
   call void @llvm.memmove.p0.p0.i64(ptr %out, ptr @win_unc_prefix, i64 16, i1 false)
   %unc_units = add i32 %n, 7
   ret i32 %unc_units
@@ -113,11 +126,6 @@ drive:
   %abs = icmp eq i32 %slash, 6029370 ; colon and backslash
   br i1 %abs, label %local, label %invalid
 local:
-  %body = getelementptr i16, ptr %out, i64 4
-  %with_nul = add i32 %n, 1
-  %size = zext i32 %with_nul to i64
-  %count = shl i64 %size, 1
-  call void @llvm.memmove.p0.p0.i64(ptr %body, ptr %dst, i64 %count, i1 false)
   store i64 %literal, ptr %out, align 2
   %drive_units = add i32 %n, 5
   ret i32 %drive_units

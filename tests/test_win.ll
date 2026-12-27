@@ -64,6 +64,7 @@ entry:
   call void @win_utf8_contract()
   call void @win_user_dirs()
   call void @win_path_limit()
+  call void @win_path_capacity()
   call void @win_socket_contract()
   call void @win_affinity_contract()
   call void @test_thread_common()
@@ -371,9 +372,13 @@ finish:
 
 @win_path_limit_name = private constant [39 x i8] c"win/overlong paths report ENAMETOOLONG\00"
 @verbatim_drive = private constant [7 x i8] c"\5C\5C?\5CC:\5C"
+@win_capacity_name = private constant [40 x i8] c"win/drive and UNC expansion at capacity\00"
+@verbatim_share = private constant [19 x i8] c"\5C\5C?\5CUNC\5Chost\5Cshare\5C"
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg)
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1 immarg)
+declare hidden i32 @lml_win_expand_path(ptr, i32, ptr, i32)
+declare i32 @lml_wstr_eq(ptr, ptr)
 declare i32 @lml_fs_read_file_append_to_buf(ptr, ptr, i32, ptr)
 declare i32 @lml_fs_write_file_atomic(ptr, ptr, i32, i32, ptr)
 declare i64 @lml_fs_open(ptr, i32, i32)
@@ -435,6 +440,81 @@ finish:
   %pass = phi i1 [ false, %entry ], [ %passed, %test ]
   %result = zext i1 %pass to i32
   call void @lml_test_record(ptr @win_path_limit_name, i32 %result)
+  ret void
+}
+
+; Construct normalized ASCII paths whose expanded forms occupy the driver's
+; entire 1024-unit buffer. Keep each component short, without touching disk.
+define internal i1 @check_path_capacity(i1 %unc) nounwind {
+entry:
+  %path = alloca [1024 x i8], align 1
+  %out = alloca [1025 x i16], align 2
+  call void @llvm.memset.p0.i64(ptr %path, i8 97, i64 1023, i1 false)
+  %end = getelementptr i8, ptr %path, i64 1023
+  store i8 0, ptr %end, align 1
+  br label %split
+split:
+  %i = phi i64 [ 64, %entry ], [ %next, %split ]
+  %sep = getelementptr i8, ptr %path, i64 %i
+  store i8 92, ptr %sep, align 1
+  %next = add i64 %i, 64
+  %more = icmp ult i64 %next, 1024
+  br i1 %more, label %split, label %prepare
+prepare:
+  %root = select i1 %unc, ptr @verbatim_share, ptr @verbatim_drive
+  %len = select i1 %unc, i64 19, i64 7
+  call void @llvm.memcpy.p0.p0.i64(ptr %path, ptr %root, i64 %len, i1 false)
+  %expected = call ptr @lml_utf8_to_utf16_alloc(ptr %path, i32 -1)
+  ; Strip the drive prefix or replace the UNC prefix with two separators.
+  %drive = getelementptr i8, ptr %path, i64 4
+  %share = getelementptr i8, ptr %path, i64 6
+  br i1 %unc, label %network, label %convert
+network:
+  ; The 'C' of UNC is followed by the second separator already.
+  store i8 92, ptr %share, align 1
+  br label %convert
+convert:
+  %src = phi ptr [ %drive, %prepare ], [ %share, %network ]
+  %wide = call ptr @lml_utf8_to_utf16_alloc(ptr %src, i32 -1)
+  %units = select i1 %unc, i32 1018, i32 1020
+  %a = icmp ne ptr %expected, null
+  %b = icmp ne ptr %wide, null
+  %ready = and i1 %a, %b
+  br i1 %ready, label %test, label %finish
+test:
+  %last = getelementptr i16, ptr %out, i64 1023
+  %guard = getelementptr i16, ptr %out, i64 1024
+  store i16 -1, ptr %last, align 2
+  %short = call i32 @lml_win_expand_path(ptr %wide, i32 %units, ptr %out, i32 1023)
+  %saved = load i16, ptr %last, align 2
+  %rejected = icmp eq i32 %short, 0
+  %untouched = icmp eq i16 %saved, -1
+  %bounded = and i1 %rejected, %untouched
+  call void @llvm.memset.p0.i64(ptr %out, i8 -1, i64 2050, i1 false)
+  %exact = call i32 @lml_win_expand_path(ptr %wide, i32 %units, ptr %out, i32 1024)
+  %same = call i32 @lml_wstr_eq(ptr %expected, ptr %out)
+  %after = load i16, ptr %guard, align 2
+  %full = icmp eq i32 %exact, 1024
+  %equal = icmp eq i32 %same, 1
+  %intact = icmp eq i16 %after, -1
+  %contents = and i1 %equal, %intact
+  %fits = and i1 %full, %contents
+  %ok = and i1 %bounded, %fits
+  br label %finish
+finish:
+  %pass = phi i1 [ false, %convert ], [ %ok, %test ]
+  call void @lml_free(ptr %wide)
+  call void @lml_free(ptr %expected)
+  ret i1 %pass
+}
+
+define internal void @win_path_capacity() nounwind {
+entry:
+  %drive = call i1 @check_path_capacity(i1 false)
+  %unc = call i1 @check_path_capacity(i1 true)
+  %ok = and i1 %drive, %unc
+  %result = zext i1 %ok to i32
+  call void @lml_test_record(ptr @win_capacity_name, i32 %result)
   ret void
 }
 
