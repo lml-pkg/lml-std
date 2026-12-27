@@ -304,6 +304,67 @@ static void extra_edges(void) {
       compare(&hypotxy, x, y, lml_hypotf(x, y), binary(mpfr_hypot, x, y));
     }
 }
+extern double lml_exp(double), lml_log(double);
+extern void check_math4(const double *, double *, double *);
+
+static uint64_t bits64(double x) {
+  uint64_t u;
+  memcpy(&u, &x, sizeof u);
+  return u;
+}
+
+// Check exact scalar equivalence independently of the MPFR error bound.
+static void packed64(unsigned per) {
+  uint64_t worst[2] = {0};
+  const double edge[][4] = {
+      {0, -0.0, INFINITY, -INFINITY}, {NAN, -1, DBL_TRUE_MIN, DBL_MAX},
+      // Pre-vectorization log also differed by two ULP on these inputs.
+      {0x1.7c70091000001p+0, 0x1.669b4ec000001p-1, DBL_MIN, -DBL_TRUE_MIN},
+      {1, nextafter(1, 0), nextafter(1, 2), nextafter(DBL_MIN, 0)},
+      {0x1.62e42fefa39efp+9, -0x1.74910d52d3052p+9, -744, -708},
+      {0x1.62e42fefa39f0p+9, -0x1.74910d52d3051p+9, -746, 710}};
+  unsigned count = 0;
+  for (int i = -(int)(sizeof edge / sizeof *edge); i < (int)(512 * per); ++i) {
+    double x[4], e[4], l[4];
+    if (i < 0) {
+      memcpy(x, edge[-1 - i], sizeof x);
+    } else {
+      double t = i < 4096 ? (i - 2048) * 0x1.62e42fefa39efp-2
+                          : (double)word() * 0x1p-32 * 1456 - 746;
+      x[0] = t;
+      x[1] = nextafter(t, -INFINITY);
+      x[2] = nextafter(t, INFINITY);
+      x[3] = ldexp(1.0 + (double)word() * 0x1p-32, (i % 2098) - 1074);
+    }
+    check_math4(x, e, l);
+    for (int j = 0; j < 4; ++j) {
+      ++count;
+      for (int op = 0; op < 2; ++op) {
+        double y = op ? l[j] : e[j];
+        double scalar = op ? lml_log(x[j]) : lml_exp(x[j]);
+        mpfr_set_d(a, x[j], MPFR_RNDN);
+        (op ? mpfr_log : mpfr_exp)(r, a, MPFR_RNDN);
+        double ref = mpfr_get_d(r, MPFR_RNDN);
+        uint64_t p = bits64(y), q = bits64(ref);
+        uint64_t d = p > q ? p - q : q - p;
+        if (isnan(y) && isnan(ref))
+          d = 0;
+        else if ((!isfinite(y) || !isfinite(ref) || y == 0 || ref == 0) && p != q)
+          d = UINT64_MAX;
+        if (d > worst[op])
+          worst[op] = d;
+        if (p != bits64(scalar) || d > (op ? 2u : 1u)) {
+          if (failures++ < 8)
+            fprintf(stderr, "%s4(%a): %a scalar=%a reference=%a\n",
+                    op ? "log" : "exp", x[j], y, scalar, ref);
+        }
+      }
+    }
+  }
+  printf("FP64 lanes=%u max_ulp exp4=%llu log4=%llu\n", count,
+         (unsigned long long)worst[0], (unsigned long long)worst[1]);
+}
+
 int main(int argc, char **argv) {
   if (argc > 2 || (argc == 2 && strcmp(argv[1], "--deep"))) {
     fputs("usage: check-math.sh [--deep]\n", stderr);
@@ -345,6 +406,7 @@ int main(int argc, char **argv) {
          "%u/%u/%u/%u/%u\n",
          max_log4_error, lane_diff[0], lane_diff[1], lane_diff[2], lane_diff[3],
          lane_diff[4]);
+  packed64(per);
   mpfr_clears(a, b, r, (mpfr_ptr)0);
   mpfr_free_cache();
   printf("violations: %u\n", failures);

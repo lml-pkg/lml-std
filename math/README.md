@@ -10,6 +10,7 @@ Cross-platform zero-CRT / zero-libc IEEE-754 math library in pure LLVM IR.
 
 - **Double precision (`libm_f64.ll`)**: `@lml_trunc`, `@lml_floor`, `@lml_ceil`, `@lml_rint`, `@lml_ldexp`, `@lml_exp`, `@lml_exp2`, `@lml_expm1`, `@lml_log`, `@lml_log2`, `@lml_log1p`, `@lml_sincos`, `@lml_sin`, `@lml_cos`, `@lml_tan`, `@lml_atan`, `@lml_atan2`, `@lml_asin`, `@lml_acos`, `@lml_sinh`, `@lml_cosh`, `@lml_tanh`, `@lml_fmod`, `@lml_hypot`, `@lml_pow`, `@lml_cbrt`, `@lml_erf`
 - **Single precision (`libm_f32.ll`)**: `@lml_floorf`, `@lml_ceilf`, `@lml_sinf`, `@lml_cosf`, `@lml_sincosf`, `@lml_tanf`, `@lml_asinf`, `@lml_acosf`, `@lml_atanf`, `@lml_atan2f`, `@lml_expf`, `@lml_exp2f`, `@lml_expm1f`, `@lml_logf`, `@lml_log2f`, `@lml_log1pf`, `@lml_powf`, `@lml_cbrtf`, `@lml_hypotf`, `@lml_fmodf`, `@lml_frexpf`, `@lml_ldexpf`, `@lml_sinhf`, `@lml_coshf`, `@lml_tanhf`, `@lml_erff`, `@lml_erfinvf` (clamps inputs to `[-0.99999, 0.99999]` following pbrt-v4 `ErfInv`, returning finite values at `±1` rather than `±Inf`/`NaN`), `@lml_expf_approx`
+- **4-wide SIMD `<4 x double>` (`libm_f64.ll`)**: `@lml_exp4`, `@lml_log4`
 - **4-wide SIMD `<4 x float>` (`libm_f32.ll`)**: `@lml_exp4f`, `@lml_log4f`, `@lml_exp4f_approx`, `@lml_pow4f_nonnegative_base`, `@lml_sincos4f`
 - **IEEE-754 binary16, transfer & numerical helpers (`float_bits.ll`)**: `@lml_half_to_f32`, `@lml_f32_to_half`, `@lml_next_float_up`, `@lml_next_float_down`, `@lml_lerpf`, `@lml_safe_sqrtf`, `@lml_safe_asinf`, `@lml_safe_acosf`, `@lml_diff_of_products`, `@lml_sum_of_products`, `@lml_quadratic`, `@lml_find_interval_f32`, `@lml_srgb_to_linear`, `@lml_linear_to_srgb`
 
@@ -60,7 +61,12 @@ routines from the temporary test copy. It exercises:
   exceptional inputs, four-lane mixes and both signs of `powf` bases. MPFR
   uses 192 bits and round-to-nearest. Inverse erf is checked against MPFR
   `erf` by bisection over adjacent input encodings and a midpoint test.
-- At most 1 ULP for sampled scalar and SIMD reference comparisons except
+- Binary64 `exp4` and `log4`: exact lane bits against the scalar kernel on
+  the same target, plus independent MPFR checks (sampled maxima: 1 and 2
+  ULP respectively, also measured on the original scalar implementation).
+  Include the overflow boundary, subnormal inputs and outputs, signed zeros,
+  infinities, NaNs and neighbors of range reduction boundaries.
+- At most 1 ULP for sampled binary32 scalar and SIMD reference comparisons except
   `log4f` (absolute error `3.82e-6`) and approximate exponential (check
   vector vs scalar bits, not the accuracy of the approximation). Separate
   lane mismatch counts are not failures when both results satisfy their
@@ -68,5 +74,25 @@ routines from the temporary test copy. It exercises:
 - Decimal parsing of 9/17-digit host reference strings for binary32/64
   and binary32 round-trips through `lml_fmt_f64_general` at 9 digits.
 
-These are reproducible sample maxima, **not** proofs over all binary32 inputs.
+These are reproducible sample maxima, **not** proofs over all inputs.
 The first few violations include hexadecimal inputs for regression tests.
+
+### Packed arithmetic and contraction
+
+`exp4` and `log4` use vector range reduction and the scalar Horner order.
+Splitting the exponential scale into two normal powers of two leaves only
+one potentially subnormal rounding. Logarithms normalize subnormals before
+extracting the exponent. Neither function calls a scalar fallback.
+
+`llvm.fmuladd` permits target-dependent contraction; it is not a guarantee of
+single rounding. The baseline x86-64 target must also work without hardware
+FMA or a runtime `fma` symbol. Do not contract the separate additions and
+subtractions used for rounding or compensation. Inspect the final code, not
+just the input vector type (see `tools/test_packed_math.py` in **lml**).
+
+For pairs of scalar outputs prefer `lml_sincos` to independent reductions.
+A four-lane binary64 sincos would also need quadrant and full-range reduction
+including heterogeneous large lanes. For power, composing `exp4(y*log4(x))`
+can amplify log error and misses signed zeros, negative bases and exceptional
+exponents. Neither is exposed as a new vector API without a distinct domain,
+measured demand and an independent accuracy suite.

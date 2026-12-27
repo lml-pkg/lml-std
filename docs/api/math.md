@@ -321,7 +321,7 @@ declare double @lml_erfinv(double %x_in)
 
 FP64: Inverse error function after clamping to [-0x1.fffffffffffffp-1,0x1.fffffffffffffp-1]. Inputs of ±1 yield finite values rather than infinities.
 
-- [Implementation](../../math/libm_f64.ll#L2346): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../math/libm_f64.ll#L2418): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_core_math.ll#L691)
 
 ## lml_erfinvf
@@ -376,7 +376,7 @@ declare <4 x double> @lml_exp4(<4 x double> %x)
 
 FP64: Natural exponential across four double lanes matching scalar `lml_exp` semantics.
 
-- [Implementation](../../math/libm_f64.ll#L2284): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../math/libm_f64.ll#L2286): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_core_math.ll#L678)
 
 ## lml_exp4f
@@ -772,7 +772,7 @@ declare <4 x double> @lml_log4(<4 x double> %x)
 
 FP64: Natural logarithm across four double lanes matching scalar `lml_log` semantics.
 
-- [Implementation](../../math/libm_f64.ll#L2302): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../math/libm_f64.ll#L2340): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_core_math.ll#L685)
 
 ## lml_log4f

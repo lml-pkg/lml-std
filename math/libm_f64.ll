@@ -2280,40 +2280,112 @@ do_erfc:
   ret double %res3
 }
 
+declare <4 x double> @llvm.fmuladd.v4f64(<4 x double>, <4 x double>, <4 x double>)
+
 ; API: FP64: Natural exponential across four double lanes matching scalar `lml_exp` semantics.
 define dso_local <4 x double> @lml_exp4(<4 x double> %x) nounwind memory(none) {
 entry:
-  %x0 = extractelement <4 x double> %x, i64 0
-  %x1 = extractelement <4 x double> %x, i64 1
-  %x2 = extractelement <4 x double> %x, i64 2
-  %x3 = extractelement <4 x double> %x, i64 3
-  %y0 = call double @lml_exp(double %x0)
-  %y1 = call double @lml_exp(double %x1)
-  %y2 = call double @lml_exp(double %x2)
-  %y3 = call double @lml_exp(double %x3)
-  %v0 = insertelement <4 x double> poison, double %y0, i64 0
-  %v1 = insertelement <4 x double> %v0, double %y1, i64 1
-  %v2 = insertelement <4 x double> %v1, double %y2, i64 2
-  %v3 = insertelement <4 x double> %v2, double %y3, i64 3
-  ret <4 x double> %v3
+  ; Sanitize before reduction. No exceptional lane can poison the others.
+  %nan = fcmp uno <4 x double> %x, %x
+  %ov = fcmp ogt <4 x double> %x, splat (double f0x40862E42FEFA39EF)
+  %ud = fcmp ole <4 x double> %x, splat (double f0xC0874910D52D3052)
+  %outside = or <4 x i1> %ov, %ud
+  %special = or <4 x i1> %nan, %outside
+  %v = select <4 x i1> %special, <4 x double> zeroinitializer, <4 x double> %x
+  ; Round k to the nearest integer. The biased representation also supplies
+  ; k mod 2^12 in the low bits, without a vector double-to-i64 conversion.
+  %kd = fmul <4 x double> %v, splat (double f0x3FF71547652B82FE)
+  %biased = fadd <4 x double> %kd, splat (double 6755399441055744.0)
+  %kr = fsub <4 x double> %biased, splat (double 6755399441055744.0)
+  %r0 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %kr, <4 x double> splat (double f0xBFE62E42FEE00000), <4 x double> %v)
+  %r = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %kr, <4 x double> splat (double f0xBDEA39EF35793C76), <4 x double> %r0)
+  ; Same Horner order as exp_tail. For |r| < 2^-54 the final sum is 1.
+  %pa = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %r, <4 x double> splat (double f0x3DA93974A8C07C9D), <4 x double> splat (double f0x3DE6124613A86D09))
+  %p0 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %r, <4 x double> %pa, <4 x double> splat (double f0x3E21EED8EFF8D898))
+  %p1 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %r, <4 x double> %p0, <4 x double> splat (double f0x3E5AE64567F544E4))
+  %p2 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %r, <4 x double> %p1, <4 x double> splat (double f0x3E927E4FB7789F5C))
+  %p3 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %r, <4 x double> %p2, <4 x double> splat (double f0x3EC71DE3A556C734))
+  %p4 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %r, <4 x double> %p3, <4 x double> splat (double f0x3EFA01A01A01A01A))
+  %p5 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %r, <4 x double> %p4, <4 x double> splat (double f0x3F2A01A01A01A01A))
+  %p6 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %r, <4 x double> %p5, <4 x double> splat (double f0x3F56C16C16C16C17))
+  %p7 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %r, <4 x double> %p6, <4 x double> splat (double f0x3F81111111111111))
+  %p8 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %r, <4 x double> %p7, <4 x double> splat (double f0x3FA5555555555555))
+  %p9 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %r, <4 x double> %p8, <4 x double> splat (double f0x3FC5555555555555))
+  %p10 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %r, <4 x double> %p9, <4 x double> splat (double 0.5))
+  %r2 = fmul <4 x double> %r, %r
+  %tail = fmul <4 x double> %r2, %p10
+  %em1 = fadd <4 x double> %r, %tail
+  %ep = fadd <4 x double> %em1, splat (double 1.0)
+  ; Split k in [-1075,1024] into two normal exponents. The first scaling
+  ; is exact; only the second can produce a subnormal or an infinity.
+  %ki = bitcast <4 x double> %biased to <4 x i64>
+  %k = sub <4 x i64> %ki, splat (i64 4843621399236968448)
+  %ka = ashr <4 x i64> %k, splat (i64 1)
+  %kb = sub <4 x i64> %k, %ka
+  %a = add <4 x i64> %ka, splat (i64 1023)
+  %b = add <4 x i64> %kb, splat (i64 1023)
+  %ah = shl <4 x i64> %a, splat (i64 52)
+  %bh = shl <4 x i64> %b, splat (i64 52)
+  %fa = bitcast <4 x i64> %ah to <4 x double>
+  %fb = bitcast <4 x i64> %bh to <4 x double>
+  %partial = fmul <4 x double> %ep, %fa
+  %scaled = fmul <4 x double> %partial, %fb
+  %hi = select <4 x i1> %ov, <4 x double> splat (double +inf), <4 x double> %scaled
+  %lo = select <4 x i1> %ud, <4 x double> zeroinitializer, <4 x double> %hi
+  %result = select <4 x i1> %nan, <4 x double> %x, <4 x double> %lo
+  ret <4 x double> %result
 }
 
 ; API: FP64: Natural logarithm across four double lanes matching scalar `lml_log` semantics.
 define dso_local <4 x double> @lml_log4(<4 x double> %x) nounwind memory(none) {
 entry:
-  %x0 = extractelement <4 x double> %x, i64 0
-  %x1 = extractelement <4 x double> %x, i64 1
-  %x2 = extractelement <4 x double> %x, i64 2
-  %x3 = extractelement <4 x double> %x, i64 3
-  %y0 = call double @lml_log(double %x0)
-  %y1 = call double @lml_log(double %x1)
-  %y2 = call double @lml_log(double %x2)
-  %y3 = call double @lml_log(double %x3)
-  %v0 = insertelement <4 x double> poison, double %y0, i64 0
-  %v1 = insertelement <4 x double> %v0, double %y1, i64 1
-  %v2 = insertelement <4 x double> %v1, double %y2, i64 2
-  %v3 = insertelement <4 x double> %v2, double %y3, i64 3
-  ret <4 x double> %v3
+  ; Normalize subnormals before extracting exponent and significand. Mask
+  ; large arguments before the multiply to avoid spurious overflow.
+  %tiny = fcmp olt <4 x double> %x, splat (double f0x0010000000000000)
+  %pos = fcmp ogt <4 x double> %x, zeroinitializer
+  %sub = and <4 x i1> %tiny, %pos
+  %small = select <4 x i1> %sub, <4 x double> %x, <4 x double> zeroinitializer
+  %xs = fmul <4 x double> %small, splat (double f0x4350000000000000)
+  %v = select <4 x i1> %sub, <4 x double> %xs, <4 x double> %x
+  %bits = bitcast <4 x double> %v to <4 x i64>
+  %mant = and <4 x i64> %bits, splat (i64 4503599627370495)
+  %mb = or <4 x i64> %mant, splat (i64 4607182418800017408)
+  %m0 = bitcast <4 x i64> %mb to <4 x double>
+  %gt = fcmp ogt <4 x double> %m0, splat (double f0x3FF6A09E667F3BCD)
+  %half = fmul <4 x double> %m0, splat (double 0.5)
+  %m = select <4 x i1> %gt, <4 x double> %half, <4 x double> %m0
+  ; Same centered odd series as log_mant.
+  %num = fsub <4 x double> %m, splat (double 1.0)
+  %den = fadd <4 x double> %m, splat (double 1.0)
+  %s = fdiv <4 x double> %num, %den
+  %z = fmul <4 x double> %s, %s
+  %p1 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %z, <4 x double> splat (double f0x3FBAF286BCA1AF28), <4 x double> splat (double f0x3FBE1E1E1E1E1E1E))
+  %p2 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %z, <4 x double> %p1, <4 x double> splat (double f0x3FC1111111111111))
+  %p3 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %z, <4 x double> %p2, <4 x double> splat (double f0x3FC3B13B13B13B14))
+  %p4 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %z, <4 x double> %p3, <4 x double> splat (double f0x3FC745D1745D1746))
+  %p5 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %z, <4 x double> %p4, <4 x double> splat (double f0x3FCC71C71C71C71C))
+  %p6 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %z, <4 x double> %p5, <4 x double> splat (double f0x3FD2492492492492))
+  %p7 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %z, <4 x double> %p6, <4 x double> splat (double f0x3FD999999999999A))
+  %p8 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %z, <4 x double> %p7, <4 x double> splat (double f0x3FE5555555555555))
+  %sz = fmul <4 x double> %s, %z
+  %s2 = fmul <4 x double> splat (double 2.0), %s
+  %lm = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %sz, <4 x double> %p8, <4 x double> %s2)
+  %raw = lshr <4 x i64> %bits, splat (i64 52)
+  %bias = select <4 x i1> %sub, <4 x i64> splat (i64 1077), <4 x i64> splat (i64 1023)
+  %e0 = sub <4 x i64> %raw, %bias
+  %adj = zext <4 x i1> %gt to <4 x i64>
+  %exp = add <4 x i64> %e0, %adj
+  %e = trunc <4 x i64> %exp to <4 x i32>
+  %ed = sitofp <4 x i32> %e to <4 x double>
+  %lo = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %ed, <4 x double> splat (double f0x3DEA39EF35793C76), <4 x double> %lm)
+  %sum = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %ed, <4 x double> splat (double f0x3FE62E42FEE00000), <4 x double> %lo)
+  %neg = fcmp olt <4 x double> %x, zeroinitializer
+  %zero = fcmp oeq <4 x double> %x, zeroinitializer
+  %pass = fcmp ueq <4 x double> %x, splat (double +inf)
+  %domain = select <4 x i1> %neg, <4 x double> splat (double +qnan), <4 x double> %sum
+  %pole = select <4 x i1> %zero, <4 x double> splat (double -inf), <4 x double> %domain
+  %result = select <4 x i1> %pass, <4 x double> %x, <4 x double> %pole
+  ret <4 x double> %result
 }
 
 define internal double @erfinv_halley_step(double %y, double %ax, double %om) nounwind memory(none) alwaysinline {
