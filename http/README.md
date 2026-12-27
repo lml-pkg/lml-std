@@ -72,7 +72,12 @@ a reused buffer, save the original length and consume only the appended range.
 On failure the old prefix remains valid; reload the data pointer because a partial
 read may have reallocated it. Always free the buffer, even on error.
 
-The receive timeout is not a wall-clock deadline (resolve/connect: 8 s each,
+Validate the returned JSON and any application-level completeness checks even on
+`200`. On both Windows runners an orderly TLS close after 4096 of 8192 declared
+bytes produced a successful short response. The wrapper reads to WinHTTP EOF;
+it does not independently compare the byte count with `Content-Length`.
+
+The receive timeout can fire late and is not a wall-clock deadline (resolve/connect: 8 s each,
 send: 15 s). There is **no per-request cancellation**. Session close is not an
 abort signal; a request that acquired its reference can finish. To abandon a
 result, let the worker return before releasing its inputs or outputs. Do not

@@ -32,7 +32,8 @@ public static class WinHttpLoopback
         if (!ok) throw new InvalidOperationException(message);
     }
 
-    static void Serve(TcpListener server, X509Certificate2 cert, string test, IntPtr session)
+    static void Serve(TcpListener server, X509Certificate2 cert, string test, IntPtr session,
+        ManualResetEventSlim clientFinished)
     {
         using var client = server.AcceptTcpClient();
         client.ReceiveTimeout = client.SendTimeout = 8000;
@@ -67,7 +68,9 @@ public static class WinHttpLoopback
         if (stall) {
             tls.Write(new byte[4096], 0, 4096);
             tls.Flush();
-            Thread.Sleep(3000); // Withhold the second chunk beyond the receive timeout.
+            // WinHTTP's timer can fire several seconds late. Do not convert a stall
+            // into an orderly EOF: some versions accept a short body on close.
+            Check(clientFinished.Wait(TimeSpan.FromSeconds(40)), "no receive timeout");
         } else tls.Write(Json, 0, Json.Length);
     }
 
@@ -83,11 +86,14 @@ public static class WinHttpLoopback
                 server.Start();
                 ushort port = (ushort)((IPEndPoint)server.LocalEndpoint).Port;
                 var cert = test == "untrusted" ? untrusted : trusted;
-                var task = test == "invalid" ? Task.CompletedTask : Task.Run(() => Serve(server, cert, test, session));
+                using var finished = new ManualResetEventSlim();
+                var task = test == "invalid" ? Task.CompletedTask :
+                    Task.Run(() => Serve(server, cert, test, session, finished));
                 int saved = buf.Length;
                 int ok = lml_http_request_w(session, null, "POST", "127.0.0.1", port, 1,
                     test == "invalid" ? "bad" : Target, "Content-Type: application/json\r\nX-Test: local",
                     Json, Json.Length, test == "timeout" ? 500 : 5000, ref buf, out int status, out int error);
+                finished.Set();
                 server.Stop();
                 task.GetAwaiter().GetResult();
                 Console.WriteLine($"WinHTTP {test}: ok={ok} status={status} error={error} length={buf.Length}");
