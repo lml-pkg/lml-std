@@ -38,7 +38,7 @@ define dso_local double @lml_time_monotonic_sec() nounwind {
 entry:
   %ns = call i64 @lml_time_monotonic_ns()
   %d = sitofp i64 %ns to double
-  %s = fmul double %d, 0x3E112E0BE826D695 ; 1e-9
+  %s = fmul double %d, f0x3E112E0BE826D695 ; 1e-9
   ret double %s
 }
 

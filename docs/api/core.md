@@ -426,7 +426,7 @@ declare double @lml_dclamp(double %v, double %lo, double %hi)
 FP64: Clamp a double between ordered inclusive bounds; pass finite values for ordinary saturation.
 
 - [Implementation](../../core/core.ll#L979): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L614)
+- [Direct test](../../tests/test_core_math.ll#L621)
 
 ## lml_dmax
 
@@ -437,7 +437,7 @@ declare double @lml_dmax(double %a, double %b)
 FP64: Return the numeric maximum, preferring a number over one NaN and positive zero on a zero tie.
 
 - [Implementation](../../core/core.ll#L963): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L612)
+- [Direct test](../../tests/test_core_math.ll#L619)
 
 ## lml_dmin
 
@@ -448,7 +448,7 @@ declare double @lml_dmin(double %a, double %b)
 FP64: Return the numeric minimum, preferring a number over one NaN and negative zero on a zero tie.
 
 - [Implementation](../../core/core.ll#L947): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L609)
+- [Direct test](../../tests/test_core_math.ll#L616)
 
 ## lml_exit
 
@@ -606,7 +606,7 @@ declare i64 @lml_hash_f64(double %v, i64 %seed)
 FP64: Hash a double with signed zeros normalized. Use the same seed for comparable results.
 
 - [Implementation](../../core/hash.ll#L98): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L603)
+- [Direct test](../../tests/test_core_math.ll#L610)
 
 ## lml_hash_u64
 

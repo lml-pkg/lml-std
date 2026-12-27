@@ -394,7 +394,7 @@ entry:
   ; H6a: cbrt(1e308), cbrt(-1e308), cbrt(DBL_MAX)
   %cb_p = call double @lml_cbrt(double 1.0e+308)
   %cb_n = call double @lml_cbrt(double -1.0e+308)
-  %cb_m = call double @lml_cbrt(double 0x7FEFFFFFFFFFFFFF)
+  %cb_m = call double @lml_cbrt(double f0x7FEFFFFFFFFFFFFF)
   %ck0 = call i1 @ulp64_le(double %cb_p, i64 6143072863556699625, i64 2)
   %cb_n_neg = fneg double %cb_n
   %ck1 = call i1 @ulp64_le(double %cb_n_neg, i64 6143072863556699625, i64 2)
@@ -407,18 +407,18 @@ entry:
   call void @lml_test_record(ptr @t_math_cbrt, i32 %cb_i)
 
   ; H6b: hypot(NaN, 0.0) == NaN, hypot(Inf, NaN) == +Inf, hypotf equivalents
-  %hy1 = call double @lml_hypot(double 0x7FF8000000000000, double 0.0)
-  %hy2 = call double @lml_hypot(double 0.0, double 0x7FF8000000000000)
-  %hy3 = call double @lml_hypot(double 0x7FF0000000000000, double 0x7FF8000000000000)
-  %hy4 = call double @lml_hypot(double 0x7FF8000000000000, double 0xFFF0000000000000)
-  %hyf1 = call float @lml_hypotf(float 0x7FF8000000000000, float 0.0)
-  %hyf2 = call float @lml_hypotf(float 0x7FF0000000000000, float 0x7FF8000000000000)
+  %hy1 = call double @lml_hypot(double f0x7FF8000000000000, double 0.0)
+  %hy2 = call double @lml_hypot(double 0.0, double f0x7FF8000000000000)
+  %hy3 = call double @lml_hypot(double f0x7FF0000000000000, double f0x7FF8000000000000)
+  %hy4 = call double @lml_hypot(double f0x7FF8000000000000, double f0xFFF0000000000000)
+  %hyf1 = call float @lml_hypotf(float f0x7FC00000, float 0.0)
+  %hyf2 = call float @lml_hypotf(float f0x7F800000, float f0x7FC00000)
   %hk0 = fcmp uno double %hy1, %hy1
   %hk1 = fcmp uno double %hy2, %hy2
-  %hk2 = fcmp oeq double %hy3, 0x7FF0000000000000
-  %hk3 = fcmp oeq double %hy4, 0x7FF0000000000000
+  %hk2 = fcmp oeq double %hy3, f0x7FF0000000000000
+  %hk3 = fcmp oeq double %hy4, f0x7FF0000000000000
   %hk4 = fcmp uno float %hyf1, %hyf1
-  %hk5 = fcmp oeq float %hyf2, 0x7FF0000000000000
+  %hk5 = fcmp oeq float %hyf2, f0x7F800000
   %ha0 = and i1 %hk0, %hk1
   %ha1 = and i1 %hk2, %hk3
   %ha2 = and i1 %hk4, %hk5
@@ -439,9 +439,9 @@ entry:
   %sf_2p30 = call float @lml_sinf(float 1073741824.0)
   %cf_2p30 = call float @lml_cosf(float 1073741824.0)
   %tf_2p30 = call float @lml_tanf(float 1073741824.0)
-  %sf_1e15 = call float @lml_sinf(float 0x430C6BF520000000)
-  %cf_1e15 = call float @lml_cosf(float 0x430C6BF520000000)
-  %tf_1e15 = call float @lml_tanf(float 0x430C6BF520000000)
+  %sf_1e15 = call float @lml_sinf(float f0x58635FA9)
+  %cf_1e15 = call float @lml_cosf(float f0x58635FA9)
+  %tf_1e15 = call float @lml_tanf(float f0x58635FA9)
   %s_nz = call double @lml_sin(double -0.0)
   %t_nz = call double @lml_tan(double -0.0)
   %sf_nz = call float @lml_sinf(float -0.0)
@@ -491,17 +491,17 @@ entry:
   call void @lml_test_record(ptr @t_math_trig, i32 %trig_i)
 
   ; M3a: pow IEEE-754 edge cases & <= 2 ULP accuracy on pow(2,1000), pow(10,308), pow(sqrt2,2000)
-  %pw_m1p = call double @lml_pow(double -1.0, double 0x7FF0000000000000)
-  %pw_m1n = call double @lml_pow(double -1.0, double 0xFFF0000000000000)
-  %pw_nip = call double @lml_pow(double 0xFFF0000000000000, double 2.5)
-  %pw_nin = call double @lml_pow(double 0xFFF0000000000000, double -2.5)
-  %pw_ni3 = call double @lml_pow(double 0xFFF0000000000000, double 3.0)
+  %pw_m1p = call double @lml_pow(double -1.0, double f0x7FF0000000000000)
+  %pw_m1n = call double @lml_pow(double -1.0, double f0xFFF0000000000000)
+  %pw_nip = call double @lml_pow(double f0xFFF0000000000000, double 2.5)
+  %pw_nin = call double @lml_pow(double f0xFFF0000000000000, double -2.5)
+  %pw_ni3 = call double @lml_pow(double f0xFFF0000000000000, double 3.0)
   %pw_nz3 = call double @lml_pow(double -0.0, double 3.0)
   %pw_nzm3 = call double @lml_pow(double -0.0, double -3.0)
   %pw_nz2 = call double @lml_pow(double -0.0, double 2.0)
   %pw_2_1k = call double @lml_pow(double 2.0, double 1000.0)
   %pw_10_3 = call double @lml_pow(double 10.0, double 308.0)
-  %pw_sq2 = call double @lml_pow(double 0x3FF6A09E667F3BCD, double 2000.0)
+  %pw_sq2 = call double @lml_pow(double f0x3FF6A09E667F3BCD, double 2000.0)
 
   %pw_nin_b = bitcast double %pw_nin to i64
   %pw_nz3_b = bitcast double %pw_nz3 to i64
@@ -509,11 +509,11 @@ entry:
 
   %pk0 = fcmp oeq double %pw_m1p, 1.0
   %pk1 = fcmp oeq double %pw_m1n, 1.0
-  %pk2 = fcmp oeq double %pw_nip, 0x7FF0000000000000
+  %pk2 = fcmp oeq double %pw_nip, f0x7FF0000000000000
   %pk3 = icmp eq i64 %pw_nin_b, 0 ; +0.0
-  %pk4 = fcmp oeq double %pw_ni3, 0xFFF0000000000000
+  %pk4 = fcmp oeq double %pw_ni3, f0xFFF0000000000000
   %pk5 = icmp eq i64 %pw_nz3_b, -9223372036854775808 ; -0.0
-  %pk6 = fcmp oeq double %pw_nzm3, 0xFFF0000000000000 ; -Inf
+  %pk6 = fcmp oeq double %pw_nzm3, f0xFFF0000000000000 ; -Inf
   %pk7 = icmp eq i64 %pw_nz2_b, 0 ; +0.0
   %pk8 = call i1 @ulp64_le(double %pw_2_1k, i64 9110782046170513408, i64 2)
   %pk9 = call i1 @ulp64_le(double %pw_10_3, i64 9214871658872686752, i64 2)
@@ -533,10 +533,10 @@ entry:
   call void @lml_test_record(ptr @t_math_pow, i32 %pow_i)
 
   ; M3b: lml_exp(0x40862E42FEFA39EF) finite (<= 2 ULP), next double overflows to +Inf
-  %ex_fin = call double @lml_exp(double 0x40862E42FEFA39EF)
-  %ex_ovf = call double @lml_exp(double 0x40862E42FEFA39F0)
+  %ex_fin = call double @lml_exp(double f0x40862E42FEFA39EF)
+  %ex_ovf = call double @lml_exp(double f0x40862E42FEFA39F0)
   %ek0 = call i1 @ulp64_le(double %ex_fin, i64 9218868437227405098, i64 2)
-  %ek1 = fcmp oeq double %ex_ovf, 0x7FF0000000000000
+  %ek1 = fcmp oeq double %ex_ovf, f0x7FF0000000000000
   %exp_ok = and i1 %ek0, %ek1
   %exp_i = zext i1 %exp_ok to i32
   call void @lml_test_record(ptr @t_math_exp, i32 %exp_i)

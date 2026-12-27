@@ -302,18 +302,18 @@ entry:
 define internal void @test_math() nounwind {
 entry:
   ; f64 core checks
-  %s1 = call double @lml_sin(double 0x3FF921FB54442D18) ; pi/2
-  %c1 = call double @lml_cos(double 0x400921FB54442D18) ; pi
+  %s1 = call double @lml_sin(double f0x3FF921FB54442D18) ; pi/2
+  %c1 = call double @lml_cos(double f0x400921FB54442D18) ; pi
   %e1 = call double @lml_exp(double 1.0)
-  %l1 = call double @lml_log(double 0x4005BF0A8B145769) ; e
+  %l1 = call double @lml_log(double f0x4005BF0A8B145769) ; e
   %pw = call double @lml_pow(double 2.0, double 10.0)
   %at = call double @lml_atan2(double 1.0, double 1.0)
   %k0 = call i1 @near_d(double %s1, double 1.0, double 1.0e-12)
   %k1 = call i1 @near_d(double %c1, double -1.0, double 1.0e-12)
-  %k2 = call i1 @near_d(double %e1, double 0x4005BF0A8B145769, double 1.0e-12)
+  %k2 = call i1 @near_d(double %e1, double f0x4005BF0A8B145769, double 1.0e-12)
   %k3 = call i1 @near_d(double %l1, double 1.0, double 1.0e-12)
   %k4 = call i1 @near_d(double %pw, double 1024.0, double 1.0e-9)
-  %k5 = call i1 @near_d(double %at, double 0x3FE921FB54442D18, double 1.0e-12)
+  %k5 = call i1 @near_d(double %at, double f0x3FE921FB54442D18, double 1.0e-12)
   %d0 = and i1 %k0, %k1
   %d1 = and i1 %k2, %k3
   %d2 = and i1 %k4, %k5
@@ -323,13 +323,13 @@ entry:
   call void @lml_test_record(ptr @t_math_f64, i32 %doki)
 
   ; f32 + fast_exp + f16 half + sRGB
-  %sf = call float @lml_sinf(float 0x3FF921FB60000000)
+  %sf = call float @lml_sinf(float f0x3FC90FDB)
   %cf = call float @lml_cosf(float 0.0)
   %ef = call float @lml_expf(float 1.0)
-  %lf = call float @lml_logf(float 0x4005BF0A80000000)
-  %fe_neg = call float @lml_expf_approx(float 0xFFF0000000000000) ; -Inf -> 0
-  %fe_pos = call float @lml_expf_approx(float 0x7FF0000000000000) ; +Inf -> +Inf
-  %fe_nan = call float @lml_expf_approx(float 0x7FF8000000000000) ; NaN -> NaN
+  %lf = call float @lml_logf(float f0x402DF854)
+  %fe_neg = call float @lml_expf_approx(float f0xFF800000) ; -Inf -> 0
+  %fe_pos = call float @lml_expf_approx(float f0x7F800000) ; +Inf -> +Inf
+  %fe_nan = call float @lml_expf_approx(float f0x7FC00000) ; NaN -> NaN
   %h_max = call i16 @lml_f32_to_half(float 65504.0)
   %f_max = call float @lml_half_to_f32(i16 %h_max)
   %sr_lin = call float @lml_srgb_to_linear(float 0.5)
@@ -340,11 +340,11 @@ entry:
   %f2 = call i1 @mc_ulp32_le(float %ef, i32 1076754516, i32 1)
   %f3 = call i1 @mc_ulp32_le(float %lf, i32 1065353216, i32 1)
   %f4 = fcmp oeq float %fe_neg, 0.0
-  %f5 = fcmp oeq float %fe_pos, 0x7FF0000000000000
+  %f5 = fcmp oeq float %fe_pos, f0x7F800000
   %f6 = fcmp uno float %fe_nan, %fe_nan
   %f7 = icmp eq i16 %h_max, 31743 ; 0x7BFF
   %f8 = fcmp oeq float %f_max, 65504.0
-  %f9 = call i1 @near_f(float %sr_rt, float 0.5, float 0x3EE4F8B580000000)
+  %f9 = call i1 @near_f(float %sr_rt, float 0.5, float f0x3727C5AC)
 
   %m0 = and i1 %f0, %f1
   %m1 = and i1 %f2, %f3
@@ -444,26 +444,26 @@ entry:
   %jbv = alloca i32, align 4
   ; 1. Math STD2-M8, M9, L5
   ; ldexp double-rounding subnormal trap -> must match 0x0000000020000001 bit-for-bit (0 ULP)
-  %ld_got = call double @lml_ldexp(double 0x3EB0000000BC0000, i32 -1025)
+  %ld_got = call double @lml_ldexp(double f0x3EB0000000BC0000, i32 -1025)
   %ld_b = bitcast double %ld_got to i64
   %m0 = icmp eq i64 %ld_b, 536870913
   ; log2 exact on powers of 2 (subnormal 2^-1074, 2^-1022, 2^0, 2^1023)
-  %l2_sub = call double @lml_log2(double 0x0000000000000001)
-  %l2_min = call double @lml_log2(double 0x0010000000000000)
-  %l2_max = call double @lml_log2(double 0x7FE0000000000000)
+  %l2_sub = call double @lml_log2(double f0x0000000000000001)
+  %l2_min = call double @lml_log2(double f0x0010000000000000)
+  %l2_max = call double @lml_log2(double f0x7FE0000000000000)
   %m1 = fcmp oeq double %l2_sub, -1074.0
   %m2 = fcmp oeq double %l2_min, -1022.0
   %m3 = fcmp oeq double %l2_max, 1023.0
   ; MPFR reference procedure: import exact binary64 inputs, evaluate with
   ; MPFR_RNDN at 256 bits, round to binary64 and reinterpret as signed i64.
-  %em_n = call double @lml_expm1(double 0xBFD62E42FEFA39EF)
-  %em_p = call double @lml_expm1(double 0x3FD62E42FEFA39EF)
-  %lp_n = call double @lml_log1p(double 0xBFD47AE147AE147B)
-  %lp_p = call double @lml_log1p(double 0x3FDAE147AE147AE1)
-  %cb_x = call double @lml_cbrt(double 0x542CF31450AC17FA)
-  %th_x = call double @lml_tanh(double 0x3FCDFE24C735211C)
-  %sh_x = call double @lml_sinh(double 0x3FAF0E082B94B340)
-  %ch_x = call double @lml_cosh(double 0x4086324B1EBB81DC)
+  %em_n = call double @lml_expm1(double f0xBFD62E42FEFA39EF)
+  %em_p = call double @lml_expm1(double f0x3FD62E42FEFA39EF)
+  %lp_n = call double @lml_log1p(double f0xBFD47AE147AE147B)
+  %lp_p = call double @lml_log1p(double f0x3FDAE147AE147AE1)
+  %cb_x = call double @lml_cbrt(double f0x542CF31450AC17FA)
+  %th_x = call double @lml_tanh(double f0x3FCDFE24C735211C)
+  %sh_x = call double @lml_sinh(double f0x3FAF0E082B94B340)
+  %ch_x = call double @lml_cosh(double f0x4086324B1EBB81DC)
   %m4 = call i1 @mc_ulp64_le(double %em_n, i64 -4624424121772439449, i64 2)
   %m5 = call i1 @mc_ulp64_le(double %em_p, i64 4601133428098527026, i64 2)
   %m6 = call i1 @mc_ulp64_le(double %lp_n, i64 -4622752939317367347, i64 2)
@@ -475,7 +475,7 @@ entry:
   ; L5: srgb_to_linear(1.0f) == 1.0f exact & tanh(NaN) == NaN
   %sr1 = call float @lml_srgb_to_linear(float 1.0)
   %m12 = fcmp oeq float %sr1, 1.0
-  %th_nan = call double @lml_tanh(double 0x7FF8000000000000)
+  %th_nan = call double @lml_tanh(double f0x7FF8000000000000)
   %m13 = fcmp uno double %th_nan, %th_nan
   %ma0 = and i1 %m0, %m1
   %ma1 = and i1 %m2, %m3
@@ -735,8 +735,8 @@ entry:
   %s = call float @lml_sub_then_next_up(float 2.0, float 1.0)
   %u = call float @lml_mul_then_next_up(float 2.0, float 0.5)
   %d = call float @lml_mul_then_next_down(float 2.0, float 0.5)
-  %ad = fcmp oeq float %a, 0x3FEFFFFFE0000000
-  %su = fcmp oeq float %s, 0x3FF0000020000000
+  %ad = fcmp oeq float %a, f0x3F7FFFFF
+  %su = fcmp oeq float %s, f0x3F800001
   %mu = fcmp oeq float %u, %s
   %md = fcmp oeq float %d, %a
   %lo = and i1 %ad, %md
@@ -786,10 +786,10 @@ define internal void @test_math_edges() nounwind {
 entry:
   %lo = alloca float, align 4
   %hi = alloca float, align 4
-  %h0 = call double @lml_hypot(double 0x7FEFFFFFFFFFFFFF, double 0x7E50000000000000)
-  %h1 = call double @lml_hypot(double 0x7FE6A09E667F3BCC, double 0x7FE6A09E667F3BCC)
-  %p0 = call double @lml_pow(double 0x3FF57E53701166F2, double 0x40A2C97A3BD74F5B)
-  %p1 = call double @lml_pow(double 0x3FF789B475A1F974, double 0xC09E291DB33005C3)
+  %h0 = call double @lml_hypot(double f0x7FEFFFFFFFFFFFFF, double f0x7E50000000000000)
+  %h1 = call double @lml_hypot(double f0x7FE6A09E667F3BCC, double f0x7FE6A09E667F3BCC)
+  %p0 = call double @lml_pow(double f0x3FF57E53701166F2, double f0x40A2C97A3BD74F5B)
+  %p1 = call double @lml_pow(double f0x3FF789B475A1F974, double f0xC09E291DB33005C3)
   %oh0 = call i1 @mc_ulp64_le(double %h0, i64 9218868437227405312, i64 1)
   %oh1 = call i1 @mc_ulp64_le(double %h1, i64 9218868437227405311, i64 0)
   %op0 = call i1 @mc_ulp64_le(double %p0, i64 9218868437227405311, i64 0)
@@ -799,35 +799,35 @@ entry:
   %limits_3 = and i1 %limits_2, %op1
   %limits_i = zext i1 %limits_3 to i32
   call void @lml_test_record(ptr @t_limits, i32 %limits_i)
-  %cbrt0 = call double @lml_cbrt(double 0x0018B9542E8CC39E)
-  %cbrt1 = call double @lml_cbrt(double 0x0018B9542E8CC39F)
+  %cbrt0 = call double @lml_cbrt(double f0x0018B9542E8CC39E)
+  %cbrt1 = call double @lml_cbrt(double f0x0018B9542E8CC39F)
   %cbrt = fcmp ole double %cbrt0, %cbrt1
-  %log1p0 = call double @lml_log1p(double 0x3FE66782B456B001)
-  %log1p1 = call double @lml_log1p(double 0x3FE66782B456B002)
+  %log1p0 = call double @lml_log1p(double f0x3FE66782B456B001)
+  %log1p1 = call double @lml_log1p(double f0x3FE66782B456B002)
   %log1p = fcmp ole double %log1p0, %log1p1
-  %tanh0 = call double @lml_tanh(double 0x3FE66EA700A94CEA)
-  %tanh1 = call double @lml_tanh(double 0x3FE66EA700A94CEB)
+  %tanh0 = call double @lml_tanh(double f0x3FE66EA700A94CEA)
+  %tanh1 = call double @lml_tanh(double f0x3FE66EA700A94CEB)
   %tanh = fcmp ole double %tanh0, %tanh1
   %mono_1 = and i1 %cbrt, %log1p
   %mono_2 = and i1 %mono_1, %tanh
   %mono_i = zext i1 %mono_2 to i32
   call void @lml_test_record(ptr @t_mono, i32 %mono_i)
 
-  %lerp = call float @lml_lerpf(float 0.25390625, float 0x47EFFFFFE0000000, float 0x47EFFFFFE0000000)
-  %erf = call float @lml_erfinvf(float 0x3FEFFE94C0000000)
-  %erf_max = call float @lml_erfinvf(float 0x3FEFFFFFE0000000)
+  %lerp = call float @lml_lerpf(float 0.25390625, float f0x7F7FFFFF, float f0x7F7FFFFF)
+  %erf = call float @lml_erfinvf(float f0x3F7FF4A6)
+  %erf_max = call float @lml_erfinvf(float f0x3F7FFFFF)
   %erf_p1 = call float @lml_erfinvf(float 1.0)
-  %erf_nan = call float @lml_erfinvf(float 0x7FF8000000000000)
+  %erf_nan = call float @lml_erfinvf(float f0x7FC00000)
   %ok_erf_max = call i1 @mc_ulp32_le(float %erf_max, i32 1081427915, i32 1)
   %ok_erf_p1 = fcmp oeq float %erf_p1, %erf_max
   %ok_erf_nan = fcmp uno float %erf_nan, %erf_nan
   %atan = call float @lml_atan2f(float 176.0, float 171.0)
   ; The exact product (31 * 2^50) * (1082401 * 2^53) is the overflow midpoint.
-  %diff = call float @lml_diff_of_products(float 0x435F000000000000, float 0x4480842100000000, float 1.0, float 1.0)
-  %sum = call float @lml_sum_of_products(float 0x435F000000000000, float 0x4480842100000000, float -1.0, float 1.0)
+  %diff = call float @lml_diff_of_products(float f0x5AF80000, float f0x64042108, float 1.0, float 1.0)
+  %sum = call float @lml_sum_of_products(float f0x5AF80000, float f0x64042108, float -1.0, float 1.0)
   store float 2.0, ptr %lo, align 4
   store float 3.0, ptr %hi, align 4
-  %rc = call i32 @lml_quadratic(float 1.0, float 0x7FF0000000000000, float 1.0, ptr %lo, ptr %hi)
+  %rc = call i32 @lml_quadratic(float 1.0, float f0x7F800000, float 1.0, ptr %lo, ptr %hi)
   %l = load float, ptr %lo, align 4
   %h = load float, ptr %hi, align 4
   %reject = icmp eq i32 %rc, 0
@@ -851,7 +851,7 @@ entry:
   %scalar_i = zext i1 %scalar_7 to i32
   call void @lml_test_record(ptr @t_scalar, i32 %scalar_i)
 
-  %logv = call <4 x float> @lml_log4f(<4 x float> <float 0x36A0000000000000, float 0x0000000000000000, float 0x7FF0000000000000, float 0xBFF0000000000000>)
+  %logv = call <4 x float> @lml_log4f(<4 x float> <float f0x00000001, float f0x00000000, float f0x7F800000, float f0xBF800000>)
   %log0_v = extractelement <4 x float> %logv, i32 0
   %log0_ok = call i1 @mc_ulp32_le(float %log0_v, i32 -1026650416, i32 0)
   %log1_v = extractelement <4 x float> %logv, i32 1
@@ -861,7 +861,7 @@ entry:
   %log3_v = extractelement <4 x float> %logv, i32 3
   %log3_ok = call i1 @mc_ulp32_le(float %log3_v, i32 2143289344, i32 0)
 
-  %expv = call <4 x float> @lml_exp4f_approx(<4 x float> <float 0x40562E42E0000000, float 0xC056800000000000, float 0xFFF0000000000000, float 0x7FF8000000000000>)
+  %expv = call <4 x float> @lml_exp4f_approx(<4 x float> <float f0x42B17217, float f0xC2B40000, float f0xFF800000, float f0x7FC00000>)
   %exp0_v = extractelement <4 x float> %expv, i32 0
   %exp0_ok = call i1 @mc_ulp32_le(float %exp0_v, i32 2139094916, i32 64)
   %exp1_v = extractelement <4 x float> %expv, i32 1
@@ -962,7 +962,7 @@ entry:
   %zeros = and i1 %ab, %exact
   %inf = call float @lml_div_then_next_up(float 1.0, float 0.0)
   %nan = call float @lml_div_then_next_down(float 0.0, float 0.0)
-  %c = fcmp oeq float %inf, 0x7FF0000000000000
+  %c = fcmp oeq float %inf, f0x7F800000
   %d = fcmp uno float %nan, %nan
   %cd = and i1 %c, %d
   %edge = and i1 %cd, %zeros

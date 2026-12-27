@@ -4,7 +4,7 @@ This repository holds the cross-platform Zero-CRT / zero-libc LLVM IR standard l
 
 ## Toolchain & LLVM 23+ IR Target
 
-- **Minimum toolchain**: **LLVM / Clang 23+** (CI pins LLVM 23.1.7 on Linux, Windows, and Homebrew macOS). Do **not** maintain backward compatibility with LLVM 18–22.
+- **Minimum toolchain**: **LLVM / Clang 23+** (CI pins LLVM 23.1.8 on Linux and Windows; macOS uses Homebrew LLVM 23+). Do **not** maintain backward compatibility with LLVM 18–22.
 - **No deprecated attributes or syntax**:
   - Never use `undef` — always use `poison`.
   - Never use deprecated `readonly`, `readnone`, `writeonly`, or `nocapture`.
@@ -18,7 +18,7 @@ This repository holds the cross-platform Zero-CRT / zero-libc LLVM IR standard l
   - Use `ptrtoaddr` for pure non-escaping address arithmetic (alignment offsets, overlap checks, stack-range probes). Keep `ptrtoint` for Linux `@lml_sys*` kernel syscalls because the kernel dereferences/captures the pointer address.
 - **Entry-block `alloca` & exact `float` literals**:
   - All `alloca` instructions must live in the function's `entry:` basic block.
-  - Every `float` constant must be an exact dyadic decimal (`0.0`, `1.0`, `5.000000e-01`, etc.) or an exact IEEE-754 hex double (`0x...`) whose lower 29 bits are zero.
+  - Use exact dyadic decimals or LLVM 23 native IEEE bit literals (`float f0x3F800000`, `double f0x3FF0000000000000`). Use signed specials for infinity/NaNs or native bits for exact payloads. Do not emit deprecated double-encoded `0x` literals.
 
 ## Zero-CRT / Zero-Libc & ABI Stability
 

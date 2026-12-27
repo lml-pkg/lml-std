@@ -24,25 +24,25 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Cache LLVM 23.1.7 (Windows x64)
+      - name: Cache LLVM 23.1.8 (Windows x64)
         id: cache-llvm-win
         uses: actions/cache@v4
         with:
           path: C:\llvm-23
-          key: llvm-23.1.7-win-x64
+          key: llvm-23.1.8-win-x64
 
-      - name: Install LLVM 23.1.7 (Windows x64)
+      - name: Install LLVM 23.1.8 (Windows x64)
         if: steps.cache-llvm-win.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/clang+llvm-23.1.7-x86_64-pc-windows-msvc.tar.xz"
-          $tarball = Join-Path $env:RUNNER_TEMP "llvm-23.1.7-win-x64.tar.xz"
+          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.8/clang+llvm-23.1.8-x86_64-pc-windows-msvc.tar.xz"
+          $tarball = Join-Path $env:RUNNER_TEMP "llvm-23.1.8-win-x64.tar.xz"
           curl.exe -fsSL -o $tarball $url
-          if ($LASTEXITCODE -ne 0) { throw "Failed to download LLVM 23.1.7 for Windows" }
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download LLVM 23.1.8 for Windows" }
           New-Item -ItemType Directory -Force -Path "C:\llvm-23" | Out-Null
           tar.exe -xf $tarball --strip-components=1 -C "C:\llvm-23"
-          if ($LASTEXITCODE -ne 0) { throw "Failed to extract LLVM 23.1.7 for Windows" }
+          if ($LASTEXITCODE -ne 0) { throw "Failed to extract LLVM 23.1.8 for Windows" }
           Remove-Item -Force $tarball
           # Trim large non-compiler components so the cached toolchain stays compact
           Remove-Item -Recurse -Force -ErrorAction SilentlyContinue `
@@ -169,40 +169,40 @@ jobs:
           ref: ${{ env.LML_BOOTSTRAP }}
           path: _lml
 
-      - name: Cache LLVM 23.1.7 (Linux x64)
+      - name: Cache LLVM 23.1.8 (Linux x64)
         id: cache-llvm-linux
         uses: actions/cache@v4
         with:
           path: ~/.local/llvm-23
-          key: llvm-23.1.7-linux-x64-mpfr-v1
+          key: llvm-23.1.8-linux-x64-mpfr-v1
 
-      - name: Install LLVM 23.1.7 (Linux x64)
+      - name: Install LLVM 23.1.8 (Linux x64)
         if: steps.cache-llvm-linux.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p "$HOME/.local/llvm-23"
-          curl -fsSL "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/LLVM-23.1.7-Linux-X64.tar.xz" \
+          curl -fsSL "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.8/LLVM-23.1.8-Linux-X64.tar.xz" \
             | tar -xJ --strip-components=1 -C "$HOME/.local/llvm-23" \
-              'LLVM-23.1.7-Linux-X64/bin/clang' \
-              'LLVM-23.1.7-Linux-X64/bin/clang-23' \
-              'LLVM-23.1.7-Linux-X64/bin/clang++' \
-              'LLVM-23.1.7-Linux-X64/bin/lld' \
-              'LLVM-23.1.7-Linux-X64/bin/ld.lld' \
-              'LLVM-23.1.7-Linux-X64/bin/lld-link' \
-              'LLVM-23.1.7-Linux-X64/bin/ld64.lld' \
-              'LLVM-23.1.7-Linux-X64/bin/opt' \
-              'LLVM-23.1.7-Linux-X64/bin/llc' \
-              'LLVM-23.1.7-Linux-X64/bin/llvm-readobj' \
-              'LLVM-23.1.7-Linux-X64/bin/llvm-readelf' \
-              'LLVM-23.1.7-Linux-X64/bin/llvm-link' \
-              'LLVM-23.1.7-Linux-X64/bin/llvm-ar' \
-              'LLVM-23.1.7-Linux-X64/bin/llvm-nm' \
-              'LLVM-23.1.7-Linux-X64/bin/llvm-as' \
-              'LLVM-23.1.7-Linux-X64/bin/llvm-dis' \
-              'LLVM-23.1.7-Linux-X64/bin/llvm-extract' \
-              'LLVM-23.1.7-Linux-X64/bin/llvm-objdump' \
-              'LLVM-23.1.7-Linux-X64/lib/clang'
+              'LLVM-23.1.8-Linux-X64/bin/clang' \
+              'LLVM-23.1.8-Linux-X64/bin/clang-23' \
+              'LLVM-23.1.8-Linux-X64/bin/clang++' \
+              'LLVM-23.1.8-Linux-X64/bin/lld' \
+              'LLVM-23.1.8-Linux-X64/bin/ld.lld' \
+              'LLVM-23.1.8-Linux-X64/bin/lld-link' \
+              'LLVM-23.1.8-Linux-X64/bin/ld64.lld' \
+              'LLVM-23.1.8-Linux-X64/bin/opt' \
+              'LLVM-23.1.8-Linux-X64/bin/llc' \
+              'LLVM-23.1.8-Linux-X64/bin/llvm-readobj' \
+              'LLVM-23.1.8-Linux-X64/bin/llvm-readelf' \
+              'LLVM-23.1.8-Linux-X64/bin/llvm-link' \
+              'LLVM-23.1.8-Linux-X64/bin/llvm-ar' \
+              'LLVM-23.1.8-Linux-X64/bin/llvm-nm' \
+              'LLVM-23.1.8-Linux-X64/bin/llvm-as' \
+              'LLVM-23.1.8-Linux-X64/bin/llvm-dis' \
+              'LLVM-23.1.8-Linux-X64/bin/llvm-extract' \
+              'LLVM-23.1.8-Linux-X64/bin/llvm-objdump' \
+              'LLVM-23.1.8-Linux-X64/lib/clang'
 
       - name: Configure LLVM 23 PATH & install OpenSSL dev + qemu-user (aarch64)
         run: |

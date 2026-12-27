@@ -352,7 +352,7 @@ fin_n1:
   %f14 = icmp eq i32 %p_nan, 1
   %f15 = fcmp uno double %dv_nan, %dv_nan
   %f16 = icmp eq i32 %p_inf, 1
-  %f17 = fcmp oeq double %dv_inf, 0x7FF0000000000000
+  %f17 = fcmp oeq double %dv_inf, f0x7FF0000000000000
   %f18 = icmp ne i32 %fsci_eq, 0
   %fa1 = and i1 %f1, %f2
   %fa2 = and i1 %f3, %f4

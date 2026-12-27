@@ -194,7 +194,7 @@ entry:
   call i32 @lml_json_write_i32(ptr %v, i32 0)
   call i32 @lml_json_write_i64(ptr %v, i64 0)
   call i32 @lml_json_write_u64(ptr %v, i64 0)
-  %nf = call i32 @lml_json_write_f64(ptr %v, double 0x7FF0000000000000)
+  %nf = call i32 @lml_json_write_f64(ptr %v, double f0x7FF0000000000000)
   call void @lml_buf_clear(ptr %v)
   call i32 @lml_buf_push_u8(ptr %v, i8 123)
   call i32 @lml_json_write_kv_string(ptr %v, ptr @letter, ptr @letters, i32 1)

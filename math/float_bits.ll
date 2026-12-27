@@ -106,7 +106,7 @@ special:
 ; API: Step toward positive infinity by one FP32 value. Either signed zero steps to the smallest positive subnormal.
 define dso_local float @lml_next_float_up(float %v_in) nounwind memory(none) {
 entry:
-  %is_pinf = fcmp oeq float %v_in, 0x7FF0000000000000
+  %is_pinf = fcmp oeq float %v_in, f0x7F800000
   %is_nan = fcmp uno float %v_in, %v_in
   %pass = or i1 %is_pinf, %is_nan
   br i1 %pass, label %ret_v, label %step
@@ -127,7 +127,7 @@ step:
 ; API: Step toward negative infinity by one FP32 value. Either signed zero steps to the smallest negative subnormal.
 define dso_local float @lml_next_float_down(float %v_in) nounwind memory(none) {
 entry:
-  %is_ninf = fcmp oeq float %v_in, 0xFFF0000000000000
+  %is_ninf = fcmp oeq float %v_in, f0xFF800000
   %is_nan = fcmp uno float %v_in, %v_in
   %pass = or i1 %is_ninf, %is_nan
   br i1 %pass, label %ret_v, label %step
@@ -409,15 +409,15 @@ done:
 ; API: Decode a normalized sRGB component, not a byte index. Alpha is not a color component.
 define dso_local float @lml_srgb_to_linear(float %v) nounwind memory(none) {
 entry:
-  %le = fcmp ole float %v, 0x3FA4B5DCC0000000 ; 0.04045
+  %le = fcmp ole float %v, f0x3D25AEE6 ; 0.04045
   br i1 %le, label %lin, label %pow_b
 lin:
-  %r1 = fmul float %v, 0x3FB3D07220000000 ; 1 / 12.92
+  %r1 = fmul float %v, f0x3D9E8391 ; 1 / 12.92
   ret float %r1
 pow_b:
   ; v * (1/1.055) + (0.055/1.055) -- avoids fdiv and evaluates to exact 1.0f at v == 1.0f
-  %q = call float @llvm.fmuladd.f32(float %v, float 0x3FEE54EDC0000000, float 0x3FAAB12320000000)
-  %r2 = call float @lml_powf(float %q, float 0x4003333340000000) ; ^ 2.4
+  %q = call float @llvm.fmuladd.f32(float %v, float f0x3F72A76E, float f0x3D558919)
+  %r2 = call float @lml_powf(float %q, float f0x4019999A) ; ^ 2.4
   ret float %r2
 }
 
@@ -434,14 +434,14 @@ chk1:
 ret1:
   ret float 1.0
 chk_t:
-  %le_t = fcmp ole float %v, 0x3F69A5C380000000 ; 0.0031308
+  %le_t = fcmp ole float %v, f0x3B4D2E1C ; 0.0031308
   br i1 %le_t, label %lin, label %pow_b
 lin:
-  %r1 = fmul float %v, 0x4029D70A40000000 ; * 12.92
+  %r1 = fmul float %v, f0x414EB852 ; * 12.92
   ret float %r1
 pow_b:
-  %p = call float @lml_powf(float %v, float 0x3FDAAAAAA0000000) ; ^ (1/2.4)
-  %r2 = call float @llvm.fmuladd.f32(float %p, float 0x3FF0E147A0000000, float 0xBFAC28F5C0000000) ; * 1.055 - 0.055
+  %p = call float @lml_powf(float %v, float f0x3ED55555) ; ^ (1/2.4)
+  %r2 = call float @llvm.fmuladd.f32(float %p, float f0x3F870A3D, float f0xBD6147AE) ; * 1.055 - 0.055
   ret float %r2
 }
 
@@ -452,7 +452,7 @@ pow_b:
 ; API: FP64: Step toward positive infinity by one FP64 value. Either signed zero steps to the smallest positive subnormal.
 define dso_local double @lml_next_double_up(double %v_in) nounwind memory(none) {
 entry:
-  %is_pinf = fcmp oeq double %v_in, 0x7FF0000000000000
+  %is_pinf = fcmp oeq double %v_in, f0x7FF0000000000000
   %is_nan = fcmp uno double %v_in, %v_in
   %pass = or i1 %is_pinf, %is_nan
   br i1 %pass, label %ret_v, label %step
@@ -473,7 +473,7 @@ step:
 ; API: FP64: Step toward negative infinity by one FP64 value. Either signed zero steps to the smallest negative subnormal.
 define dso_local double @lml_next_double_down(double %v_in) nounwind memory(none) {
 entry:
-  %is_ninf = fcmp oeq double %v_in, 0xFFF0000000000000
+  %is_ninf = fcmp oeq double %v_in, f0xFFF0000000000000
   %is_nan = fcmp uno double %v_in, %v_in
   %pass = or i1 %is_ninf, %is_nan
   br i1 %pass, label %ret_v, label %step
@@ -563,21 +563,21 @@ define internal { double, double } @two_prod_f64(double %a, double %b) nounwind 
 entry:
   %p = fmul double %a, %b
   %ap = call double @llvm.fabs.f64(double %p)
-  %p_fin = fcmp olt double %ap, 0x7FF0000000000000
+  %p_fin = fcmp olt double %ap, f0x7FF0000000000000
   %aa = call double @llvm.fabs.f64(double %a)
   %ab = call double @llvm.fabs.f64(double %b)
   ; Scale operands exceeding 2^995 (or when |p| > 2^1020) by 2^-28 so Dekker splitting never overflows.
-  %a_big = fcmp ogt double %aa, 0x7E20000000000000
-  %b_big = fcmp ogt double %ab, 0x7E20000000000000
-  %p_big = fcmp ogt double %ap, 0x7FB0000000000000
+  %a_big = fcmp ogt double %aa, f0x7E20000000000000
+  %b_big = fcmp ogt double %ab, f0x7E20000000000000
+  %p_big = fcmp ogt double %ap, f0x7FB0000000000000
   %a_ge_b = fcmp oge double %aa, %ab
   %sa_p = and i1 %p_big, %a_ge_b
   %sa = or i1 %a_big, %sa_p
   %b_gt_a = fcmp ogt double %ab, %aa
   %sb_p = and i1 %p_big, %b_gt_a
   %sb = or i1 %b_big, %sb_p
-  %scale_a = select i1 %sa, double 0x3E30000000000000, double 1.0
-  %scale_b = select i1 %sb, double 0x3E30000000000000, double 1.0
+  %scale_a = select i1 %sa, double f0x3E30000000000000, double 1.0
+  %scale_b = select i1 %sb, double f0x3E30000000000000, double 1.0
   %a_s = fmul double %a, %scale_a
   %b_s = fmul double %b, %scale_b
   %p_s = fmul double %a_s, %b_s
@@ -597,8 +597,8 @@ entry:
   %e2 = fadd double %e1, %albh
   %albl = fmul double %al, %bl
   %err_s = fadd double %e2, %albl
-  %inv_a = select i1 %sa, double 0x41B0000000000000, double 1.0
-  %inv_b = select i1 %sb, double 0x41B0000000000000, double 1.0
+  %inv_a = select i1 %sa, double f0x41B0000000000000, double 1.0
+  %inv_b = select i1 %sb, double f0x41B0000000000000, double 1.0
   %inv = fmul double %inv_a, %inv_b
   %err_sc = fmul double %err_s, %inv
   %err_nan = fcmp uno double %err_sc, %err_sc

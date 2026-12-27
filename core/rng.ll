@@ -83,7 +83,7 @@ entry:
   %u = call i32 @lml_rng_uniform_u32(ptr %rng)
   %top = lshr i32 %u, 8
   %f = uitofp i32 %top to float
-  %res = fmul float %f, 0x3E70000000000000 ; 2^-24
+  %res = fmul float %f, f0x33800000 ; 2^-24
   ret float %res
 }
 
@@ -98,7 +98,7 @@ entry:
   %u = or i64 %lo64, %hish
   %top = lshr i64 %u, 11
   %f = uitofp i64 %top to double
-  %res = fmul double %f, 0x3CA0000000000000 ; 2^-53
+  %res = fmul double %f, f0x3CA0000000000000 ; 2^-53
   ret double %res
 }
 

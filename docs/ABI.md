@@ -41,7 +41,7 @@ Portable `.ll` modules omit hardcoded `target datalayout` and `target triple` he
 
 `lml-std` targets **LLVM / Clang 23+** exclusively (no LLVM 18–22 backward compatibility):
 
-1. **Exact `float` literals**: Every `float` constant must be either an exact dyadic decimal (`0.0`, `1.0`, `5.000000e-01`, `1.250000e+00`, integers) or an exact IEEE-754 hex double literal (`0x...`) whose lower 29 bits are zero.
+1. **Exact `float` literals**: Use exact dyadic decimals or LLVM 23 native IEEE bit literals (`float f0x3F800000`, `double f0x3FF0000000000000`). Use signed specials for infinity/NaNs or native bits for exact payloads. Do not emit deprecated double-encoded `0x` literals.
 2. **Entry-block `alloca` only**: All `alloca` instructions must appear in the function's `entry:` basic block.
 3. **Modern LLVM 23 attributes & idioms**:
    - Every `define` must specify `nounwind`.
