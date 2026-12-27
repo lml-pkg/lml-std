@@ -4,7 +4,7 @@
 
 Zero-CRT / zero-libc LLVM IR standard library packages for [`lml`](https://github.com/lml-pkg/lml).
 
-**Requires LLVM / Clang 23+** (CI pins LLVM 23.1.8 on Windows and Linux; macOS uses Homebrew LLVM 23+).
+**Requires LLVM / Clang 23+** (CI pins LLVM 23.1.8 on Linux and 23.1.7 on Windows x64 (no official 23.1.8 x64 host archive); macOS uses Homebrew LLVM 23+).
 
 Desktop, GUI, graphics, and platform-specific ecosystem packages live in [`lml-pkg/lml-ext`](https://github.com/lml-pkg/lml-ext).
 

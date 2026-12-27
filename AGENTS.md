@@ -4,7 +4,7 @@ This repository holds the cross-platform Zero-CRT / zero-libc LLVM IR standard l
 
 ## Toolchain & LLVM 23+ IR Target
 
-- **Minimum toolchain**: **LLVM / Clang 23+** (CI pins LLVM 23.1.8 on Linux and Windows; macOS uses Homebrew LLVM 23+). Do **not** maintain backward compatibility with LLVM 18–22.
+- **Minimum toolchain**: **LLVM / Clang 23+** (CI pins LLVM 23.1.8 on Linux and 23.1.7 on Windows x64 (no official 23.1.8 x64 host archive); macOS uses Homebrew LLVM 23+). Do **not** maintain backward compatibility with LLVM 18–22.
 - **No deprecated attributes or syntax**:
   - Never use `undef` — always use `poison`.
   - Never use deprecated `readonly`, `readnone`, `writeonly`, or `nocapture`.
