@@ -1258,6 +1258,42 @@ declare void @lml_path_stem_into(ptr, ptr, i32)
 @t_regular = private constant [16 x i8] c"fs/regular_only\00"
 @relative = private constant [12 x i8] c"dir/../x.ll\00"
 @file_leaf = private constant [5 x i8] c"x.ll\00"
+@t_utf8_leaf = private constant [13 x i8] c"fs/utf8_leaf\00"
+@utf8_path = private constant [18 x i8] c"/x/A\C3\A9\ED\95\9C\F0\9F\99\82.ll/\00"
+@prefix1 = private constant [2 x i8] c"A\00"
+@prefix3 = private constant [4 x i8] c"A\C3\A9\00"
+@prefix6 = private constant [7 x i8] c"A\C3\A9\ED\95\9C\00"
+@prefix10 = private constant [11 x i8] c"A\C3\A9\ED\95\9C\F0\9F\99\82\00"
+
+define internal i32 @check_leaf_prefix(i32 %cap, ptr %expected) nounwind {
+entry:
+  %name = alloca [16 x i8], align 1
+  %guard = getelementptr i8, ptr %name, i32 %cap
+  store i8 42, ptr %guard
+  call void @lml_path_basename_into(ptr @utf8_path, ptr %name, i32 %cap)
+  %base = call i32 @lml_str_eq(ptr %name, ptr %expected)
+  call void @lml_path_stem_into(ptr @utf8_path, ptr %name, i32 %cap)
+  %stem = call i32 @lml_str_eq(ptr %name, ptr %expected)
+  %g = load i8, ptr %guard
+  %safe = icmp eq i8 %g, 42
+  %both = and i32 %base, %stem
+  %ok = select i1 %safe, i32 %both, i32 0
+  ret i32 %ok
+}
+
+define internal void @test_utf8_leaf() nounwind {
+entry:
+  ; Leave a partial 2-, 3- or 4-byte character, then fit the last one exactly.
+  %a = call i32 @check_leaf_prefix(i32 3, ptr @prefix1)
+  %b = call i32 @check_leaf_prefix(i32 6, ptr @prefix3)
+  %c = call i32 @check_leaf_prefix(i32 10, ptr @prefix6)
+  %d = call i32 @check_leaf_prefix(i32 11, ptr @prefix10)
+  %ab = and i32 %a, %b
+  %cd = and i32 %c, %d
+  %ok = and i32 %ab, %cd
+  call void @lml_test_record(ptr @t_utf8_leaf, i32 %ok)
+  ret void
+}
 
 define internal void @test_native_path() nounwind {
 entry:
@@ -1646,6 +1682,7 @@ entry:
   call void @test_quotes()
   call void @test_path()
   call void @test_native_path()
+  call void @test_utf8_leaf()
   call void @test_core_math()
   call void @test_math_compress_all()
   %created = call i1 @setup_temp()

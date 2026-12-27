@@ -32,8 +32,12 @@ Portable `.ll` modules omit hardcoded `target datalayout` and `target triple` he
 | `lml/compress` | `windows`, `linux`, `macos` | CRC32 (`.rodata` table), Adler-32, RFC 1951 DEFLATE inflate/deflate, zlib, capped gzip |
 | `lml/json` | `windows`, `linux`, `macos` | Streaming RFC 8259 JSON parser & escaper |
 | `lml/cli` | `windows`, `linux`, `macos` | [Argv and option parsing](../cli/README.md), only `lml/core` required |
+| `lml/collections` | `windows`, `linux`, `macos` | [Vectors, lists and string maps](../collections/README.md) |
 | `lml/fs` | `windows`, `linux`, `macos` | Filesystem, atomic write (`.tmp.<pid>.<seq>`, `O_EXCL|O_NOFOLLOW`), streaming FD I/O, env vars, standard dirs |
-| `lml/thread` | `linux-x86_64` | Zero-libc `clone` threads, futex wait/wake, monotonic clock, CPU count, `ParallelFor` / `ParallelFor2D` pool |
+| `lml/process` | `windows`, `linux`, `macos` | [Filters](../process/README.md) on Linux and macOS, fork workers on Linux. Unsupported operations return 0. |
+| `lml/thread` | `windows`, `linux`, `macos` | [Threads, wait/wake, monotonic clock, CPU count and parallel loops](../thread/README.md) |
+| `lml/net` | `windows`, `linux`, `macos` | [IPv4 endpoint parsing and TCP](../net/README.md) |
+| `lml/http1` | `windows`, `linux`, `macos` | [HTTP/1 response framing and plaintext JSON POST](../http1/README.md) |
 | `lml/http` | `windows`, `linux` | Thread-safe refcount-pinned HTTP/HTTPS client (`winhttp.lib` on Windows; dynamic OpenSSL 3 + POSIX sockets on Linux) |
 | `lml/test` | `windows`, `linux`, `macos` | Console unit test harness |
 
@@ -148,7 +152,7 @@ Additional IDs (x86_64 / AArch64): 30 `madvise` (28 / 233), 31 `socket`
 
 ## Thread Pool Concurrency Contract (`lml/thread`)
 
-- **Zero-libc / no-`CLONE_SETTLS` constraint**: `@lml_thread_spawn` invokes Linux `clone(2)` directly with `CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID` and **without `CLONE_SETTLS`** (`tls = 0`, no per-thread `%fs` base or glibc TCB). Spawned threads and thread-pool worker callbacks must execute zero-libc / pure-IR code only and must not call glibc/CRT/OpenSSL routines that access `%fs`-relative TLS (`errno`, `pthread_*`, thread-local `malloc`, `%fs:0x28` stack canary, `_Thread_local`).
+- On Linux x86-64 and AArch64, `@lml_thread_spawn` invokes `clone(2)` directly without `CLONE_SETTLS`. Workers have no independent libc thread-local storage. Use only zero-libc code in spawned threads and worker callbacks. Avoid glibc and OpenSSL calls that depend on TLS, including `errno`, pthread state and thread-local allocation.
 - `@lml_parallel_for` / `@lml_parallel_for_2d` use unsigned offset arithmetic (`total = (u64)end - (u64)start`) and `i64` 2D tile coordinates to prevent signed overflow near `INT64_MAX` / `INT32_MAX`.
 - External calls to `@lml_parallel_init`, `@lml_parallel_cleanup`, `@lml_parallel_for` and `@lml_parallel_for_2d` serialize on the pool mutex. Cleanup waits for active work to finish before reclaiming workers. Only one external caller participates as ID 0 at a time.
 - Within a callback, nested parallel calls execute inline and preserve the caller's ID (0 or worker ID 1 through N−1). Initialization and cleanup from callbacks are ignored, including on ID 0. Avoid waiting inside a callback for another external call that needs the pool mutex.
@@ -163,5 +167,6 @@ take and return `float` (two operands). See [math](../math/README.md) for edge c
 `lml/core`: `ptr @lml_alloc_zero_with_hugepage_hint(i64)` returns `lml_free`-owned zeroed storage;
 `void @lml_advise_hugepage(ptr, i64)` is optional advice only.
 
-`lml/net`: see [network ABI](../net/README.md) for the portable IPv4 parser and
-Linux-only TCP functions. All use the existing 64-bit target ABI.
+The [IPv4 parser and TCP functions](../net/README.md) in `lml/net` support
+Windows and Linux on x86-64 and Arm64, and macOS on Arm64. TCP uses Winsock
+on Windows, direct syscalls on Linux and libSystem on macOS.

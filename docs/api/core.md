@@ -224,7 +224,7 @@ declare i32 @lml_buf64_push_u8(ptr captures(none) %buf, i8 %b)
 Append a single byte and maintain a trailing NUL. Check for 1 before using the new data; growth may invalidate pointers.
 
 - [Implementation](../../core/core.ll#L810): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1560)
+- [Direct test](../../tests/test_std.ll#L1596)
 
 ## lml_buf64_reserve_additional
 
@@ -235,7 +235,7 @@ declare i32 @lml_buf64_reserve_additional(ptr captures(none) %buf, i64 %addition
 Reserve length + additional + one NUL with checked i64 arithmetic. Returns 1 without extending length, 0 on failure. Reload data after growth.
 
 - [Implementation](../../core/core.ll#L753): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1566)
+- [Direct test](../../tests/test_std.ll#L1602)
 
 ## lml_buf_as_cstr
 
@@ -378,7 +378,7 @@ declare i32 @lml_buf_reserve_additional(ptr captures(none) %buf, i32 %additional
 Reserve length + additional + one NUL, at most 128 MiB. Returns 1 without extending length or 0 on failure. Reload data after growth.
 
 - [Implementation](../../core/core.ll#L507): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1565)
+- [Direct test](../../tests/test_std.ll#L1601)
 
 ## lml_buf_take_cstr
 
@@ -516,7 +516,7 @@ declare void @lml_fmt_f32(ptr captures(none) %buf, float %v, i32 %prec)
 Append decimal FP32 using 0–12 fractional digits, ties away from zero. Allocation failure leaves the buffer unchanged.
 
 - [Implementation](../../core/fmt.ll#L1077): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1425)
+- [Direct test](../../tests/test_std.ll#L1461)
 
 ## lml_fmt_f32_fixed
 
@@ -848,7 +848,7 @@ declare i32 @lml_parse_f32(ptr %s, ptr captures(address_is_null) %out_end, ptr c
 Parse a float prefix from NUL-terminated bytes. Check success and the end pointer to require full consumption.
 
 - [Implementation](../../core/fmt.ll#L747): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1417)
+- [Direct test](../../tests/test_std.ll#L1453)
 
 ## lml_parse_f64
 
@@ -1063,7 +1063,7 @@ declare i32 @lml_str_cmp_ascii_icase(ptr captures(none) %a, ptr captures(none) %
 Compare terminated bytes lexicographically after ASCII-only case folding. Zero denotes equality.
 
 - [Implementation](../../core/core.ll#L1259): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1615)
+- [Direct test](../../tests/test_std.ll#L1651)
 
 ## lml_str_copy
 
@@ -1284,7 +1284,7 @@ declare i32 @lml_utf16_to_utf8_buf(ptr captures(address_is_null) %wstr, i32 %wle
 Transcode terminated text. Pass null output to query required UTF-8 bytes; provide extra room for a terminator.
 
 - [Implementation](../../core/core.ll#L2624): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1464)
+- [Direct test](../../tests/test_std.ll#L1500)
 
 ## lml_utf8_char_count
 
@@ -1339,7 +1339,7 @@ declare i32 @lml_utf8_to_utf16_buf(ptr captures(address_is_null) %utf8, i32 %utf
 Transcode terminated text. Pass null output to query required UTF-16 units; provide extra room for a terminator.
 
 - [Implementation](../../core/core.ll#L2415): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1465)
+- [Direct test](../../tests/test_std.ll#L1501)
 
 ## lml_utf8_trim_slice
 
@@ -1416,7 +1416,7 @@ declare i32 @lml_wstr_copy(ptr captures(none) %dst, i32 %cap, ptr captures(addre
 Copy a terminated string into caller-owned storage. Capacity counts UTF-16 units including room for the NUL. Allow for truncation.
 
 - [Implementation](../../core/core.ll#L1968): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1460)
+- [Direct test](../../tests/test_std.ll#L1496)
 
 ## lml_wstr_eq
 
@@ -1438,7 +1438,7 @@ declare i32 @lml_wstr_eq_bmp_icase(ptr captures(address_is_null) %a, ptr capture
 Return 1 on case-insensitive UTF-16 equality, folding one BMP unit at a time without expanding characters.
 
 - [Implementation](../../core/core.ll#L1892): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1469)
+- [Direct test](../../tests/test_std.ll#L1505)
 
 ## lml_wstr_find_bmp_icase
 
@@ -1449,7 +1449,7 @@ declare i32 @lml_wstr_find_bmp_icase(ptr captures(address_is_null) %haystack, pt
 Find a substring with per-unit BMP folding; return its UTF-16 offset or -1, not a byte index.
 
 - [Implementation](../../core/core.ll#L2201): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1470)
+- [Direct test](../../tests/test_std.ll#L1506)
 
 ## lml_wstr_format_u32_dec
 
@@ -1493,7 +1493,7 @@ declare i32 @lml_wstr_lower_bmp_into(ptr captures(address_is_null) %src, i32 %le
 Lowercase UTF-16 units into bounded storage. Use the returned length; no trailing NUL is appended.
 
 - [Implementation](../../core/core.ll#L1851): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1471)
+- [Direct test](../../tests/test_std.ll#L1507)
 
 ## lml_wstr_trim_inplace
 

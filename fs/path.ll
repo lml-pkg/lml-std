@@ -263,6 +263,7 @@ finish:
 }
 
 declare i32 @lml_str_len(ptr captures(address_is_null)) nounwind memory(argmem: read)
+declare i32 @lml_str_copy(ptr captures(none), i32, ptr captures(address_is_null)) nounwind memory(argmem: readwrite)
 
 ; Display helpers for either path syntax. A short buffer receives a terminated
 ; prefix. The input must not overlap the output. Do not use for confinement.
@@ -312,15 +313,16 @@ chk:
 copy_from:
   %start = phi i32 [ 0, %scan ], [ %i, %chk ]
   %raw_n = sub i32 %end, %start
-  %lim = sub i32 %cap, 1
-  %fits = icmp sle i32 %raw_n, %lim
-  %cpy_n = select i1 %fits, i32 %raw_n, i32 %lim
-  %has_n = icmp sgt i32 %cpy_n, 0
-  br i1 %has_n, label %do_cpy, label %done
-do_cpy:
   %s64 = zext i32 %start to i64
-  %cn64 = zext i32 %cpy_n to i64
   %sp = getelementptr i8, ptr %path, i64 %s64
+  %fits = icmp slt i32 %raw_n, %cap
+  br i1 %fits, label %do_cpy, label %truncate
+truncate:
+  ; cap lies within the component, so the bounded copy cannot include a separator.
+  call i32 @lml_str_copy(ptr %out, i32 %cap, ptr %sp)
+  ret void
+do_cpy:
+  %cn64 = zext i32 %raw_n to i64
   call void @llvm.memcpy.p0.p0.i64(ptr %out, ptr %sp, i64 %cn64, i1 false)
   %zp = getelementptr i8, ptr %out, i64 %cn64
   store i8 0, ptr %zp, align 1
