@@ -510,8 +510,7 @@ declare i32 @pthread_sigmask(i32, ptr, ptr)
 declare i32 @sigpending(ptr)
 declare i32 @sigismember(ptr, i32)
 
-; Each child also arms an overall alarm to bound a sequence of partial reads.
-define internal void @mock_poll(i32 %fd, i16 %events) nounwind {
+define internal i1 @poll_ready(i32 %fd, i16 %events) nounwind {
 entry:
   %pfd = alloca { i32, i16, i16 }, align 4
   store i32 %fd, ptr %pfd, align 4
@@ -519,6 +518,13 @@ entry:
   store i16 %events, ptr %ep, align 2
   %rc = call i32 @poll(ptr %pfd, i64 1, i32 5000)
   %ready = icmp eq i32 %rc, 1
+  ret i1 %ready
+}
+
+; Each child also arms an overall alarm to bound a sequence of partial reads.
+define internal void @mock_poll(i32 %fd, i16 %events) nounwind {
+entry:
+  %ready = call i1 @poll_ready(i32 %fd, i16 %events)
   br i1 %ready, label %done, label %fail
 fail:
   call void @_exit(i32 2)
@@ -1589,20 +1595,40 @@ connect:
   %port = call i16 @llvm.bswap.i16(i16 %be)
   %num = zext i16 %port to i32
   %fd = call i64 @lml_tcp_connect_ipv4(i32 16777343, i32 %num, i32 2)
+  %connected = icmp sge i64 %fd, 0
+  br i1 %connected, label %send, label %done
+send:
   %sent = call i32 @lml_tcp_send_all(i64 %fd, ptr @t_raw_tcp, i64 1)
   %cl = call i64 @lml_tcp_close(i64 %fd)
+  %closed = icmp eq i64 %cl, 0
+  %wrote = icmp eq i32 %sent, 1
+  %sent_ok = and i1 %wrote, %closed
+  br i1 %sent_ok, label %wait_accept, label %done
+wait_accept:
+  %pending = call i1 @poll_ready(i32 %srv, i16 1)
+  br i1 %pending, label %accept, label %done
+accept:
   %client = call i32 @accept(i32 %srv, ptr null, ptr null)
+  %accepted = icmp sge i32 %client, 0
+  br i1 %accepted, label %wait_read, label %done
+wait_read:
+  %readable = call i1 @poll_ready(i32 %client, i16 1)
+  br i1 %readable, label %receive, label %close
+receive:
   store i8 0, ptr %byte, align 1
   %count = call i64 @recv(i32 %client, ptr %byte, i64 1, i32 64)
-  %rc = call i32 @close(i32 %client)
+  %one = icmp eq i64 %count, 1
   %v = load i8, ptr %byte, align 1
   %byteok = icmp eq i8 %v, 110
-  %closed = icmp eq i64 %cl, 0
-  %pass = and i1 %byteok, %closed
-  %ok = select i1 %pass, i32 %sent, i32 0
+  %pass = and i1 %one, %byteok
+  %ok = zext i1 %pass to i32
+  br label %close
+close:
+  %outcome = phi i32 [ 0, %wait_read ], [ %ok, %receive ]
+  %rc = call i32 @close(i32 %client)
   br label %done
 done:
-  %result = phi i32 [0, %entry], [%ok, %connect]
+  %result = phi i32 [ 0, %entry ], [ 0, %connect ], [ 0, %send ], [ 0, %wait_accept ], [ 0, %accept ], [ %outcome, %close ]
   %release = call i32 @close(i32 %srv)
   call void @lml_test_record(ptr @t_raw_tcp, i32 %result)
   ret void

@@ -32,6 +32,8 @@ declare i32 @lml_process_fd_read_all(i32 %fd, ptr %out_buf) nounwind
 declare i32 @lml_process_fd_write_all(i32 %fd, ptr %buf, i32 %len) nounwind
 declare i32 @lml_process_fork_workers(i32 %workers, ptr %child_fn, ptr %parent_fn, ptr %ctx) nounwind
 declare i32 @lml_process_run_filter(ptr %argv, ptr %body, i32 %body_len, ptr %out_body_buf) nounwind
+declare i64 @lml_time_monotonic_ns() nounwind
+declare void @lml_time_sleep_ns(i64) nounwind
 declare i64 @lml_tcp_accept_nonblock(i64 %lfd) nounwind
 declare i64 @lml_tcp_close(i64 %fd) nounwind
 declare i64 @lml_tcp_connect_host(ptr captures(address_is_null) %host, i32 %port, i32 %timeout_ms) nounwind
@@ -225,28 +227,117 @@ entry:
   %name_wireok2 = and i32 %name_wireok1, %chunked
   call void @lml_test_record(ptr @name_wire, i32 %name_wireok2)
   call void @lml_buf_free(ptr %buf)
-  %host = call i32 @lml_ipv4_parse_host(ptr @host, ptr %i)
-  store i32 0, ptr %j, align 4
-  %lfd = call i64 @lml_tcp_listen_loopback(i32 0, ptr %j)
-  %port = load i32, ptr %j, align 4
-  %cli = call i64 @lml_tcp_connect_host(ptr @host, i32 %port, i32 1000)
-  %sent = call i32 @lml_tcp_send_timeout(i64 %cli, ptr @ascii, i32 1, i32 1000)
-  %peer = call i64 @lml_tcp_accept_nonblock(i64 %lfd)
+  call void @test_tcp_loopback()
+  call void @test_json_containers()
+  ret void
+}
+
+@tcp_listen = private constant [27 x i8] c"streams: TCP listen failed\00"
+@tcp_connect = private constant [28 x i8] c"streams: TCP connect failed\00"
+@tcp_send = private constant [25 x i8] c"streams: TCP send failed\00"
+@tcp_timeout = private constant [30 x i8] c"streams: TCP accept timed out\00"
+@tcp_accept = private constant [27 x i8] c"streams: TCP accept failed\00"
+@tcp_recv = private constant [28 x i8] c"streams: TCP receive failed\00"
+@tcp_empty = private constant [51 x i8] c"streams: TCP empty listener and invalid descriptor\00"
+
+; A client can finish connecting before the listener reports a queued peer.
+; Retry only would-block (-1), with a clock-independent cap for a failed timer.
+define hidden i64 @test_accept_peer(i64 %listener, i64 %budget_ns) nounwind {
+entry:
+  %start = call i64 @lml_time_monotonic_ns()
+  br label %attempt
+attempt:
+  %tries = phi i32 [ 0, %entry ], [ %next, %pause ]
+  %peer = call i64 @lml_tcp_accept_nonblock(i64 %listener)
+  %pending = icmp eq i64 %peer, -1
+  br i1 %pending, label %check, label %done
+check:
+  %now = call i64 @lml_time_monotonic_ns()
+  %elapsed = sub i64 %now, %start
+  %expired = icmp uge i64 %elapsed, %budget_ns
+  %limit = icmp uge i32 %tries, 1000
+  %stop = or i1 %expired, %limit
+  br i1 %stop, label %done, label %pause
+pause:
+  call void @lml_time_sleep_ns(i64 1000000)
+  %next = add nuw nsw i32 %tries, 1
+  br label %attempt
+done:
+  ret i64 %peer
+}
+
+; Exercise the retry path deterministically before creating a client.
+define internal void @test_empty_listener(i64 %listener) nounwind {
+entry:
+  %invalid = call i64 @test_accept_peer(i64 -1, i64 0)
+  %error = icmp eq i64 %invalid, -2
+  %start = call i64 @lml_time_monotonic_ns()
+  %fd = call i64 @test_accept_peer(i64 %listener, i64 1000000)
+  %end = call i64 @lml_time_monotonic_ns()
+  %elapsed = sub i64 %end, %start
+  %waited = icmp uge i64 %elapsed, 1000000
+  %empty = icmp eq i64 %fd, -1
+  %both = and i1 %error, %empty
+  %ok = and i1 %both, %waited
+  %pass = zext i1 %ok to i32
+  call void @lml_test_record(ptr @tcp_empty, i32 %pass)
+  %unexpected = icmp sge i64 %fd, 0
+  br i1 %unexpected, label %close, label %done
+close:
+  call i64 @lml_tcp_close(i64 %fd)
+  br label %done
+done:
+  ret void
+}
+
+define internal void @test_tcp_loopback() nounwind {
+entry:
+  %bound = alloca i32, align 4
+  %byte = alloca i8, align 1
+  store i32 0, ptr %bound, align 4
+  %listener = call i64 @lml_tcp_listen_loopback(i32 0, ptr %bound)
+  %listening = icmp sge i64 %listener, 0
+  br i1 %listening, label %connect, label %done
+connect:
+  call void @test_empty_listener(i64 %listener)
+  %port = load i32, ptr %bound, align 4
+  %client = call i64 @lml_tcp_connect_host(ptr @host, i32 %port, i32 1000)
+  %connected = icmp sge i64 %client, 0
+  br i1 %connected, label %send, label %close_listener
+send:
+  %sent = call i32 @lml_tcp_send_timeout(i64 %client, ptr @ascii, i32 1, i32 1000)
+  %wrote = icmp eq i32 %sent, 1
+  br i1 %wrote, label %accept, label %close_client
+accept:
+  %peer = call i64 @test_accept_peer(i64 %listener, i64 1000000000)
+  %timeout = icmp eq i64 %peer, -1
+  %why = select i1 %timeout, ptr @tcp_timeout, ptr @tcp_accept
+  %accepted = icmp sge i64 %peer, 0
+  br i1 %accepted, label %receive, label %close_client
+receive:
   store i8 0, ptr %byte, align 1
-  %recv = call i32 @lml_tcp_recv(i64 %peer, ptr %byte, i32 1, i32 1000)
+  %count = call i32 @lml_tcp_recv(i64 %peer, ptr %byte, i32 1, i32 1000)
   %data = load i8, ptr %byte, align 1
   %letter = icmp eq i8 %data, 111
-  %one = icmp eq i32 %recv, 1
+  %one = icmp eq i32 %count, 1
+  %match = and i1 %one, %letter
+  %result = select i1 %match, ptr null, ptr @tcp_recv
   call i64 @lml_tcp_close(i64 %peer)
-  call i64 @lml_tcp_close(i64 %cli)
-  call i64 @lml_tcp_close(i64 %lfd)
-  %name_socket0 = and i1 true, %letter
-  %name_socket1 = and i1 %name_socket0, %one
-  %name_socketflag = zext i1 %name_socket1 to i32
-  %name_socketok0 = and i32 %name_socketflag, %host
-  %name_socketok1 = and i32 %name_socketok0, %sent
-  call void @lml_test_record(ptr @name_socket, i32 %name_socketok1)
-  call void @test_json_containers()
+  br label %close_client
+close_client:
+  %client_error = phi ptr [ @tcp_send, %send ], [ %why, %accept ], [ %result, %receive ]
+  call i64 @lml_tcp_close(i64 %client)
+  br label %close_listener
+close_listener:
+  %failure = phi ptr [ @tcp_connect, %connect ], [ %client_error, %close_client ]
+  call i64 @lml_tcp_close(i64 %listener)
+  br label %done
+done:
+  %reason = phi ptr [ @tcp_listen, %entry ], [ %failure, %close_listener ]
+  %ok = icmp eq ptr %reason, null
+  %name = select i1 %ok, ptr @name_socket, ptr %reason
+  %pass = zext i1 %ok to i32
+  call void @lml_test_record(ptr %name, i32 %pass)
   ret void
 }
 

@@ -139,7 +139,7 @@ Read up to cap bytes of standard input. Return byte count, 0 at EOF or -1 on fai
 - [Implementation](../../cli/input_linux.ll#L11): linux-aarch64, linux-x86_64
 - [Implementation](../../cli/input_macos.ll#L13): macos-aarch64
 - [Implementation](../../cli/input_win.ll#L9): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L189)
+- [Direct test](../../tests/test_streams.ll#L191)
 
 ## lml_cli_stdin_read_line
 
@@ -150,4 +150,4 @@ declare i32 @lml_cli_stdin_read_line(ptr %ctx, ptr captures(none) %line_buf)
 Start with a zeroed LmlStdinReader and an initialized ByteBuf. Return 1 for a line including LF or a final line at clean EOF. On failure discard partial input. EOF and failure return 0 with an empty buffer and stop the reader.
 
 - [Implementation](../../cli/line.ll#L11): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L183)
+- [Direct test](../../tests/test_streams.ll#L185)

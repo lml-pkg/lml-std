@@ -268,7 +268,7 @@ declare void @lml_buf_drain_prefix(ptr captures(none) %buf, i32 %drop_n)
 Remove up to drop_n bytes in place, retaining capacity. Nonpositive counts do nothing.
 
 - [Implementation](../../core/slice.ll#L368): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L186)
+- [Direct test](../../tests/test_streams.ll#L188)
 
 ## lml_buf_eq_cstr
 
@@ -290,7 +290,7 @@ declare i32 @lml_buf_find_nl(ptr captures(none) %buf)
 Return the first LF byte offset or -1 if absent. Does not consume input.
 
 - [Implementation](../../core/slice.ll#L357): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L184)
+- [Direct test](../../tests/test_streams.ll#L186)
 
 ## lml_buf_free
 
@@ -345,7 +345,7 @@ declare i32 @lml_buf_push_u32_dec(ptr captures(none) %buf, i32 %v)
 Append unsigned decimal digits and maintain a trailing NUL. Check for 1 before using the new data; growth may invalidate pointers.
 
 - [Implementation](../../core/core.ll#L678): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_netmath_regress.ll#L1485)
+- [Direct test](../../tests/test_netmath_regress.ll#L1491)
 
 ## lml_buf_push_u64_hex16
 
@@ -928,7 +928,7 @@ declare i32 @lml_parse_u64_digits(ptr captures(address_is_null) %s, i32 %len, i3
 Parse an entire decimal slice with optional plus if enabled. On overflow or invalid input return 0 without writing the output.
 
 - [Implementation](../../core/slice.ll#L310): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L126)
+- [Direct test](../../tests/test_streams.ll#L128)
 
 ## lml_realloc
 
@@ -1386,7 +1386,7 @@ declare %struct.LmlUtf8Step @lml_utf8_next(ptr captures(none) %s, i32 %len, i32 
 Decode at a byte offset. Return {scalar,next}; invalid bytes consume one byte as U+FFFD, out of bounds returns {-1,pos}.
 
 - [Implementation](../../core/slice.ll#L399): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L122)
+- [Direct test](../../tests/test_streams.ll#L124)
 
 ## lml_utf8_prefix_bytes
 
@@ -1397,7 +1397,7 @@ declare i32 @lml_utf8_prefix_bytes(ptr captures(address_is_null) %s, i32 %len, i
 Count bytes of the first max_chars code points of a valid UTF-8 slice. Does not validate the input.
 
 - [Implementation](../../core/slice.ll#L142): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L121)
+- [Direct test](../../tests/test_streams.ll#L123)
 
 ## lml_utf8_to_utf16_alloc
 
@@ -1430,7 +1430,7 @@ declare void @lml_utf8_trim_slice(ptr %s, i32 %len, ptr captures(none) %out_ptr,
 Return a borrowed slice trimmed of ASCII whitespace, U+0085, U+00A0 and U+3000. Empty input returns an empty static string.
 
 - [Implementation](../../core/slice.ll#L23): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L118)
+- [Direct test](../../tests/test_streams.ll#L120)
 
 ## lml_utf8_validate
 

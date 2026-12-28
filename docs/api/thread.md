@@ -163,7 +163,7 @@ Read the monotonic clock in nanoseconds, not a calendar or Unix timestamp.
 - [Implementation](../../thread/thread_linux.ll#L19): linux-aarch64, linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L36): macos-aarch64
 - [Implementation](../../thread/thread_win.ll#L51): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_thread_common.ll#L123)
+- [Direct test](../../tests/test_streams.ll#L247)
 
 ## lml_time_monotonic_sec
 
@@ -189,7 +189,7 @@ Request a relative delay in nanoseconds. Scheduling can extend the elapsed time.
 - [Implementation](../../thread/thread_linux.ll#L46): linux-aarch64, linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L62): macos-aarch64
 - [Implementation](../../thread/thread_win.ll#L77): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_thread_common.ll#L342)
+- [Direct test](../../tests/test_streams.ll#L262)
 
 ## lml_x64_gettid
 

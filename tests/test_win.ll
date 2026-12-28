@@ -211,7 +211,7 @@ declare i32 @lml_str_eq(ptr, ptr)
 declare i32 @lml_path_resolve_lexical(ptr, ptr, ptr, i32)
 declare i64 @lml_tcp_listen_loopback(i32, ptr)
 declare i64 @lml_tcp_close(i64)
-declare i64 @lml_tcp_accept_nonblock(i64)
+declare hidden i64 @test_accept_peer(i64, i64)
 declare i32 @lml_tcp_recv(i64, ptr, i32, i32)
 @win_pressure = private unnamed_addr constant [34 x i8] c"win/timed send under backpressure\00"
 declare i64 @lml_time_monotonic_ns()
@@ -282,7 +282,7 @@ entry:
   %listener = call i64 @lml_tcp_listen_loopback(i32 0, ptr %port)
   %p = load i32, ptr %port, align 4
   %client = call i64 @lml_tcp_connect_ipv4(i32 16777343, i32 %p, i32 2)
-  %peer = call i64 @lml_tcp_accept_nonblock(i64 %listener)
+  %peer = call i64 @test_accept_peer(i64 %listener, i64 1000000000)
   %a = call i1 @not_inherited(i64 %listener)
   %b = call i1 @not_inherited(i64 %client)
   %c = call i1 @not_inherited(i64 %peer)
