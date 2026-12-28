@@ -171,8 +171,11 @@ Additional IDs (x86_64 / AArch64): 30 `madvise` (28 / 233), 31 `socket`
 
 `%struct.LmlInterval = type { float, float }` (low, high), passed/returned by value.
 `lml_interval_from_error(float, float)` constructs it. `lml_interval_{add,sub,mul}`
-take two intervals and return one. Scalar `lml_{add,sub,mul,div}_round_{up,down}`
-take and return `float` (two operands). See [math](../math/README.md) for edge cases.
+take two intervals and return one. The scalar functions
+`lml_{add,sub,mul,div}_then_next_{up,down}` take two `float` operands and
+return a `float`. Append `_f64` to these scalar and interval names for the
+`double` versions using `%struct.LmlInterval64 = type { double, double }`.
+See [math](../math/README.md) for edge cases.
 
 `lml/core`: `ptr @lml_alloc_zero_with_hugepage_hint(i64)` returns `lml_free`-owned zeroed storage;
 `void @lml_advise_hugepage(ptr, i64)` is optional advice only.

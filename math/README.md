@@ -31,11 +31,13 @@ The kernels assume round-to-nearest, ties-to-even and gradual underflow.
 
 Run `lml decls` in your project to generate exact LLVM IR `declare` signatures.
 
-### Conservative binary32 bounds
+### Conservative binary32 and binary64 bounds
 
-`lml_{add,sub,mul,div}_round_{up,down}(float, float)` evaluates in binary32
-then steps **one representable value** outward, even for exact results. This is
-not a change to the hardware rounding mode. NaNs propagate, outward infinities
+The `lml_{add,sub,mul,div}_then_next_{up,down}(float, float)` functions
+evaluate in binary32 and then step **one representable value** outward,
+even for exact results. Append `_f64` to the scalar and interval functions
+for binary64 arithmetic and `double` endpoints. The hardware rounding mode
+stays unchanged. NaNs propagate, outward infinities
 stay infinite, inward infinities step to the largest finite magnitude, and
 either signed zero steps to the appropriate signed minimum subnormal.
 
