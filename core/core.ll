@@ -2521,45 +2521,73 @@ done:
   ret i64 %o
 }
 
-; API: Transcode terminated text. Pass null output to query required UTF-16 units; provide extra room for a terminator.
-define dso_local i32 @lml_utf8_to_utf16_buf(ptr captures(address_is_null) %utf8, i32 %utf8_len, ptr captures(address_is_null) %out_w, i32 %out_cap) nounwind memory(argmem: readwrite) {
+; Reserve the trailing NUL only when writing. The raw converters use a null
+; destination to count complete output units, including replacements.
+define internal i32 @transcode_buf(ptr captures(address_is_null) %src, i32 %len, ptr captures(address_is_null) %out, i32 %cap, i1 %to_wide) nounwind memory(argmem: readwrite) {
 entry:
-  %bad_cap = icmp sle i32 %out_cap, 0
-  %bad_out = icmp eq ptr %out_w, null
-  %bad = or i1 %bad_cap, %bad_out
-  br i1 %bad, label %ret0, label %chk
-chk:
-  %is_null = icmp eq ptr %utf8, null
-  br i1 %is_null, label %empty_out, label %get_len
+  %measure = icmp eq ptr %out, null
+  %zero = icmp eq i32 %cap, 0
+  %positive = icmp sgt i32 %cap, 0
+  %valid = select i1 %measure, i1 %zero, i1 %positive
+  br i1 %valid, label %check_src, label %ret0
+check_src:
+  %empty = icmp eq ptr %src, null
+  br i1 %empty, label %finish, label %get_len
 get_len:
-  %explicit = zext i32 %utf8_len to i64
-  %neg = icmp slt i32 %utf8_len, 0
-  br i1 %neg, label %calc_len, label %have_len
-calc_len:
-  %sl = call i64 @lml_strnlen(ptr %utf8, i64 2147483648)
+  %explicit = zext i32 %len to i64
+  %neg = icmp slt i32 %len, 0
+  br i1 %neg, label %scan, label %have_len
+scan:
+  br i1 %to_wide, label %scan8, label %scan16
+scan8:
+  %bytes = call i64 @lml_strnlen(ptr %src, i64 2147483648)
+  br label %have_len
+scan16:
+  %units = call i64 @lml_wstrnlen(ptr %src, i64 2147483648)
   br label %have_len
 have_len:
-  %elen = phi i64 [ %explicit, %get_len ], [ %sl, %calc_len ]
-  %too_long = icmp ugt i64 %elen, 2147483647
-  br i1 %too_long, label %overflow, label %check_empty
-check_empty:
-  %is_z = icmp eq i64 %elen, 0
-  br i1 %is_z, label %empty_out, label %convert
-empty_out:
-  store i16 0, ptr %out_w, align 2
-  ret i32 0
+  %size = phi i64 [ %explicit, %get_len ], [ %bytes, %scan8 ], [ %units, %scan16 ]
+  %too_long = icmp ugt i64 %size, 2147483647
+  br i1 %too_long, label %overflow, label %convert
 convert:
-  %capacity = zext i32 %out_cap to i64
-  %max = sub i64 %capacity, 1
-  %n = call i64 @lml_utf8_to_utf16_raw(ptr %utf8, i64 %elen, ptr %out_w, i64 %max)
-  %nul_p = getelementptr i16, ptr %out_w, i64 %n
-  store i16 0, ptr %nul_p, align 2
+  %capacity = zext i32 %cap to i64
+  %room = sub i64 %capacity, 1
+  %max = select i1 %measure, i64 0, i64 %room
+  br i1 %to_wide, label %to16, label %to8
+to16:
+  %n16 = call i64 @lml_utf8_to_utf16_raw(ptr %src, i64 %size, ptr %out, i64 %max)
+  br label %finish
+to8:
+  %n8 = call i64 @lml_utf16_to_utf8_raw(ptr %src, i64 %size, ptr %out, i64 %max)
+  %too_many = icmp ugt i64 %n8, 2147483647
+  br i1 %too_many, label %overflow, label %finish
+finish:
+  %n = phi i64 [ 0, %check_src ], [ %n16, %to16 ], [ %n8, %to8 ]
   %result = trunc i64 %n to i32
+  br i1 %measure, label %done, label %terminate
+terminate:
+  br i1 %to_wide, label %end16, label %end8
+end16:
+  %w = getelementptr i16, ptr %out, i64 %n
+  store i16 0, ptr %w, align 2
+  br label %done
+end8:
+  %p = getelementptr i8, ptr %out, i64 %n
+  store i8 0, ptr %p, align 1
+  br label %done
+done:
   ret i32 %result
 overflow:
   ret i32 -1
 ret0:
   ret i32 0
+}
+
+; API: Transcode a slice or NUL-terminated input (negative length). Pass null output and zero capacity to query UTF-16 units excluding the terminator. Reserve one extra unit when writing. Returns -1 on length overflow.
+define dso_local i32 @lml_utf8_to_utf16_buf(ptr captures(address_is_null) %utf8, i32 %utf8_len, ptr captures(address_is_null) %out_w, i32 %out_cap) nounwind memory(argmem: readwrite) {
+entry:
+  %n = call i32 @transcode_buf(ptr %utf8, i32 %utf8_len, ptr %out_w, i32 %out_cap, i1 true)
+  ret i32 %n
 }
 
 ; API: Transcode into a new terminated allocation. Length counts UTF-16 units; on success free with `lml_free`. Null means failure.
@@ -2730,45 +2758,11 @@ done:
   ret i64 %o
 }
 
-; API: Transcode terminated text. Pass null output to query required UTF-8 bytes; provide extra room for a terminator.
+; API: Transcode a slice or NUL-terminated input (negative length). Pass null output and zero capacity to query UTF-8 bytes excluding the terminator. Reserve one extra unit when writing. Returns -1 on length overflow.
 define dso_local i32 @lml_utf16_to_utf8_buf(ptr captures(address_is_null) %wstr, i32 %wlen, ptr captures(address_is_null) %out_u8, i32 %out_cap) nounwind memory(argmem: readwrite) {
 entry:
-  %bad_cap = icmp sle i32 %out_cap, 0
-  %bad_out = icmp eq ptr %out_u8, null
-  %bad = or i1 %bad_cap, %bad_out
-  br i1 %bad, label %ret0, label %chk
-chk:
-  %is_null = icmp eq ptr %wstr, null
-  br i1 %is_null, label %empty_out, label %get_len
-get_len:
-  %explicit = zext i32 %wlen to i64
-  %neg = icmp slt i32 %wlen, 0
-  br i1 %neg, label %calc_len, label %have_len
-calc_len:
-  %wl = call i64 @lml_wstrnlen(ptr %wstr, i64 2147483648)
-  br label %have_len
-have_len:
-  %elen = phi i64 [ %explicit, %get_len ], [ %wl, %calc_len ]
-  %too_long = icmp ugt i64 %elen, 2147483647
-  br i1 %too_long, label %overflow, label %check_empty
-check_empty:
-  %is_z = icmp eq i64 %elen, 0
-  br i1 %is_z, label %empty_out, label %convert
-empty_out:
-  store i8 0, ptr %out_u8, align 1
-  ret i32 0
-convert:
-  %capacity = zext i32 %out_cap to i64
-  %max = sub i64 %capacity, 1
-  %n = call i64 @lml_utf16_to_utf8_raw(ptr %wstr, i64 %elen, ptr %out_u8, i64 %max)
-  %nul_p = getelementptr i8, ptr %out_u8, i64 %n
-  store i8 0, ptr %nul_p, align 1
-  %result = trunc i64 %n to i32
-  ret i32 %result
-overflow:
-  ret i32 -1
-ret0:
-  ret i32 0
+  %n = call i32 @transcode_buf(ptr %wstr, i32 %wlen, ptr %out_u8, i32 %out_cap, i1 false)
+  ret i32 %n
 }
 
 ; API: Transcode into a new terminated allocation. Length counts UTF-8 bytes; on success free with `lml_free`. Null means failure.

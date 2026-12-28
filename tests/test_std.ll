@@ -1554,6 +1554,44 @@ entry:
 @upper = private constant [2 x i16] [i16 937, i16 0]
 @lower = private constant [2 x i16] [i16 969, i16 0]
 
+@t_utf_size = private constant [15 x i8] c"core/utf_sizes\00"
+
+define internal void @test_utf_sizes() nounwind {
+entry:
+  %out = alloca [4 x i16], align 2
+  ; The same scalar pair needs five bytes or three wide units before NUL.
+  %q8 = call i32 @lml_utf16_to_utf8_buf(ptr @pair, i32 -1, ptr null, i32 0)
+  %q16 = call i32 @lml_utf8_to_utf16_buf(ptr @utf, i32 -1, ptr null, i32 0)
+  %n8 = call i32 @lml_utf16_to_utf8_buf(ptr @pair, i32 3, ptr %out, i32 6)
+  %n16 = call i32 @lml_utf8_to_utf16_buf(ptr @utf, i32 5, ptr %out, i32 4)
+  %e8 = icmp eq i32 %q8, 5
+  %e16 = icmp eq i32 %q16, 3
+  %s8 = icmp eq i32 %n8, %q8
+  %s16 = icmp eq i32 %n16, %q16
+  %expected = and i1 %e8, %e16
+  %actual = and i1 %s8, %s16
+  %sizes = and i1 %expected, %actual
+  ; Each slice stops inside the second scalar and needs a replacement.
+  %short8 = call i32 @lml_utf16_to_utf8_buf(ptr @pair, i32 2, ptr null, i32 0)
+  %short16 = call i32 @lml_utf8_to_utf16_buf(ptr @utf, i32 2, ptr null, i32 0)
+  %r8 = icmp eq i32 %short8, 4
+  %r16 = icmp eq i32 %short16, 2
+  %replaced = and i1 %r8, %r16
+  %checked = and i1 %sizes, %replaced
+  store i16 77, ptr %out, align 2
+  %zero8 = call i32 @lml_utf16_to_utf8_buf(ptr @pair, i32 3, ptr %out, i32 0)
+  %zero16 = call i32 @lml_utf8_to_utf16_buf(ptr @utf, i32 5, ptr %out, i32 0)
+  %guard = load i16, ptr %out, align 2
+  %unchanged = icmp eq i16 %guard, 77
+  %zero = or i32 %zero8, %zero16
+  %empty = icmp eq i32 %zero, 0
+  %guarded = and i1 %unchanged, %empty
+  %all = and i1 %checked, %guarded
+  %ok = zext i1 %all to i32
+  call void @lml_test_record(ptr @t_utf_size, i32 %ok)
+  ret void
+}
+
 define internal void @test_unicode() nounwind {
 entry:
   %out = alloca [4 x i16], align 2
@@ -1740,6 +1778,7 @@ entry:
   call void @lml_test_record(ptr @t_counts, i32 %counts)
   call void @test_core()
   call void @test_decimal()
+  call void @test_utf_sizes()
   call void @test_unicode()
   call void @test_json()
   call void @test_json_alias()

@@ -346,7 +346,7 @@ Rewrite separators in writable UTF-8 storage according to the target OS, not the
 
 - [Implementation](../../fs/path_posix.ll#L13): linux-aarch64, linux-x86_64, macos-aarch64
 - [Implementation](../../fs/path_win.ll#L13): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1715)
+- [Direct test](../../tests/test_std.ll#L1753)
 
 ## lml_path_resolve_lexical
 

@@ -52,7 +52,7 @@ declare ptr @lml_alloc_zero_with_hugepage_hint(i64 %bytes)
 
 Allocate zeroed bytes or return null. Huge pages are advisory, not guaranteed. Free with `lml_free`.
 
-- [Implementation](../../core/core.ll#L2824): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../core/core.ll#L2818): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_math_compress.ll#L1002)
 
 ## lml_arch_linux_triple
@@ -224,7 +224,7 @@ declare i32 @lml_buf64_push_u8(ptr captures(none) %buf, i8 %b)
 Append a single byte and maintain a trailing NUL. Check for 1 before using the new data; growth may invalidate pointers.
 
 - [Implementation](../../core/core.ll#L810): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1664)
+- [Direct test](../../tests/test_std.ll#L1702)
 
 ## lml_buf64_reserve_additional
 
@@ -235,7 +235,7 @@ declare i32 @lml_buf64_reserve_additional(ptr captures(none) %buf, i64 %addition
 Reserve length + additional + one NUL with checked i64 arithmetic. Returns 1 without extending length, 0 on failure. Reload data after growth.
 
 - [Implementation](../../core/core.ll#L753): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1670)
+- [Direct test](../../tests/test_std.ll#L1708)
 
 ## lml_buf_as_cstr
 
@@ -378,7 +378,7 @@ declare i32 @lml_buf_reserve_additional(ptr captures(none) %buf, i32 %additional
 Reserve length + additional + one NUL, at most 128 MiB. Returns 1 without extending length or 0 on failure. Reload data after growth.
 
 - [Implementation](../../core/core.ll#L507): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1669)
+- [Direct test](../../tests/test_std.ll#L1707)
 
 ## lml_buf_take_cstr
 
@@ -1063,7 +1063,7 @@ declare i32 @lml_str_cmp_ascii_icase(ptr captures(none) %a, ptr captures(none) %
 Compare terminated bytes lexicographically after ASCII-only case folding. Zero denotes equality.
 
 - [Implementation](../../core/core.ll#L1259): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1719)
+- [Direct test](../../tests/test_std.ll#L1757)
 
 ## lml_str_copy
 
@@ -1272,7 +1272,7 @@ declare ptr @lml_utf16_to_utf8_alloc(ptr captures(address_is_null) %wstr, ptr ca
 
 Transcode into a new terminated allocation. Length counts UTF-8 bytes; on success free with `lml_free`. Null means failure.
 
-- [Implementation](../../core/core.ll#L2775): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../core/core.ll#L2769): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_core_math.ll#L298)
 
 ## lml_utf16_to_utf8_buf
@@ -1281,10 +1281,10 @@ Transcode into a new terminated allocation. Length counts UTF-8 bytes; on succes
 declare i32 @lml_utf16_to_utf8_buf(ptr captures(address_is_null) %wstr, i32 %wlen, ptr captures(address_is_null) %out_u8, i32 %out_cap)
 ```
 
-Transcode terminated text. Pass null output to query required UTF-8 bytes; provide extra room for a terminator.
+Transcode a slice or NUL-terminated input (negative length). Pass null output and zero capacity to query UTF-8 bytes excluding the terminator. Reserve one extra unit when writing. Returns -1 on length overflow.
 
-- [Implementation](../../core/core.ll#L2734): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1568)
+- [Implementation](../../core/core.ll#L2762): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_std.ll#L1563)
 
 ## lml_utf8_char_count
 
@@ -1327,7 +1327,7 @@ declare ptr @lml_utf8_to_utf16_alloc(ptr captures(address_is_null) %utf8, i32 %u
 
 Transcode into a new terminated allocation. Length counts UTF-16 units; on success free with `lml_free`. Null means failure.
 
-- [Implementation](../../core/core.ll#L2566): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../core/core.ll#L2594): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_win.ll#L225)
 
 ## lml_utf8_to_utf16_buf
@@ -1336,10 +1336,10 @@ Transcode into a new terminated allocation. Length counts UTF-16 units; on succe
 declare i32 @lml_utf8_to_utf16_buf(ptr captures(address_is_null) %utf8, i32 %utf8_len, ptr captures(address_is_null) %out_w, i32 %out_cap)
 ```
 
-Transcode terminated text. Pass null output to query required UTF-16 units; provide extra room for a terminator.
+Transcode a slice or NUL-terminated input (negative length). Pass null output and zero capacity to query UTF-16 units excluding the terminator. Reserve one extra unit when writing. Returns -1 on length overflow.
 
-- [Implementation](../../core/core.ll#L2525): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1569)
+- [Implementation](../../core/core.ll#L2587): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_std.ll#L1564)
 
 ## lml_utf8_trim_slice
 
@@ -1416,7 +1416,7 @@ declare i32 @lml_wstr_copy(ptr captures(none) %dst, i32 %cap, ptr captures(addre
 Copy a terminated string into caller-owned storage. Capacity counts UTF-16 units including room for the NUL. Allow for truncation.
 
 - [Implementation](../../core/core.ll#L2116): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1564)
+- [Direct test](../../tests/test_std.ll#L1602)
 
 ## lml_wstr_eq
 
@@ -1438,7 +1438,7 @@ declare i32 @lml_wstr_eq_bmp_icase(ptr captures(address_is_null) %a, ptr capture
 Return 1 on case-insensitive UTF-16 equality, folding one BMP unit at a time without expanding characters.
 
 - [Implementation](../../core/core.ll#L2040): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1573)
+- [Direct test](../../tests/test_std.ll#L1611)
 
 ## lml_wstr_find_bmp_icase
 
@@ -1449,7 +1449,7 @@ declare i32 @lml_wstr_find_bmp_icase(ptr captures(address_is_null) %haystack, pt
 Find a substring with per-unit BMP folding; return its UTF-16 offset or -1, not a byte index.
 
 - [Implementation](../../core/core.ll#L2349): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1574)
+- [Direct test](../../tests/test_std.ll#L1612)
 
 ## lml_wstr_format_u32_dec
 
@@ -1493,7 +1493,7 @@ declare i32 @lml_wstr_lower_bmp_into(ptr captures(address_is_null) %src, i32 %le
 Lowercase UTF-16 units into bounded storage. Use the returned length; no trailing NUL is appended.
 
 - [Implementation](../../core/core.ll#L1999): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1575)
+- [Direct test](../../tests/test_std.ll#L1613)
 
 ## lml_wstr_trim_inplace
 
