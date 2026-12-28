@@ -6,6 +6,7 @@
 %struct.DarwinTimeVal = type { i64, i32, i32 }
 
 declare i32 @socket(i32, i32, i32)
+declare i32 @fcntl(i32, i32, ...)
 declare i32 @setsockopt(i32, i32, i32, ptr, i32)
 declare i32 @connect(i32, ptr, i32)
 declare i64 @send(i32, ptr, i64, i32)
@@ -26,7 +27,6 @@ define dso_local i64 @lml_tcp_connect_ipv4(i32 %ip_be, i32 %port_h, i32 %timeout
 entry:
   %sa = alloca %struct.DarwinSockAddrIn, align 8
   %tv = alloca %struct.DarwinTimeVal, align 8
-  %one = alloca i32, align 4
   %offset = sub i32 %port_h, 1
   %port_ok = icmp ult i32 %offset, 65535
   %positive = icmp sgt i32 %timeout_seconds, 0
@@ -38,9 +38,10 @@ open_sock:
   %bad_fd = icmp slt i32 %fd32, 0
   br i1 %bad_fd, label %fail, label %set_opts
 set_opts:
-  ; Darwin SOL_SOCKET=0xFFFF (65535), SO_NOSIGPIPE=0x1022 (4130), SO_SNDTIMEO=0x1005 (4101)
-  store i32 1, ptr %one, align 4
-  %r_nsp = call i32 @setsockopt(i32 %fd32, i32 65535, i32 4130, ptr %one, i32 4)
+  %configured = call i1 @lml_macos_tcp_setup(i32 %fd32, i1 false)
+  br i1 %configured, label %timeout, label %close_fail
+timeout:
+  ; SO_SNDTIMEO = 0x1005
   %tv0 = getelementptr %struct.DarwinTimeVal, ptr %tv, i64 0, i32 0
   %tv1 = getelementptr %struct.DarwinTimeVal, ptr %tv, i64 0, i32 1
   %tv2 = getelementptr %struct.DarwinTimeVal, ptr %tv, i64 0, i32 2
@@ -119,4 +120,35 @@ ok:
   ret i32 1
 fail:
   ret i32 0
+}
+
+; Every Darwin socket needs FD_CLOEXEC and SO_NOSIGPIPE. Preserve the
+; blocking client mode and existing status flags on nonblocking sockets.
+; The caller owns the descriptor on both success and failure.
+define hidden i1 @lml_macos_tcp_setup(i32 %fd, i1 %nonblocking) nounwind {
+entry:
+  %one = alloca i32, align 4
+  %ce = call i32 (i32, i32, ...) @fcntl(i32 %fd, i32 2, i32 1) ; F_SETFD, FD_CLOEXEC
+  %ce_ok = icmp eq i32 %ce, 0
+  br i1 %ce_ok, label %no_sigpipe, label %fail
+no_sigpipe:
+  store i32 1, ptr %one, align 4
+  %ns = call i32 @setsockopt(i32 %fd, i32 65535, i32 4130, ptr %one, i32 4)
+  %ns_ok = icmp eq i32 %ns, 0
+  br i1 %ns_ok, label %mode, label %fail
+mode:
+  br i1 %nonblocking, label %get_flags, label %done
+get_flags:
+  %flags = call i32 (i32, i32, ...) @fcntl(i32 %fd, i32 3) ; F_GETFL
+  %valid = icmp sge i32 %flags, 0
+  br i1 %valid, label %set_flags, label %fail
+set_flags:
+  %next = or i32 %flags, 4 ; O_NONBLOCK
+  %rc = call i32 (i32, i32, ...) @fcntl(i32 %fd, i32 4, i32 %next) ; F_SETFL
+  %ok = icmp eq i32 %rc, 0
+  ret i1 %ok
+done:
+  ret i1 true
+fail:
+  ret i1 false
 }

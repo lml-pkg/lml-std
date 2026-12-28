@@ -12,7 +12,7 @@ declare i32 @listen(i32, i32)
 declare i32 @accept(i32, ptr, ptr)
 declare i32 @getsockname(i32, ptr, ptr)
 declare i32 @setsockopt(i32, i32, i32, ptr, i32)
-declare i32 @fcntl(i32, i32, ...)
+declare hidden i1 @lml_macos_tcp_setup(i32, i1)
 declare i64 @recv(i32, ptr, i64, i32)
 declare i64 @send(i32, ptr, i64, i32)
 declare i32 @poll(ptr, i32, i32)
@@ -37,22 +37,13 @@ open_sock:
   br i1 %bad_fd, label %fail, label %set_opts
 
 set_opts:
-  ; Darwin SOL_SOCKET=65535, SO_REUSEADDR=4, SO_NOSIGPIPE=4130
+  %configured = call i1 @lml_macos_tcp_setup(i32 %fd32, i1 true)
+  br i1 %configured, label %reuse, label %close_fail
+reuse:
   store i32 1, ptr %one, align 4
-  %sr = call i32 @setsockopt(i32 %fd32, i32 65535, i32 4, ptr %one, i32 4)
-  %nsp = call i32 @setsockopt(i32 %fd32, i32 65535, i32 4130, ptr %one, i32 4)
-  ; F_SETFD=2, FD_CLOEXEC=1
-  %fce = call i32 (i32, i32, ...) @fcntl(i32 %fd32, i32 2, i32 1)
-  ; F_GETFL=3, F_SETFL=4, O_NONBLOCK=4 on Darwin
-  %fl = call i32 (i32, i32, ...) @fcntl(i32 %fd32, i32 3)
-  %fl_bad = icmp slt i32 %fl, 0
-  br i1 %fl_bad, label %close_fail, label %set_nb
-
-set_nb:
-  %nfl = or i32 %fl, 4
-  %fnb = call i32 (i32, i32, ...) @fcntl(i32 %fd32, i32 4, i32 %nfl)
-  %fnb_ok = icmp sge i32 %fnb, 0
-  br i1 %fnb_ok, label %do_bind, label %close_fail
+  %sr = call i32 @setsockopt(i32 %fd32, i32 65535, i32 4, ptr %one, i32 4) ; SO_REUSEADDR
+  %ok_sr = icmp eq i32 %sr, 0
+  br i1 %ok_sr, label %do_bind, label %close_fail
 
 do_bind:
   %p16 = trunc i32 %port to i16
@@ -135,17 +126,11 @@ chk_ea:
   br i1 %is_ea, label %ret_wb, label %err_other
 
 set_opts:
-  %fce = call i32 (i32, i32, ...) @fcntl(i32 %cfd32, i32 2, i32 1)
-  %fl = call i32 (i32, i32, ...) @fcntl(i32 %cfd32, i32 3)
-  %fl_ok = icmp sge i32 %fl, 0
-  br i1 %fl_ok, label %set_nb, label %close_err
-
-set_nb:
-  %nfl = or i32 %fl, 4
-  %fnb = call i32 (i32, i32, ...) @fcntl(i32 %cfd32, i32 4, i32 %nfl)
+  %configured = call i1 @lml_macos_tcp_setup(i32 %cfd32, i1 true)
+  br i1 %configured, label %set_nd, label %close_err
+set_nd:
   store i32 1, ptr %one, align 4
   %nd = call i32 @setsockopt(i32 %cfd32, i32 6, i32 1, ptr %one, i32 4)
-  %nsp = call i32 @setsockopt(i32 %cfd32, i32 65535, i32 4130, ptr %one, i32 4)
   %cfd64 = zext i32 %cfd32 to i64
   ret i64 %cfd64
 

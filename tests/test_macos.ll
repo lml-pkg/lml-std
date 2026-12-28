@@ -17,6 +17,7 @@ declare i32 @lml_tcp_send_all(i64, ptr, i64)
 define dso_local void @test_std_platform_extra() nounwind {
 entry:
   call void @macos_contract()
+  call void @macos_tcp_flags()
   call void @test_thread_common()
   %p_sm = call ptr @lml_alloc_zero(i64 48)
   %sm_ok = icmp ne ptr %p_sm, null
@@ -135,4 +136,77 @@ done:
 define hidden ptr @std_command_exe(ptr captures(none) %scratch) nounwind memory(none) {
 entry:
   ret ptr @command_sh
+}
+
+@t_tcp_flags = private constant [27 x i8] c"macos/TCP descriptor flags\00"
+
+declare i32 @fcntl(i32, i32, ...)
+declare i32 @getsockopt(i32, i32, i32, ptr, ptr)
+declare i64 @lml_tcp_listen_loopback(i32, ptr)
+declare i64 @lml_tcp_close(i64)
+declare hidden i64 @test_accept_peer(i64, i64)
+
+define internal i1 @socket_flags(i64 %socket, i32 %expected) nounwind {
+entry:
+  %value = alloca i32, align 4
+  %size = alloca i32, align 4
+  %fd = trunc i64 %socket to i32
+  %flags = call i32 (i32, i32, ...) @fcntl(i32 %fd, i32 1) ; F_GETFD
+  %status = call i32 (i32, i32, ...) @fcntl(i32 %fd, i32 3) ; F_GETFL
+  %both = or i32 %flags, %status
+  %valid = icmp sge i32 %both, 0
+  %bit = and i32 %flags, 1
+  %cloexec = icmp ne i32 %bit, 0
+  %nonblock = and i32 %status, 4
+  %mode = icmp eq i32 %nonblock, %expected
+  store i32 0, ptr %value, align 4
+  store i32 4, ptr %size, align 4
+  %rc = call i32 @getsockopt(i32 %fd, i32 65535, i32 4130, ptr %value, ptr %size)
+  %got = icmp eq i32 %rc, 0
+  %opt = load i32, ptr %value, align 4
+  %enabled = icmp ne i32 %opt, 0
+  %sigpipe = and i1 %got, %enabled
+  %safe = and i1 %valid, %cloexec
+  %usable = and i1 %mode, %sigpipe
+  %ok = and i1 %safe, %usable
+  ret i1 %ok
+}
+
+define internal void @macos_tcp_flags() nounwind {
+entry:
+  %port = alloca i32, align 4
+  store i32 0, ptr %port, align 4
+  %listener = call i64 @lml_tcp_listen_loopback(i32 0, ptr %port)
+  %listening = icmp sge i64 %listener, 0
+  br i1 %listening, label %connect, label %done
+connect:
+  %p = load i32, ptr %port, align 4
+  %client = call i64 @lml_tcp_connect_ipv4(i32 16777343, i32 %p, i32 1)
+  %connected = icmp sge i64 %client, 0
+  br i1 %connected, label %accept, label %close_listener
+accept:
+  %peer = call i64 @test_accept_peer(i64 %listener, i64 1000000000)
+  %accepted = icmp sge i64 %peer, 0
+  br i1 %accepted, label %check, label %close_client
+check:
+  %a = call i1 @socket_flags(i64 %listener, i32 4)
+  %b = call i1 @socket_flags(i64 %client, i32 0)
+  %c = call i1 @socket_flags(i64 %peer, i32 4)
+  %both = and i1 %a, %b
+  %all = and i1 %both, %c
+  call i64 @lml_tcp_close(i64 %peer)
+  br label %close_client
+close_client:
+  %flags = phi i1 [ false, %accept ], [ %all, %check ]
+  call i64 @lml_tcp_close(i64 %client)
+  br label %close_listener
+close_listener:
+  %ok = phi i1 [ false, %connect ], [ %flags, %close_client ]
+  call i64 @lml_tcp_close(i64 %listener)
+  br label %done
+done:
+  %passed = phi i1 [ false, %entry ], [ %ok, %close_listener ]
+  %result = zext i1 %passed to i32
+  call void @lml_test_record(ptr @t_tcp_flags, i32 %result)
+  ret void
 }

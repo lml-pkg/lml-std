@@ -76,7 +76,7 @@ declare ptr @lml_arch_macos_triple()
 Borrow this backend’s static target triple. Do not free it or assume that it describes a cross-compilation target.
 
 - [Implementation](../../core/core_macos_arm64.ll#L18): macos-aarch64
-- [Direct test](../../tests/test_macos.ll#L91)
+- [Direct test](../../tests/test_macos.ll#L92)
 
 ## lml_arch_name
 
@@ -733,7 +733,7 @@ declare i32 @lml_macos_fstat(i32 %fd, ptr %st64)
 Query descriptor metadata into native Darwin stat storage. Return 0 on success, without closing the descriptor.
 
 - [Implementation](../../core/core_macos_arm64.ll#L39): macos-aarch64
-- [Direct test](../../tests/test_macos.ll#L116)
+- [Direct test](../../tests/test_macos.ll#L117)
 
 ## lml_macos_opendir
 
@@ -744,7 +744,7 @@ declare ptr @lml_macos_opendir(ptr %path)
 Open a Darwin directory stream. On success call closedir after enumeration; null means failure.
 
 - [Implementation](../../core/core_macos_arm64.ll#L47): macos-aarch64
-- [Direct test](../../tests/test_macos.ll#L111)
+- [Direct test](../../tests/test_macos.ll#L112)
 
 ## lml_macos_readdir
 
@@ -755,7 +755,7 @@ declare ptr @lml_macos_readdir(ptr %dirp)
 Borrow the next directory entry until the next read or close; null signals end or error.
 
 - [Implementation](../../core/core_macos_arm64.ll#L54): macos-aarch64
-- [Direct test](../../tests/test_macos.ll#L118)
+- [Direct test](../../tests/test_macos.ll#L119)
 
 ## lml_macos_save_startup
 
@@ -766,7 +766,7 @@ declare void @lml_macos_save_startup(i32 %argc, ptr %argv, ptr %envp)
 Record startup arguments and environment before use. Keep the original storage alive for the process; do not race readers.
 
 - [Implementation](../../core/core_macos.ll#L19): macos-aarch64
-- [Direct test](../../tests/test_macos.ll#L50)
+- [Direct test](../../tests/test_macos.ll#L51)
 
 ## lml_macos_stat
 
@@ -777,7 +777,7 @@ declare i32 @lml_macos_stat(ptr %path, ptr %st64)
 Query path metadata using the Darwin stat ABI. Supply writable native storage and check for return 0.
 
 - [Implementation](../../core/core_macos_arm64.ll#L32): macos-aarch64
-- [Direct test](../../tests/test_macos.ll#L109)
+- [Direct test](../../tests/test_macos.ll#L110)
 
 ## lml_mix_bits
 
