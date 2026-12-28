@@ -22,6 +22,11 @@ The kernels assume round-to-nearest, ties-to-even and gradual underflow.
 - `expf_approx` and `exp4f_approx` use split scaling for exponents from −150 through 128. They preserve subnormal results down to the binary32 rounding threshold near −103.97208.
 - The absolute error bound for `log4f` is `3.82e-6` for positive finite inputs, including subnormals and final binary32 rounding. Both signed zeros give −∞, +∞ gives +∞, and negative inputs and NaNs give NaN.
 - `pow4f_nonnegative_base` accepts nonnegative bases. Odd integer exponents preserve the sign of −0, including a result of −∞ for negative odd exponents.
+- `lerpf` and `lerp_f64` use the endpoints exactly at 0 and 1 and extrapolate
+  outside this interval. The binary32 path evaluates the products in binary64
+  and recovers addition errors when they could affect rounding. The binary64
+  path uses compensated arithmetic near overflow, underflow and cancellation.
+  Ordinary binary64 results can still differ from a single exact rounding.
 - `quadratic` returns zero and leaves both outputs untouched for non-finite coefficients or roots that are non-finite after conversion to binary32.
 
 Run `lml decls` in your project to generate exact LLVM IR `declare` signatures.
@@ -61,6 +66,9 @@ routines from the temporary test copy. It exercises:
   exceptional inputs, four-lane mixes and both signs of `powf` bases. MPFR
   uses 192 bits and round-to-nearest. Inverse erf is checked against MPFR
   `erf` by bisection over adjacent input encodings and a midpoint test.
+- Binary32 and binary64 interpolation at overflow midpoints with tiny
+  perturbations of either sign, and binary64 cancellation across exponents.
+  This sweep uses 4,300-bit MPFR arithmetic before rounding to the result type.
 - Binary64 `exp4` and `log4`: exact lane bits against the scalar kernel on
   the same target, plus independent MPFR checks (sampled maxima: 1 and 2
   ULP respectively, also measured on the original scalar implementation).

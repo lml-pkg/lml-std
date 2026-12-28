@@ -313,6 +313,51 @@ static uint64_t bits64(double x) {
   return u;
 }
 
+extern float lml_lerpf(float, float, float);
+extern double lml_lerp_f64(double, double, double);
+
+static void check_lerp(mpfr_t exact, int width, double t, double x, double y) {
+  int inexact = mpfr_set_d(exact, y, MPFR_RNDN);
+  inexact |= mpfr_sub_d(exact, exact, x, MPFR_RNDN);
+  inexact |= mpfr_mul_d(exact, exact, t, MPFR_RNDN);
+  inexact |= mpfr_add_d(exact, exact, x, MPFR_RNDN);
+  double want = width == 32 ? mpfr_get_flt(exact, MPFR_RNDN)
+                            : mpfr_get_d(exact, MPFR_RNDN);
+  double got = width == 32 ? lml_lerpf(t, x, y) : lml_lerp_f64(t, x, y);
+  if ((inexact || bits64(got) != bits64(want)) && failures++ < 8)
+    fprintf(stderr, "lerp%d(%a,%a,%a): %a expected %a (inexact=%d)\n",
+            width, t, x, y, got, want, inexact);
+}
+
+static void interpolation(void) {
+  // A binary64 product can span bits 2^-2148 through 2^2047.
+  // Round only once, including when a tiny endpoint breaks a tie.
+  mpfr_t exact;
+  mpfr_init2(exact, 4300);
+  for (int s = -1; s <= 1; s += 2) {
+    // 31 * 1082401 = 2^25 - 1, so t*y is the binary32 overflow midpoint.
+    for (int k = -4; k <= 123; ++k) {
+      float t = ldexpf(31, k), y = ldexpf(1082401, 103 - k);
+      check_lerp(exact, 32, t, s * FLT_TRUE_MIN, y);
+      check_lerp(exact, 32, -t, s, -y);
+    }
+    // (2^27 - 1) * (2^27 + 1) gives the corresponding binary64 case.
+    for (int k = 2; k <= 1023; ++k) {
+      double t = ldexp(0x1.ffffffcp-1, k);
+      double y = ldexp(0x1.0000002p0, 1024 - k);
+      check_lerp(exact, 64, t, s * DBL_TRUE_MIN, y);
+      check_lerp(exact, 64, -t, s, -y);
+    }
+    // Move the same near-cancellation through normal and subnormal results.
+    for (int k = -1020; k <= 970; ++k) {
+      double x = ldexp(s * 0x1.ffffffffffffdp-1, k);
+      double y = ldexp(s * 0x1.7fffffffffffep52, k);
+      check_lerp(exact, 64, -0x1.5555555555556p-53, x, y);
+    }
+  }
+  mpfr_clear(exact);
+}
+
 // Check exact scalar equivalence independently of the MPFR error bound.
 static void packed64(unsigned per) {
   uint64_t worst[2] = {0};
@@ -406,6 +451,7 @@ int main(int argc, char **argv) {
          "%u/%u/%u/%u/%u\n",
          max_log4_error, lane_diff[0], lane_diff[1], lane_diff[2], lane_diff[3],
          lane_diff[4]);
+  interpolation();
   packed64(per);
   mpfr_clears(a, b, r, (mpfr_ptr)0);
   mpfr_free_cache();

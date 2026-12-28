@@ -639,6 +639,7 @@ entry:
   %ok_lr1 = fcmp oeq double %lr1, 6.0
   %ok_lrm = fcmp oeq double %lrm, 2.0
   call void @test_fp64_range()
+  call void @test_lerp_rounding()
   call void @test_product_midpoints()
   %ssq = call double @lml_safe_sqrt_f64(double -1.0)
   %sas = call double @lml_safe_asin_f64(double -2.0)
@@ -1107,5 +1108,80 @@ entry:
   %ok = and i1 %abcd, %efgh
   %rc = zext i1 %ok to i32
   call void @lml_test_record(ptr @product_midpoints, i32 %rc)
+  ret void
+}
+
+declare float @lml_lerpf(float, float, float)
+
+@lerp_wide = private constant [31 x i8] c"math/FP64 extrapolation limits\00"
+@lerp_residue = private constant [20 x i8] c"math/FP64 near zero\00"
+@lerp_order = private constant [30 x i8] c"math/FP64 monotone refinement\00"
+@lerp_narrow = private constant [33 x i8] c"math/FP32 interpolation rounding\00"
+
+define internal void @test_lerp_rounding() nounwind {
+entry:
+  ; Compare with one rounding of a + t*(b-a). At the overflow
+  ; midpoint either endpoint can supply the deciding bit.
+  %bound = call double @lml_lerp_f64(double f0x3FF6A29AF9879AC8, double f0xFFB60EAF3C196EE8, double f0x7FE5CFBA2D34DFCC)
+  %bound_ok = fcmp oeq double %bound, f0x7FEFFFFFFFFFFFFF
+  %split = call double @lml_lerp_f64(double f0x4000000002000000, double f0x0000000000000001, double f0x7FDFFFFFFC000000)
+  %split_ok = fcmp oeq double %split, f0x7FEFFFFFFFFFFFFF
+  %tiny_b = call double @lml_lerp_f64(double f0xBFEFFFFFFFFFFFFF, double f0x7FE0000000000000, double f0x0000000000000001)
+  %tiny_b_ok = fcmp oeq double %tiny_b, f0x7FEFFFFFFFFFFFFF
+  %tie = call double @lml_lerp_f64(double f0xC18FFFFFFC000000, double f0x7E4FFFFFFC000000, double f0x0000000000000000)
+  %tie_ok = fcmp oeq double %tie, +inf
+  %cancel = call double @lml_lerp_f64(double f0x3FF6A90F6F2BAE52, double f0x7FEFFFFFFFFFFFFF, double f0x7FD2CF9EFA478C6B)
+  %cancel_ok = fcmp oeq double %cancel, f0x7C49CA74B5821D40
+  %wide0 = and i1 %bound_ok, %split_ok
+  %wide1 = and i1 %wide0, %tiny_b_ok
+  %wide2 = and i1 %wide1, %tie_ok
+  %wide3 = and i1 %wide2, %cancel_ok
+  %wide_rc = zext i1 %wide3 to i32
+  call void @lml_test_record(ptr @lerp_wide, i32 %wide_rc)
+
+  ; Both differences can be inexact. The first residual is -2^-157.
+  %outside = call double @lml_lerp_f64(double f0xBCA5555555555556, double f0x3FEFFFFFFFFFFFFD, double f0x4337FFFFFFFFFFFE)
+  %outside_ok = fcmp oeq double %outside, f0xB620000000000000
+  %inside = call double @lml_lerp_f64(double f0x3C95555555555554, double f0x3FEFFFFFFFFFFFFC, double f0xC347FFFFFFFFFFFE)
+  %inside_ok = fcmp oeq double %inside, f0xB955555555555558
+  %sub = call double @lml_lerp_f64(double f0x3FDE65A5B800C6CC, double f0x001652EA7FC5937B, double f0x8018ADA65B10F9D6)
+  %sub_ok = fcmp oeq double %sub, f0x0000000000000000
+  %neg_zero = call double @lml_lerp_f64(double f0x0000000000000001, double f0x0000000000000000, double f0xBFE0000000000000)
+  %signed = bitcast double %neg_zero to i64
+  %neg_zero_ok = icmp eq i64 %signed, -9223372036854775808
+  %forward = call double @lml_lerp_f64(double 0.9375, double f0x00315BBBFC684E56, double f0x8004A0FEEDF9AE7E)
+  %reverse = call double @lml_lerp_f64(double 0.0625, double f0x8004A0FEEDF9AE7E, double f0x00315BBBFC684E56)
+  %forward_ok = fcmp oeq double %forward, f0x8000000000000001
+  %reverse_ok = fcmp oeq double %reverse, %forward
+  %residue0 = and i1 %outside_ok, %inside_ok
+  %residue1 = and i1 %residue0, %sub_ok
+  %residue2 = and i1 %residue1, %neg_zero_ok
+  %residue3 = and i1 %residue2, %forward_ok
+  %residue4 = and i1 %residue3, %reverse_ok
+  %residue_rc = zext i1 %residue4 to i32
+  call void @lml_test_record(ptr @lerp_residue, i32 %residue_rc)
+
+  ; Adjacent t across an overflowing step and a cancellation threshold.
+  %early = call double @lml_lerp_f64(double f0x3FFB8E2997EE5072, double f0x7FEF05AA42DB9721, double f0x7FD8E1F5927F5E37)
+  %late = call double @lml_lerp_f64(double f0x3FFB8E2997EE5073, double f0x7FEF05AA42DB9721, double f0x7FD8E1F5927F5E37)
+  %low = call double @lml_lerp_f64(double f0x3D3C6B23CD6B757F, double f0xCEE6555EB1E2A7CD, double f0x51993F0ED2452068)
+  %high = call double @lml_lerp_f64(double f0x3D3C6B23CD6B7580, double f0xCEE6555EB1E2A7CD, double f0x51993F0ED2452068)
+  %falling_ok = fcmp ogt double %early, %late
+  %rising_ok = fcmp ole double %low, %high
+  %order0 = and i1 %falling_ok, %rising_ok
+  %order_rc = zext i1 %order0 to i32
+  call void @lml_test_record(ptr @lerp_order, i32 %order_rc)
+
+  ; t*b = 2^128 - 2^103. The first endpoint breaks the tie.
+  %finite = call float @lml_lerpf(float 1.9375, float 1.0, float f0x7F042108)
+  %finite_ok = fcmp oeq float %finite, f0x7F7FFFFF
+  %infinite = call float @lml_lerpf(float 1.9375, float -1.0, float f0x7F042108)
+  %infinite_ok = fcmp oeq float %infinite, +inf
+  %rounded = call float @lml_lerpf(float f0x3F800001, float f0x4F63B973, float f0x43C8AC77)
+  %rounded_ok = fcmp oeq float %rounded, f0xC25867D3
+  %narrow0 = and i1 %finite_ok, %infinite_ok
+  %narrow1 = and i1 %narrow0, %rounded_ok
+  %narrow_rc = zext i1 %narrow1 to i32
+  call void @lml_test_record(ptr @lerp_narrow, i32 %narrow_rc)
   ret void
 }

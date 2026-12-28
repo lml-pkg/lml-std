@@ -146,6 +146,40 @@ step:
   ret float %res
 }
 
+; Retain the error of each addition for the final binary32 rounding.
+define internal float @lerp_refine_f32(double %td, double %ad, double %bd) noinline nounwind memory(none) {
+entry:
+  %tb = fmul double %td, %bd
+  %ta = fmul double %td, %ad
+  %nta = fneg double %ta
+  %terms = call { double, double } @two_sum_f64(double %tb, double %nta)
+  %step = extractvalue { double, double } %terms, 0
+  %te = extractvalue { double, double } %terms, 1
+  %sum = call { double, double } @two_sum_f64(double %ad, double %step)
+  %hi = extractvalue { double, double } %sum, 0
+  %se = extractvalue { double, double } %sum, 1
+  %lo = fadd double %te, %se
+  %special = fcmp uno double %lo, %lo
+  br i1 %special, label %nonfinite, label %finite
+finite:
+  %rounded = call float @round_products(double %hi, double %lo)
+  ret float %rounded
+nonfinite:
+  ; Preserve the original IEEE behavior for nonfinite inputs.
+  %d = fsub double %bd, %ad
+  %delta = fmul double %td, %d
+  %linear = fadd double %ad, %delta
+  %u = fsub double 1.0, %td
+  %left = fmul double %u, %ad
+  %weighted = fadd double %left, %tb
+  %an = fcmp olt double %ad, 0.0
+  %bn = fcmp olt double %bd, 0.0
+  %cross = xor i1 %an, %bn
+  %v = select i1 %cross, double %weighted, double %linear
+  %fallback = fptrunc double %v to float
+  ret float %fallback
+}
+
 ; API: Interpolate from a at t=0 to b at t=1. Values outside [0,1] extrapolate.
 define dso_local float @lml_lerpf(float %t, float %a, float %b) nounwind memory(none) {
 entry:
@@ -156,21 +190,40 @@ entry:
   %td = fpext float %t to double
   %ad = fpext float %a to double
   %bd = fpext float %b to double
-  ; A fixed slope gives monotone results for like signs. Across zero
-  ; the weighted terms move in the same direction and avoid cancellation
-  ; in the slope. Both products fit comfortably in binary64.
-  %d = fsub double %bd, %ad
-  %step = fmul double %td, %d
-  %linear = fadd double %ad, %step
-  %u = fsub double 1.0, %td
-  %left = fmul double %u, %ad
-  %right = fmul double %td, %bd
-  %weighted = fadd double %left, %right
-  %an = fcmp olt float %a, 0.0
-  %bn = fcmp olt float %b, 0.0
-  %cross = xor i1 %an, %bn
-  %v = select i1 %cross, double %weighted, double %linear
-  %f = fptrunc double %v to float
+  ; The widened products are exact. Only the two additions can
+  ; move the result across a binary32 rounding midpoint.
+  %tb = fmul double %td, %bd
+  %ta = fmul double %td, %ad
+  %step = fsub double %tb, %ta
+  %hi = fadd double %ad, %step
+  %ah = call double @llvm.fabs.f64(double %hi)
+  %aa = call double @llvm.fabs.f64(double %ad)
+  ; Test the rounding interval without converting both endpoints.
+  ; For |a| <= 2^15 |hi|, |step| < 2^16 |hi|. Half an ulp of
+  ; step plus half an ulp of hi fits within 2^16 ulps of hi.
+  %threshold = fmul double %aa, f0x3F00000000000000
+  %tiny = fcmp olt double %ah, f0x3810000000000000 ; 2^-126
+  %cancel = fcmp olt double %ah, %threshold
+  %small = or i1 %tiny, %cancel
+  ; Each normal binary32 midpoint has low 29 bits equal to 2^28.
+  ; Test its distance modulo 2^29, covering the overflow tie too.
+  %bits = bitcast double %hi to i64
+  %low = trunc i64 %bits to i32
+  %offset = add i32 %low, -268369920 ; 2^16 - 2^28
+  %phase = and i32 %offset, 536870911
+  %near = icmp ule i32 %phase, 131072
+  %risk = or i1 %small, %near
+  %special = fcmp uge double %ah, +inf
+  %slow = or i1 %risk, %special
+  br i1 %slow, label %check, label %ordinary
+ordinary:
+  %plain = fptrunc double %hi to float
+  br label %done
+check:
+  %rounded = call float @lerp_refine_f32(double %td, double %ad, double %bd)
+  br label %done
+done:
+  %f = phi float [ %plain, %ordinary ], [ %rounded, %check ]
   %a_or_f = select i1 %use_a, float %a, float %f
   %r = select i1 %one, float %b, float %a_or_f
   ret float %r
@@ -497,6 +550,112 @@ step:
   ret double %res
 }
 
+; When the slope or weight is exact, a single compensated pair suffices.
+; Otherwise the two products and a may all determine the rounded result.
+define internal double @lerp_refine_f64(double %t, double %a, double %b, double %fast) noinline nounwind memory(none) {
+entry:
+  %st = call i1 @llvm.is.fpclass.f64(double %t, i32 519)
+  %sa = call i1 @llvm.is.fpclass.f64(double %a, i32 519)
+  %sb = call i1 @llvm.is.fpclass.f64(double %b, i32 519)
+  %se = or i1 %sa, %sb
+  %special = or i1 %se, %st
+  br i1 %special, label %fallback, label %origin
+origin:
+  %zero = fcmp oeq double %a, 0.0
+  br i1 %zero, label %direct, label %slope_check
+direct:
+  ; A single product preserves the sign when it rounds to zero.
+  %single = fmul double %t, %b
+  ret double %single
+slope_check:
+  %neg_a = fneg double %a
+  %slope = call { double, double } @two_sum_f64(double %b, double %neg_a)
+  %e = extractvalue { double, double } %slope, 1
+  %exact = fcmp oeq double %e, 0.0
+  br i1 %exact, label %linear, label %check_weights
+linear:
+  %d = extractvalue { double, double } %slope, 0
+  %l = call double @lml_sum_of_products_f64(double %t, double %d, double %a, double 1.0)
+  ret double %l
+check_weights:
+  %neg_t = fneg double %t
+  %weight = call { double, double } @two_sum_f64(double 1.0, double %neg_t)
+  %werr = extractvalue { double, double } %weight, 1
+  %representable = fcmp oeq double %werr, 0.0
+  br i1 %representable, label %weighted, label %normalize
+weighted:
+  %u = extractvalue { double, double } %weight, 0
+  %w = call double @lml_sum_of_products_f64(double %t, double %b, double %u, double %a)
+  ret double %w
+fallback:
+  ret double %fast
+normalize:
+  ; Retain all three terms a + t*b - t*a. If both terms in a
+  ; are far below the last bit of t*b, only their sign can break a
+  ; rounding tie. The rounded weight has the correct sign.
+  %et = call i32 @coeff_exponent(double %t)
+  %ea = call i32 @coeff_exponent(double %a)
+  %eb = call i32 @coeff_exponent(double %b)
+  %eta = add i32 %et, %ea
+  %etb = add i32 %et, %eb
+  %ma = call i32 @llvm.smax.i32(i32 %eta, i32 %ea)
+  %limit = add i32 %ma, 128
+  %tiny_a = icmp sgt i32 %etb, %limit
+  br i1 %tiny_a, label %weighted, label %expand
+expand:
+  ; Normalize t independently, and scale the leading term near
+  ; 2^512. Even the smaller of a and t*a is now at least
+  ; 2^(512-128-1074). The last product bit is at least 2^-794,
+  ; so below 2^-900 the sign of t*b alone can break a tie.
+  %largest = call i32 @llvm.smax.i32(i32 %ma, i32 %etb)
+  %k = sub i32 %largest, 512
+  %nt = sub i32 0, %et
+  %ns = sub i32 %et, %k
+  %nr = sub i32 0, %k
+  %ts = call double @lml_ldexp(double %t, i32 %nt)
+  %as = call double @lml_ldexp(double %neg_a, i32 %ns)
+  %bs = call double @lml_ldexp(double %b, i32 %ns)
+  %r = call double @lml_ldexp(double %a, i32 %nr)
+  %ab = call double @llvm.fabs.f64(double %bs)
+  %tiny_b = fcmp olt double %ab, f0x07B0000000000000
+  %min_b = call double @llvm.copysign.f64(double f0x07B0000000000000, double %b)
+  %y = select i1 %tiny_b, double %min_b, double %bs
+  %p = call { double, double } @two_prod_f64(double %ts, double %y)
+  %hi = extractvalue { double, double } %p, 0
+  %lo = extractvalue { double, double } %p, 1
+  %q = call { double, double } @two_prod_f64(double %ts, double %as)
+  %qh = extractvalue { double, double } %q, 0
+  %ql = extractvalue { double, double } %q, 1
+  ; Recover the rounding errors of the large terms before combining
+  ; them with the product residuals. Retain a sticky bit for ties.
+  %s = call { double, double } @two_sum_f64(double %hi, double %r)
+  %sh = extractvalue { double, double } %s, 0
+  %sl = extractvalue { double, double } %s, 1
+  %top = call { double, double } @two_sum_f64(double %sh, double %qh)
+  %h = extractvalue { double, double } %top, 0
+  %top_err = extractvalue { double, double } %top, 1
+  %product_errors = call { double, double } @two_sum_f64(double %lo, double %ql)
+  %pe = extractvalue { double, double } %product_errors, 0
+  %pe_tail = extractvalue { double, double } %product_errors, 1
+  %add_errors = call { double, double } @two_sum_f64(double %sl, double %top_err)
+  %ae = extractvalue { double, double } %add_errors, 0
+  %ae_tail = extractvalue { double, double } %add_errors, 1
+  %errors = call { double, double } @two_sum_f64(double %pe, double %ae)
+  %delta = extractvalue { double, double } %errors, 0
+  %tail = extractvalue { double, double } %errors, 1
+  %sum = call { double, double } @two_sum_f64(double %h, double %delta)
+  %v = extractvalue { double, double } %sum, 0
+  %err = extractvalue { double, double } %sum, 1
+  %tails = fadd double %pe_tail, %ae_tail
+  %extra = fadd double %tails, %tail
+  %all = call { double, double } @two_sum_f64(double %err, double %extra)
+  %residual = extractvalue { double, double } %all, 0
+  %sticky = extractvalue { double, double } %all, 1
+  %adjusted = call double @round_for_narrowing(double %residual, double %sticky, i1 false)
+  %out = call double @rescale_sum(double %v, double %adjusted, i32 %k)
+  ret double %out
+}
+
 ; API: FP64: Interpolate from a at t=0 to b at t=1. Values outside [0,1] extrapolate.
 define dso_local double @lml_lerp_f64(double %t, double %a, double %b) nounwind memory(none) {
 entry:
@@ -514,65 +673,44 @@ entry:
   %an = fcmp olt double %a, 0.0
   %bn = fcmp olt double %b, 0.0
   %cross = xor i1 %an, %bn
-  ; Outside [0,1] the step can overflow before cancellation with a.
-  ; Opposite signs already use the weighted form and cannot cancel there.
-  %inf = call i1 @llvm.is.fpclass.f64(double %step, i32 516)
-  %same = xor i1 %cross, true
-  %overflow = and i1 %inf, %same
-  br i1 %overflow, label %extrapolate, label %check
-extrapolate:
-  ; Retain the subtraction error as well. Quarter scale leaves enough
-  ; room for a step up to twice the largest finite value.
-  %na = fneg double %a
-  %pair = call { double, double } @two_sum_f64(double %b, double %na)
-  %error = extractvalue { double, double } %pair, 1
-  %tq = fmul double %t, 0.25
-  %aq = fmul double %a, 0.25
-  %scaled_pair = call { double, double } @product_sum(double %tq, double %d, double %aq, double 1.0, i1 false)
-  %base = extractvalue { double, double } %scaled_pair, 0
-  %tail = extractvalue { double, double } %scaled_pair, 1
-  %extra = fmul double %tq, %error
-  %correction = fadd double %tail, %extra
-  %adjusted = fadd double %base, %correction
-  %scaled = fmul double %adjusted, 4.0
-  %valid = fcmp ord double %scaled, %scaled
-  %result = select i1 %valid, double %scaled, double %linear
-  br label %regular
-check:
   %fast = select i1 %cross, double %weighted, double %linear
-  ; Recompute after eight bits of cancellation to preserve a
-  ; small residual. Products near underflow may round to zero.
-  %av = call double @llvm.fabs.f64(double %fast)
   %aa = call double @llvm.fabs.f64(double %a)
-  %threshold = fmul double %aa, 0.00390625
-  %cancel = fcmp olt double %av, %threshold
-  %tiny = fcmp olt double %av, f0x0360000000000000 ; 2^-969
-  %small = or i1 %tiny, %cancel
-  br i1 %small, label %recover, label %regular
+  %ab = call double @llvm.fabs.f64(double %b)
+  %av = call double @llvm.fabs.f64(double %fast)
+  ; Use one path for the whole line if a can cancel an overflowing
+  ; step or if t can be subnormal near the root.
+  %wide_a = fcmp oge double %aa, f0x7C90000000000000 ; 2^970
+  ; Compare exponents without scaling b into the subnormal range.
+  %ai = bitcast double %aa to i64
+  %bi = bitcast double %ab to i64
+  %diff = sub i64 %bi, %ai
+  %wide_ratio = icmp sgt i64 %diff, 4363988038922010624 ; 969 << 52
+  %fixed = or i1 %wide_a, %wide_ratio
+  ; Otherwise refine near overflow, underflow or after seven bits
+  ; of cancellation.
+  %large = fcmp oge double %av, f0x7FE0000000000000 ; 2^1023
+  %threshold = fmul double %aa, 0.0078125 ; |a| / 128
+  %use_floor = fcmp olt double %threshold, f0x0370000000000000 ; 2^-968
+  %limit = select i1 %use_floor, double f0x0370000000000000, double %threshold
+  %small = fcmp olt double %av, %limit
+  %edge = or i1 %small, %large
+  %refine = or i1 %edge, %fixed
+  br i1 %refine, label %recover, label %regular
 recover:
-  ; Use a + t*(b-a) unless the slope itself overflowed or t is
-  ; close to 1, where 1-t is exact and the weighted form is stable.
-  %slope_inf = call i1 @llvm.is.fpclass.f64(double %d, i32 516)
-  %lo = fcmp oge double %t, 0.5
-  %hi = fcmp ole double %t, 2.0
-  %near = and i1 %lo, %hi
-  %use_weights = or i1 %slope_inf, %near
-  %lhs = select i1 %use_weights, double 1.0, double %b
-  %rhs = select i1 %use_weights, double %t, double %a
-  %negative_rhs = fneg double %rhs
-  %difference = call { double, double } @two_sum_f64(double %lhs, double %negative_rhs)
-  %difference_err = extractvalue { double, double } %difference, 1
-  %factor_t = select i1 %use_weights, double %b, double %d
-  %factor_a = select i1 %use_weights, double %u, double 1.0
-  %sum = call double @lml_sum_of_products_f64(double %t, double %factor_t, double %factor_a, double %a)
-  %error_factor = select i1 %use_weights, double %a, double %t
-  %low_term = fmul double %error_factor, %difference_err
-  %refined = fadd double %sum, %low_term
-  %ok = fcmp ord double %refined, %refined
-  %restored = select i1 %ok, double %refined, double %fast
+  %wide = call double @lerp_refine_f64(double %t, double %a, double %b, double %fast)
+  ; Keep the refined result on the monotone side of the adjacent
+  ; fast value when the approximation crosses a threshold early.
+  %mag = call double @llvm.fabs.f64(double %wide)
+  %under = fcmp olt double %mag, f0x7FDFFFFFFFFFFFFF
+  %over = fcmp ogt double %mag, %limit
+  %clip = select i1 %large, i1 %under, i1 %over
+  %bound = select i1 %large, double f0x7FDFFFFFFFFFFFFF, double %limit
+  %at_limit = call double @llvm.copysign.f64(double %bound, double %wide)
+  %bounded = select i1 %clip, double %at_limit, double %wide
+  %result = select i1 %fixed, double %wide, double %bounded
   br label %regular
 regular:
-  %v = phi double [ %fast, %check ], [ %result, %extrapolate ], [ %restored, %recover ]
+  %v = phi double [ %fast, %entry ], [ %result, %recover ]
   %a_or_v = select i1 %use_a, double %a, double %v
   %r = select i1 %one, double %b, double %a_or_v
   ret double %r
@@ -801,6 +939,13 @@ scale:
   %scaled = call { double, double } @product_sum(double %as, double %bs, double %cs, double %ds, i1 true)
   %h = extractvalue { double, double } %scaled, 0
   %l = extractvalue { double, double } %scaled, 1
+  %result_scaled = call double @rescale_sum(double %h, double %l, i32 %k)
+  ret double %result_scaled
+}
+
+; Round the compensated sum once, including when rescaling loses bits.
+define internal double @rescale_sum(double %h, double %l, i32 %k) nounwind memory(none) {
+entry:
   %sum = call { double, double } @two_sum_f64(double %h, double %l)
   %v = extractvalue { double, double } %sum, 0
   %err = extractvalue { double, double } %sum, 1
