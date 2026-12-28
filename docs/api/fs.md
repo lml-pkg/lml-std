@@ -292,6 +292,18 @@ Fill LmlFileInfo on 1. Return 0 for a missing path, -1 for other errors. Set fol
 - [Implementation](../../fs/metadata.ll#L12): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_file_ops.ll#L38)
 
+## lml_fs_std_handle
+
+```llvm
+declare i64 @lml_fs_std_handle(i32 %stream)
+```
+
+Borrow standard input (0), output (1), or error (2) for file I/O. Reject other selectors with -22. Do not close the result. Check for a negative handle and for transfer errors.
+
+- [Implementation](../../fs/pipe_posix.ll#L65): linux-aarch64, linux-x86_64, macos-aarch64
+- [Implementation](../../fs/pipe_win.ll#L14): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_std.ll#L1834)
+
 ## lml_fs_user_config_dir
 
 ```llvm

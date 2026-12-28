@@ -1774,6 +1774,12 @@ entry:
 
 define dso_local i32 @std_test_run() nounwind {
 entry:
+  %stdio_rc = call i32 @stdio_probe()
+  %child = icmp sge i32 %stdio_rc, 0
+  br i1 %child, label %child_exit, label %suite
+child_exit:
+  ret i32 %stdio_rc
+suite:
   call void @lml_test_reset()
   call void @test_reserve_additional()
   call void @test_ascii_path()
@@ -1791,6 +1797,7 @@ entry:
   call void @test_json_alias()
   call void @test_collections()
   call void @test_streams()
+  call void @check_std_handles()
   call void @test_values()
   call void @test_cli()
   call void @test_options()
@@ -1810,8 +1817,70 @@ run:
   %removed = call i32 @lml_fs_remove(ptr @std_temp)
   br label %finish
 finish:
-  %ok = phi i32 [ 0, %entry ], [ %removed, %run ]
+  %ok = phi i32 [ 0, %suite ], [ %removed, %run ]
   call void @lml_test_record(ptr @t_temp, i32 %ok)
   %rc = call i32 @lml_test_finish()
   ret i32 %rc
+}
+
+; Run the redirected child only when the external test explicitly requests it.
+@stdio_env = private constant [15 x i8] c"LML_TEST_STDIO\00"
+@stdio_err = private constant [4 x i8] c"S\00E\0A"
+@stdio_test = private constant [15 x i8] c"fs/std_handles\00"
+declare i64 @lml_fs_std_handle(i32)
+
+define internal void @check_std_handles() nounwind {
+entry:
+  %lo = call i64 @lml_fs_std_handle(i32 -1)
+  %hi = call i64 @lml_fs_std_handle(i32 3)
+  %large = call i64 @lml_fs_std_handle(i32 -2147483648)
+  %a = icmp eq i64 %lo, -22
+  %b = icmp eq i64 %hi, -22
+  %c = icmp eq i64 %large, -22
+  %ab = and i1 %a, %b
+  %ok = and i1 %ab, %c
+  %pass = zext i1 %ok to i32
+  call void @lml_test_record(ptr @stdio_test, i32 %pass)
+  ret void
+}
+
+define internal i32 @stdio_probe() nounwind {
+entry:
+  %env_buf = alloca [2 x i8], align 1
+  %bytes = alloca [257 x i8], align 1
+  %present = call i32 @lml_fs_get_env(ptr @stdio_env, ptr %env_buf, i32 2)
+  %set = icmp ne i32 %present, 0
+  br i1 %set, label %check, label %skip
+check:
+  %value = load i8, ptr %env_buf
+  %enabled = icmp eq i8 %value, 49
+  br i1 %enabled, label %start, label %skip
+skip:
+  ret i32 -1
+start:
+  %in = call i64 @lml_fs_std_handle(i32 0)
+  %out = call i64 @lml_fs_std_handle(i32 1)
+  %err = call i64 @lml_fs_std_handle(i32 2)
+  %io = or i64 %in, %out
+  %all = or i64 %io, %err
+  %failed = icmp slt i64 %all, 0
+  br i1 %failed, label %bad, label %read
+read:
+  %n = call i64 @lml_fs_read(i64 %in, ptr %bytes, i64 257)
+  %eof = icmp eq i64 %n, 0
+  br i1 %eof, label %finish, label %status
+status:
+  %bad_read = icmp ugt i64 %n, 257
+  br i1 %bad_read, label %bad, label %write
+write:
+  %sent = call i64 @lml_fs_write(i64 %out, ptr %bytes, i64 %n)
+  %full = icmp eq i64 %sent, %n
+  br i1 %full, label %read, label %bad
+finish:
+  %marker = call i64 @lml_fs_write(i64 %err, ptr @stdio_err, i64 4)
+  %short = icmp ne i64 %marker, 4
+  %rc = zext i1 %short to i32
+  ret i32 %rc
+bad:
+  ret i32 1
 }

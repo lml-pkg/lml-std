@@ -60,3 +60,12 @@ restore:
   %final = select i1 %ok, i32 %result, i32 %mask_error
   ret i32 %final
 }
+
+; API: Borrow standard input (0), output (1), or error (2) for file I/O. Reject other selectors with -22. Do not close the result. Check for a negative handle and for transfer errors.
+define dso_local i64 @lml_fs_std_handle(i32 %stream) nounwind memory(none) {
+entry:
+  %valid = icmp ult i32 %stream, 3
+  %fd = zext i32 %stream to i64
+  %result = select i1 %valid, i64 %fd, i64 -22
+  ret i64 %result
+}

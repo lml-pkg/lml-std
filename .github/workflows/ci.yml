@@ -129,6 +129,9 @@ jobs:
             & ".\$outExe"
             if ($LASTEXITCODE -ne 0) { throw "Windows $tag stdlib tests failed" }
 
+            python tools/check-stdio.py ".\$outExe"
+            if ($LASTEXITCODE -ne 0) { throw "Windows $tag standard stream test failed" }
+
             if ($Opt -eq '-O2') {
               # Test the real Windows ABI without adding a DLL to the shipped library.
               $client = for ($i = 0; $i -lt $srcs.Count; $i++) {
@@ -278,8 +281,10 @@ jobs:
             echo "=== Running stdlib tests ($tag) ==="
             if [ -n "$runner" ]; then
               "$runner" "./build/test_std_$tag"
+              python3 tools/check-stdio.py "$runner" "./build/test_std_$tag"
             else
               "./build/test_std_$tag"
+              python3 tools/check-stdio.py "./build/test_std_$tag"
             fi
           }
 
@@ -365,6 +370,7 @@ jobs:
             fi
             echo "=== Running stdlib tests ($tag) ==="
             "./build/test_std_$tag"
+            python3 tools/check-stdio.py "./build/test_std_$tag"
           }
 
           for opt in -O0 -O1 -O2; do
