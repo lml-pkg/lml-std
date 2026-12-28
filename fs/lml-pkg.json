@@ -9,14 +9,14 @@
   "sources": ["path.ll", "metadata.ll", "stream.ll", "atomic.ll"],
   "targets": {
     "windows": {
-      "sources": ["fs_win.ll", "atomic_win.ll", "path_win.ll"],
+      "sources": ["fs_win.ll", "atomic_win.ll", "pipe_win.ll", "path_win.ll"],
       "winLibs": ["kernel32.lib"]
     },
     "linux": {
-      "sources": ["fs_linux.ll", "atomic_posix.ll", "path_posix.ll"]
+      "sources": ["fs_linux.ll", "atomic_posix.ll", "pipe_posix.ll", "path_posix.ll"]
     },
     "macos": {
-      "sources": ["fs_macos.ll", "atomic_posix.ll", "path_posix.ll"]
+      "sources": ["fs_macos.ll", "atomic_posix.ll", "pipe_posix.ll", "path_posix.ll"]
     }
   }
 }

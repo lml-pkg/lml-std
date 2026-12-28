@@ -4,6 +4,9 @@
 %struct.LmlProcessResult = type { i32, i32, i32 }
 
 declare void @lml_test_record(ptr, i32)
+declare ptr @lml_alloc_zero(i64)
+declare void @lml_free(ptr)
+declare i32 @lml_fs_write_pipe_all(i64, ptr, i64, ptr)
 declare void @lml_buf_init(ptr)
 declare void @lml_buf_clear(ptr)
 declare void @lml_buf_free(ptr)
@@ -32,6 +35,7 @@ declare hidden ptr @std_command_exe(ptr)
 @name_args = private constant [25 x i8] c"process/cwd_argv_streams\00"
 @name_limit = private constant [22 x i8] c"process/capture_limit\00"
 @name_timeout = private constant [16 x i8] c"process/timeout\00"
+@early = private constant [21 x i8] c"process/filter_early\00"
 @name_filter = private constant [15 x i8] c"process/filter\00"
 @name_wait = private constant [19 x i8] c"process/owned_wait\00"
 @name_signal = private constant [15 x i8] c"process/signal\00"
@@ -120,6 +124,22 @@ entry:
   %cat_ok = icmp eq i32 %cat, 1
   %filter = and i1 %cat_ok, %text
   call void @record(ptr @name_filter, i1 %filter)
+  ; The child exits before draining stdin. Exceed the pipe capacity so
+  ; this exercises the failed write even when the parent runs first.
+  store ptr @child_exit9, ptr %script, align 8
+  %input = call ptr @lml_alloc_zero(i64 2097152)
+  %allocated = icmp ne ptr %input, null
+  %early_rc = call i32 @lml_process_run_filter(ptr %args, ptr %input, i32 2097152, ptr %buf)
+  call void @lml_free(ptr %input)
+  %early_rejected = icmp eq i32 %early_rc, 0
+  %size_after = load i32, ptr %len, align 4
+  %cleared = icmp eq i32 %size_after, 0
+  %filter_both = and i1 %early_rejected, %cleared
+  %bad_fd = call i32 @lml_fs_write_pipe_all(i64 -1, ptr @body, i64 1, ptr null)
+  %pipe_error = icmp slt i32 %bad_fd, 0
+  %early_checks = and i1 %allocated, %pipe_error
+  %early_passed = and i1 %early_checks, %filter_both
+  call void @record(ptr @early, i1 %early_passed)
   call void @lml_buf_free(ptr %buf)
   ret void
 }

@@ -12,7 +12,7 @@ declare hidden i32 @lml_proc_ready(i64) nounwind
 declare i64 @lml_time_monotonic_ns() nounwind
 declare void @lml_time_sleep_ns(i64) nounwind
 declare i64 @lml_fs_read(i64, ptr, i64) nounwind
-declare i32 @lml_fs_write_all(i64, ptr, i64, ptr captures(address_is_null)) nounwind
+declare i32 @lml_fs_write_pipe_all(i64, ptr, i64, ptr captures(address_is_null)) nounwind
 declare i32 @lml_fs_close(i64) nounwind
 declare i32 @lml_buf_push_bytes(ptr captures(none), ptr captures(address), i32) nounwind
 declare void @lml_buf_clear(ptr captures(none)) nounwind
@@ -289,7 +289,7 @@ write:
   %wr = load i64, ptr %input, align 8
   %rd = load i64, ptr %pipes, align 8
   %len = zext i32 %body_len to i64
-  %written = call i32 @lml_fs_write_all(i64 %wr, ptr %body, i64 %len, ptr null)
+  %written = call i32 @lml_fs_write_pipe_all(i64 %wr, ptr %body, i64 %len, ptr null)
   %cw = call i32 @lml_fs_close(i64 %wr)
   %sent = icmp eq i32 %written, 1
   %closed = icmp eq i32 %cw, 0

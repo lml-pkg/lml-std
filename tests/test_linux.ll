@@ -194,6 +194,7 @@ fail:
 after_mem:
   call void @test_native_limits()
   call void @test_linux_fs_stream()
+  call void @test_closed_pipe()
   call void @test_linux_arch_extra()
   ret void
 }
@@ -294,4 +295,45 @@ entry:
 define hidden ptr @std_command_exe(ptr captures(none) %scratch) nounwind memory(none) {
 entry:
   ret ptr @command_sh
+}
+
+@closed_pipe = private constant [18 x i8] c"linux/closed_pipe\00"
+declare i32 @lml_fs_write_pipe_all(i64, ptr, i64, ptr)
+declare i32 @lml_process_fd_write_all(i32, ptr, i32)
+
+; No process-wide handler is installed. An ordinary failed write here
+; would terminate the test runner under the default signal disposition.
+define internal void @test_closed_pipe() nounwind {
+entry:
+  %fds = alloca [2 x i32], align 4
+  %progress = alloca i64, align 8
+  %addr = ptrtoint ptr %fds to i64
+  %created = call i64 @lml_linux_syscall2_by_id(i32 17, i64 %addr, i64 524288)
+  %ok = icmp eq i64 %created, 0
+  br i1 %ok, label %close, label %finish
+close:
+  %read = load i32, ptr %fds, align 4
+  %wp = getelementptr i32, ptr %fds, i32 1
+  %write = load i32, ptr %wp, align 4
+  %rd = zext i32 %read to i64
+  %wr = zext i32 %write to i64
+  %c0 = call i32 @lml_fs_close(i64 %rd)
+  store i64 99, ptr %progress, align 8
+  %rc = call i32 @lml_fs_write_pipe_all(i64 %wr, ptr @s_lin_tmp, i64 1, ptr %progress)
+  %n = load i64, ptr %progress, align 8
+  %worker = call i32 @lml_process_fd_write_all(i32 %write, ptr @s_lin_tmp, i32 1)
+  %c1 = call i32 @lml_fs_close(i64 %wr)
+  %both = or i32 %c0, %c1
+  %status = or i32 %both, %worker
+  %failed = icmp eq i32 %status, 0
+  %zero = icmp eq i64 %n, 0
+  %broken = icmp eq i32 %rc, -32
+  %reported = and i1 %broken, %zero
+  %pass = and i1 %reported, %failed
+  br label %finish
+finish:
+  %passed = phi i1 [ false, %entry ], [ %pass, %close ]
+  %r = zext i1 %passed to i32
+  call void @lml_test_record(ptr @closed_pipe, i32 %r)
+  ret void
 }

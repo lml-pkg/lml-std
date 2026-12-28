@@ -42,7 +42,7 @@ Allocate zeroed bytes or return null. Release successful results with `lml_free`
 - [Implementation](../../core/core_linux.ll#L340): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L62): macos-aarch64
 - [Implementation](../../core/core_win.ll#L34): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L166)
+- [Direct test](../../tests/test_command.ll#L130)
 
 ## lml_alloc_zero_with_hugepage_hint
 
@@ -65,7 +65,7 @@ Borrow this backend’s static target triple. Do not free it or assume that it d
 
 - [Implementation](../../core/core_linux_arm64.ll#L33): linux-aarch64
 - [Implementation](../../core/core_linux_x64.ll#L33): linux-x86_64
-- [Direct test](../../tests/test_linux.ll#L221)
+- [Direct test](../../tests/test_linux.ll#L222)
 
 ## lml_arch_macos_triple
 
@@ -312,7 +312,7 @@ declare void @lml_buf_init(ptr captures(none) %buf)
 Initialize fresh ByteBuf state, not a live allocation. Release with `lml_buf_free`.
 
 - [Implementation](../../core/core.ll#L470): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_command.ll#L84)
+- [Direct test](../../tests/test_command.ll#L88)
 
 ## lml_buf_push_bytes
 
@@ -415,7 +415,7 @@ Issue a spin-loop hint. Not a memory barrier, mutex or scheduling guarantee.
 - [Implementation](../../core/core_macos_arm64.ll#L24): macos-aarch64
 - [Implementation](../../core/core_win_arm64.ll#L42): windows-aarch64
 - [Implementation](../../core/core_win_x64.ll#L42): windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L237)
+- [Direct test](../../tests/test_linux.ll#L238)
 
 ## lml_dclamp
 
@@ -461,7 +461,7 @@ Terminate the process with the supplied status. No caller cleanup runs afterward
 - [Implementation](../../core/core_linux.ll#L531): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L146): macos-aarch64
 - [Implementation](../../core/core_win.ll#L174): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L205)
+- [Direct test](../../tests/test_linux.ll#L206)
 
 ## lml_fclamp
 
@@ -650,7 +650,7 @@ declare void @lml_linux_save_startup(i64 %argc, ptr %argv, ptr %envp)
 Record startup arguments and environment before use. Keep the original storage alive for the process; do not race readers.
 
 - [Implementation](../../core/core_linux.ll#L23): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux.ll#L203)
+- [Direct test](../../tests/test_linux.ll#L204)
 
 ## lml_linux_syscall1_by_id
 
@@ -674,7 +674,7 @@ Dispatch an LML table ID (not a raw syscall number) with 2 machine arguments. Re
 
 - [Implementation](../../core/core_linux_arm64.ll#L67): linux-aarch64
 - [Implementation](../../core/core_linux_x64.ll#L67): linux-x86_64
-- [Direct test](../../tests/test_linux.ll#L33)
+- [Direct test](../../tests/test_linux.ll#L311)
 
 ## lml_linux_syscall3_by_id
 
@@ -812,7 +812,7 @@ Return the saved process argument count. Initialize startup state first.
 - [Implementation](../../core/core_linux.ll#L33): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L28): macos-aarch64
 - [Implementation](../../core/core_win.ll#L193): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L224)
+- [Direct test](../../tests/test_linux.ll#L225)
 
 ## lml_os_argv
 
@@ -825,7 +825,7 @@ Borrow the saved process argument vector, valid for the startup storage lifetime
 - [Implementation](../../core/core_linux.ll#L40): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L35): macos-aarch64
 - [Implementation](../../core/core_win.ll#L200): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L225)
+- [Direct test](../../tests/test_linux.ll#L226)
 
 ## lml_os_envp
 
@@ -837,7 +837,7 @@ Borrow the startup environment vector. Do not free entries or assume later envir
 
 - [Implementation](../../core/core_linux.ll#L47): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L42): macos-aarch64
-- [Direct test](../../tests/test_linux.ll#L226)
+- [Direct test](../../tests/test_linux.ll#L227)
 
 ## lml_os_pid
 
@@ -1231,7 +1231,7 @@ declare i32 @lml_str_find(ptr captures(address_is_null) %hay, ptr captures(addre
 Locate the first exact byte substring. Return a byte offset or -1 when absent.
 
 - [Implementation](../../core/core.ll#L1530): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L222)
+- [Direct test](../../tests/test_linux.ll#L223)
 
 ## lml_str_free_slot
 
@@ -1342,7 +1342,7 @@ Return the current Linux target's O_DIRECTORY bit; this flag differs by architec
 
 - [Implementation](../../core/core_linux_arm64.ll#L39): linux-aarch64
 - [Implementation](../../core/core_linux_x64.ll#L39): linux-x86_64
-- [Direct test](../../tests/test_linux.ll#L233)
+- [Direct test](../../tests/test_linux.ll#L234)
 
 ## lml_utf16_to_utf8_alloc
 

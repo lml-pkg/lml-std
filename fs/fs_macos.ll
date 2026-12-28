@@ -1094,3 +1094,50 @@ entry:
   %rc = call i32 @unlinkat(i32 %dir, ptr %name, i32 0)
   ret void
 }
+
+; Translate the portable block/restore operations to SIG_BLOCK/SIG_SETMASK.
+declare i32 @pthread_sigmask(i32, ptr, ptr)
+declare i32 @sigpending(ptr)
+declare i32 @sigwait(ptr, ptr)
+
+define hidden i64 @lml_pipe_sigmask(i64 %how, ptr %set, ptr %old) nounwind {
+entry:
+  %operation = trunc i64 %how to i32
+  %native = add i32 %operation, 1
+  %rc = call i32 @pthread_sigmask(i32 %native, ptr %set, ptr %old)
+  %neg = sub i32 0, %rc
+  %r = sext i32 %neg to i64
+  ret i64 %r
+}
+
+define hidden i64 @lml_pipe_pending(ptr %set) nounwind {
+entry:
+  %status = call i32 @sigpending(ptr %set)
+  %r = call i32 @fs_native_status(i32 %status)
+  %wide = sext i32 %r to i64
+  ret i64 %wide
+}
+
+; Darwin has no sigtimedwait. Only consume a pending synchronous SIGPIPE.
+define hidden i64 @lml_pipe_consume(ptr %set, ptr %timeout) nounwind {
+entry:
+  %pending = alloca i32, align 4
+  %signo = alloca i32, align 4
+  %rc = call i64 @lml_pipe_pending(ptr %pending)
+  %ok = icmp eq i64 %rc, 0
+  br i1 %ok, label %inspect, label %fail
+fail:
+  ret i64 %rc
+inspect:
+  %mask = load i32, ptr %pending, align 4
+  %bit = and i32 %mask, 4096
+  %sent = icmp ne i32 %bit, 0
+  br i1 %sent, label %take, label %done
+take:
+  %r = call i32 @sigwait(ptr %set, ptr %signo)
+  %neg = sub i32 0, %r
+  %result = sext i32 %neg to i64
+  ret i64 %result
+done:
+  ret i64 0
+}

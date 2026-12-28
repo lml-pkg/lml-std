@@ -86,7 +86,7 @@ jobs:
               "math\libm_f64.ll", "math\libm_f32.ll", "math\float_bits.ll", "math\interval.ll", "net\ipv4.ll", "net\tcp_win.ll",
               "compress\deflate.ll",
               "json\json.ll",
-              "fs\path.ll", "fs\metadata.ll", "fs\stream.ll", "fs\atomic.ll", "fs\atomic_win.ll", "fs\fs_win.ll", "fs\path_win.ll",
+              "fs\path.ll", "fs\metadata.ll", "fs\stream.ll", "fs\atomic.ll", "fs\atomic_win.ll", "fs\pipe_win.ll", "fs\fs_win.ll", "fs\path_win.ll",
               "cli\cli.ll", "cli\argv.ll",
               "thread\thread_win.ll", "thread\thread_pool.ll",
               "http\http.ll",
@@ -259,7 +259,7 @@ jobs:
             mkdir -p "build/obj-$tag"
             local bcs=""
             local idx=0
-            for src in core/core.ll core/fmt.ll core/arena.ll core/hash.ll core/rng.ll core/core_linux.ll "$core_arch" math/libm_f64.ll math/libm_f32.ll math/float_bits.ll math/interval.ll net/ipv4.ll net/tcp_linux.ll core/strings.ll collections/vec.ll collections/collections.ll json/object.ll tests/test_collections.ll core/slice.ll json/slice.ll cli/line.ll http1/response.ll http1/request.ll tests/test_streams.ll tests/test_values.ll tests/test_command.ll tests/test_file_ops.ll cli/input_linux.ll net/server_linux.ll process/command.ll process/command_posix.ll process/run_linux.ll process/workers_linux.ll "${core_arch/core_linux/io_linux}" compress/deflate.ll json/json.ll fs/path.ll fs/metadata.ll fs/stream.ll fs/atomic.ll fs/atomic_posix.ll fs/fs_linux.ll fs/path_posix.ll cli/cli.ll cli/argv.ll test/test.ll tests/test_std.ll tests/test_core_math.ll tests/test_math_compress.ll tests/test_linux.ll "$test_arch" $extra_srcs; do
+            for src in core/core.ll core/fmt.ll core/arena.ll core/hash.ll core/rng.ll core/core_linux.ll "$core_arch" math/libm_f64.ll math/libm_f32.ll math/float_bits.ll math/interval.ll net/ipv4.ll net/tcp_linux.ll core/strings.ll collections/vec.ll collections/collections.ll json/object.ll tests/test_collections.ll core/slice.ll json/slice.ll cli/line.ll http1/response.ll http1/request.ll tests/test_streams.ll tests/test_values.ll tests/test_command.ll tests/test_file_ops.ll cli/input_linux.ll net/server_linux.ll process/command.ll process/command_posix.ll process/run_linux.ll process/workers_linux.ll "${core_arch/core_linux/io_linux}" compress/deflate.ll json/json.ll fs/path.ll fs/metadata.ll fs/stream.ll fs/atomic.ll fs/atomic_posix.ll fs/pipe_posix.ll fs/fs_linux.ll fs/path_posix.ll cli/cli.ll cli/argv.ll test/test.ll tests/test_std.ll tests/test_core_math.ll tests/test_math_compress.ll tests/test_linux.ll "$test_arch" $extra_srcs; do
               local bc="build/obj-$tag/${idx}_$(basename "$src" .ll).bc"
               clang -target "$triple" "$opt" -flto -fno-stack-protector -Wno-override-module -c "$src" -o "$bc"
               bcs="$bcs $bc"
@@ -343,7 +343,7 @@ jobs:
             mkdir -p "build/obj-$tag"
             local bcs=""
             local idx=0
-            for src in core/core.ll core/fmt.ll core/arena.ll core/hash.ll core/rng.ll core/core_macos.ll "$core_arch" math/libm_f64.ll math/libm_f32.ll math/float_bits.ll math/interval.ll net/ipv4.ll net/tcp_macos.ll core/strings.ll collections/vec.ll collections/collections.ll json/object.ll tests/test_collections.ll core/slice.ll json/slice.ll cli/line.ll http1/response.ll http1/request.ll tests/test_streams.ll tests/test_values.ll tests/test_command.ll tests/test_file_ops.ll cli/input_macos.ll net/server_macos.ll process/command.ll process/command_posix.ll process/run_macos.ll process/workers_fallback.ll compress/deflate.ll json/json.ll fs/path.ll fs/metadata.ll fs/stream.ll fs/atomic.ll fs/atomic_posix.ll fs/fs_macos.ll fs/path_posix.ll cli/cli.ll cli/argv.ll thread/thread_macos.ll thread/thread_pool.ll test/test.ll tests/test_std.ll tests/test_core_math.ll tests/test_math_compress.ll tests/test_thread_common.ll tests/test_macos.ll; do
+            for src in core/core.ll core/fmt.ll core/arena.ll core/hash.ll core/rng.ll core/core_macos.ll "$core_arch" math/libm_f64.ll math/libm_f32.ll math/float_bits.ll math/interval.ll net/ipv4.ll net/tcp_macos.ll core/strings.ll collections/vec.ll collections/collections.ll json/object.ll tests/test_collections.ll core/slice.ll json/slice.ll cli/line.ll http1/response.ll http1/request.ll tests/test_streams.ll tests/test_values.ll tests/test_command.ll tests/test_file_ops.ll cli/input_macos.ll net/server_macos.ll process/command.ll process/command_posix.ll process/run_macos.ll process/workers_fallback.ll compress/deflate.ll json/json.ll fs/path.ll fs/metadata.ll fs/stream.ll fs/atomic.ll fs/atomic_posix.ll fs/pipe_posix.ll fs/fs_macos.ll fs/path_posix.ll cli/cli.ll cli/argv.ll thread/thread_macos.ll thread/thread_pool.ll test/test.ll tests/test_std.ll tests/test_core_math.ll tests/test_math_compress.ll tests/test_thread_common.ll tests/test_macos.ll; do
               local bc="build/obj-$tag/${idx}_$(basename "$src" .ll).bc"
               clang -target "$triple" "$opt" -flto -fno-stack-protector -Wno-override-module -c "$src" -o "$bc"
               bcs="$bcs $bc"

@@ -34,7 +34,7 @@ A nonnegative `timeout_ms` starts after launch. Zero waits indefinitely. The sam
 
 `lml_process_run_filter(argv, bytes, len, out)` takes a **null-terminated** pointer vector with the executable path in `argv[0]`. It writes input, closes stdin, reads stdout and discards stderr. Use a separate initialized `LmlByteBuf`. Success requires a complete transfer and exit code zero. Failure returns 0 with empty output.
 
-Use only bounded filters that drain stdin before producing output. A filter that fills stdout before reading its input can deadlock. Arrange SIGPIPE handling on POSIX when writing to pipes.
+Use only bounded filters that drain stdin before producing output. A filter that fills stdout before reading its input can deadlock. If a reader closes early, the filter and Linux worker writer report a failed transfer. On POSIX they use `lml_fs_write_pipe_all` to handle SIGPIPE on the writing thread.
 
 ## Linux workers
 

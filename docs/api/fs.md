@@ -79,7 +79,7 @@ Copy a complete UTF-8 environment value including NUL, even when empty. Return 0
 - [Implementation](../../fs/fs_linux.ll#L521): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L428): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L686): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L266)
+- [Direct test](../../tests/test_linux.ll#L267)
 
 ## lml_fs_is_dir
 
@@ -303,7 +303,7 @@ Write the user configuration directory to cap UTF-8 bytes including NUL. Returns
 - [Implementation](../../fs/fs_linux.ll#L532): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L443): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L718): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L273)
+- [Direct test](../../tests/test_linux.ll#L274)
 
 ## lml_fs_user_runtime_dir
 
@@ -376,6 +376,18 @@ Create and write a new file without replacing an existing entry. Return 1 on suc
 
 - [Implementation](../../fs/atomic.ll#L21): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_file_ops.ll#L241)
+
+## lml_fs_write_pipe_all
+
+```llvm
+declare i32 @lml_fs_write_pipe_all(i64 %fd, ptr %data, i64 %len, ptr captures(address_is_null) %progress)
+```
+
+Write a pipe completely, returning 1 or negative errno and optional i64 progress. On POSIX suppress the write's SIGPIPE on this thread and restore the caller's mask.
+
+- [Implementation](../../fs/pipe_posix.ll#L9): linux-aarch64, linux-x86_64, macos-aarch64
+- [Implementation](../../fs/pipe_win.ll#L5): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_command.ll#L138)
 
 ## lml_path_basename_into
 

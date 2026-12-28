@@ -49,3 +49,22 @@ entry:
   %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},~{rcx},~{r11},~{memory}"(i64 62, i64 %pid, i64 %signal)
   ret i64 %r
 }
+
+; Signal syscalls use the kernel's 8-byte sigset on both architectures.
+define hidden i64 @lml_pipe_sigmask(i64 %how, ptr %set, ptr %old) nounwind {
+entry:
+  %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},~{rcx},~{r11},~{memory}"(i64 14, i64 %how, ptr %set, ptr %old, i64 8)
+  ret i64 %r
+}
+
+define hidden i64 @lml_pipe_pending(ptr %set) nounwind {
+entry:
+  %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},~{rcx},~{r11},~{memory}"(i64 127, ptr %set, i64 8)
+  ret i64 %r
+}
+
+define hidden i64 @lml_pipe_consume(ptr %set, ptr %timeout) nounwind {
+entry:
+  %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},~{rcx},~{r11},~{memory}"(i64 128, ptr %set, ptr null, ptr %timeout, i64 8)
+  ret i64 %r
+}

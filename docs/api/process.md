@@ -13,7 +13,7 @@ declare i32 @lml_process_fd_read_all(i32 %fd, ptr captures(none) %out_buf)
 
 Append a Linux worker pipe to a ByteBuf through EOF. Return 1 on success or 0 on failure or unsupported host.
 
-- [Implementation](../../process/workers_linux.ll#L77): linux-aarch64, linux-x86_64
+- [Implementation](../../process/workers_linux.ll#L37): linux-aarch64, linux-x86_64
 - [Implementation](../../process/workers_fallback.ll#L10): macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_streams.ll#L198)
 
@@ -25,9 +25,9 @@ declare i32 @lml_process_fd_write_all(i32 %fd, ptr captures(none) %buf, i32 %len
 
 Write all bytes to a Linux worker pipe. Return 1 on success or 0 on failure or unsupported host.
 
-- [Implementation](../../process/workers_linux.ll#L20): linux-aarch64, linux-x86_64
+- [Implementation](../../process/workers_linux.ll#L19): linux-aarch64, linux-x86_64
 - [Implementation](../../process/workers_fallback.ll#L4): macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L197)
+- [Direct test](../../tests/test_linux.ll#L324)
 
 ## lml_process_fork_workers
 
@@ -37,7 +37,7 @@ declare i32 @lml_process_fork_workers(i32 %workers, ptr %child_fn, ptr %parent_f
 
 Fork at least two Linux workers from a single-threaded parent, drain and reap. See README for callback ABI. Return 0 if unsupported or failed.
 
-- [Implementation](../../process/workers_linux.ll#L133): linux-aarch64, linux-x86_64
+- [Implementation](../../process/workers_linux.ll#L93): linux-aarch64, linux-x86_64
 - [Implementation](../../process/workers_fallback.ll#L16): macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_streams.ll#L195)
 
@@ -61,7 +61,7 @@ declare i32 @lml_process_run_filter(ptr %argv, ptr %body, i32 %body_len, ptr %ou
 Run a null-terminated argv, write input then read stdout into a cleared buffer. Use only filters that drain input first. Return 1 on exit zero and complete transfer, 0 on failure.
 
 - [Implementation](../../process/command.ll#L256): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_command.ll#L118)
+- [Direct test](../../tests/test_command.ll#L122)
 
 ## lml_process_spawn
 
@@ -72,7 +72,7 @@ declare i64 @lml_process_spawn(ptr %exe, i32 %argc, ptr %argv, ptr %cwd, ptr %re
 Start an executable with counted argv including argv[0], optional cwd and inherited streams. Return an owned positive token or 0. Requires an LmlProcessResult.
 
 - [Implementation](../../process/command.ll#L64): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_command.ll#L133)
+- [Direct test](../../tests/test_command.ll#L153)
 
 ## lml_process_wait
 
@@ -83,7 +83,7 @@ declare i32 @lml_process_wait(i64 %child, ptr %result)
 Wait for one owned child and consume its token. Return 1 for a collected exit code or signal in LmlProcessResult, 0 on error.
 
 - [Implementation](../../process/command.ll#L71): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_command.ll#L152)
+- [Direct test](../../tests/test_command.ll#L172)
 
 ## lml_process_wait_any
 
@@ -94,4 +94,4 @@ declare i64 @lml_process_wait_any(ptr captures(address_is_null) %tokens, i32 %co
 Wait for one of count owned i64 tokens, ignoring zero slots. Return the consumed token to remove from the array, or 0 for an empty set or error. Never reap unrelated children.
 
 - [Implementation](../../process/command.ll#L87): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_command.ll#L139)
+- [Direct test](../../tests/test_command.ll#L159)

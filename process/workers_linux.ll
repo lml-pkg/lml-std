@@ -13,61 +13,21 @@ declare i64 @lml_linux_syscall3_by_id(i32, i64, i64, i64) nounwind
 declare i64 @lml_linux_syscall4_by_id(i32, i64, i64, i64, i64) nounwind
 declare i64 @lml_linux_syscall5_by_id(i32, i64, i64, i64, i64, i64) nounwind
 declare i64 @lml_linux_sys_fcntl(i64, i64, i64) nounwind
+declare i32 @lml_fs_write_pipe_all(i64, ptr, i64, ptr) nounwind
 
-; Write all %len bytes from %buf to %fd, handling partial writes and -EINTR.
-; Returns 1 on success, 0 on error.
 ; API: Write all bytes to a Linux worker pipe. Return 1 on success or 0 on failure or unsupported host.
 define dso_local i32 @lml_process_fd_write_all(i32 %fd, ptr %buf, i32 %len) nounwind {
 entry:
-  %bad_fd = icmp slt i32 %fd, 0
-  %bad_len = icmp slt i32 %len, 0
-  %bad0 = or i1 %bad_fd, %bad_len
-  br i1 %bad0, label %ret0, label %chk_zero
-
-chk_zero:
-  %is0 = icmp eq i32 %len, 0
-  br i1 %is0, label %ret1, label %chk_buf
-
-chk_buf:
-  %bnull = icmp eq ptr %buf, null
-  br i1 %bnull, label %ret0, label %prep
-
-prep:
-  %fd64 = sext i32 %fd to i64
-  br label %loop
-
-loop:
-  %off = phi i32 [ 0, %prep ], [ %off_n, %step ]
-  %done = icmp sge i32 %off, %len
-  br i1 %done, label %ret1, label %do_write
-
-do_write:
-  %o64 = zext i32 %off to i64
-  %rem = sub i32 %len, %off
-  %r64 = zext i32 %rem to i64
-  %p = getelementptr i8, ptr %buf, i64 %o64
-  %pi = ptrtoint ptr %p to i64
-  %n = call i64 @lml_linux_syscall3_by_id(i32 1, i64 %fd64, i64 %pi, i64 %r64)
-  %is_ei = icmp eq i64 %n, -4
-  br i1 %is_ei, label %step, label %chk_pos
-
-chk_pos:
-  %pos = icmp sgt i64 %n, 0
-  br i1 %pos, label %adv, label %ret0
-
-adv:
-  %n32 = trunc i64 %n to i32
-  %off_adv = add i32 %off, %n32
-  br label %step
-
-step:
-  %off_n = phi i32 [ %off, %do_write ], [ %off_adv, %adv ]
-  br label %loop
-
-ret1:
-  ret i32 1
-
-ret0:
+  %valid = icmp sge i32 %fd, 0
+  br i1 %valid, label %write, label %fail
+write:
+  %handle = zext i32 %fd to i64
+  %n = sext i32 %len to i64
+  %r = call i32 @lml_fs_write_pipe_all(i64 %handle, ptr %buf, i64 %n, ptr null)
+  %complete = icmp eq i32 %r, 1
+  %ok = zext i1 %complete to i32
+  ret i32 %ok
+fail:
   ret i32 0
 }
 
