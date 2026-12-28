@@ -4,7 +4,7 @@
 %struct.LmlUtf8Step = type { i32, i32 }
 
 declare void @lml_buf_clear(ptr captures(none)) nounwind
-declare i32 @lml_str_len(ptr captures(address_is_null)) nounwind memory(read)
+declare i8 @lml_ascii_lower(i8) nounwind memory(none)
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1 immarg) nounwind
 
 @slice_empty = private unnamed_addr constant [1 x i8] c"\00", align 1
@@ -177,41 +177,133 @@ done:
   ret i32 %i
 }
 
+; Compare a bounded slice with either another slice or a terminated literal.
+; Check the end of the pattern before the input so a prefix may match at EOF.
+; Constant mode flags let the optimizer remove all unused cases.
+define internal i32 @slice_matches(ptr captures(address_is_null) %s, i32 %len, ptr captures(address_is_null) %pattern, i32 %n, i32 %icase, i1 %prefix, i1 %cstr) nounwind memory(argmem: read) {
+entry:
+  %neg = icmp slt i32 %len, 0
+  %pn = icmp slt i32 %n, 0
+  %invalid = or i1 %neg, %pn
+  %no_input = icmp eq ptr %s, null
+  %nonempty = icmp ne i32 %len, 0
+  %bad_input = and i1 %no_input, %nonempty
+  %no_pattern = icmp eq ptr %pattern, null
+  %has_len = icmp ne i32 %n, 0
+  %need_pattern = or i1 %cstr, %has_len
+  %bad_pattern = and i1 %no_pattern, %need_pattern
+  %bad_ptr = or i1 %bad_input, %bad_pattern
+  %bad = or i1 %invalid, %bad_ptr
+  %eq_len = icmp eq i32 %len, %n
+  %fits = icmp uge i32 %len, %n
+  %enough = select i1 %prefix, i1 %fits, i1 %eq_len
+  %possible = or i1 %cstr, %enough
+  %go = select i1 %bad, i1 false, i1 %possible
+  %fold = icmp ne i32 %icase, 0
+  br i1 %go, label %loop, label %no
+loop:
+  %i = phi i32 [ 0, %entry ], [ %next, %advance ]
+  %end = icmp eq i32 %i, %n
+  %stop = select i1 %cstr, i1 false, i1 %end
+  br i1 %stop, label %yes, label %peek
+peek:
+  %pp = getelementptr i8, ptr %pattern, i32 %i
+  %b = load i8, ptr %pp, align 1
+  %nul = icmp eq i8 %b, 0
+  %term = and i1 %cstr, %nul
+  %eof = icmp eq i32 %i, %len
+  br i1 %term, label %finish, label %check
+finish:
+  %match = or i1 %prefix, %eof
+  %result = zext i1 %match to i32
+  ret i32 %result
+check:
+  br i1 %eof, label %no, label %compare
+compare:
+  %sp = getelementptr i8, ptr %s, i32 %i
+  %a = load i8, ptr %sp, align 1
+  %equal = icmp eq i8 %a, %b
+  br i1 %equal, label %advance, label %different
+different:
+  br i1 %fold, label %ascii, label %no
+ascii:
+  %la = call i8 @lml_ascii_lower(i8 %a)
+  %lb = call i8 @lml_ascii_lower(i8 %b)
+  %same = icmp eq i8 %la, %lb
+  br i1 %same, label %advance, label %no
+advance:
+  %next = add i32 %i, 1
+  br label %loop
+yes:
+  ret i32 1
+no:
+  ret i32 0
+}
+
+; API: Test a byte slice against a second byte slice, including embedded zero bytes. Return 1 for equality. Nonzero icase folds ASCII only.
+define dso_local i32 @lml_slice_eq(ptr captures(address_is_null) %s, i32 %len, ptr captures(address_is_null) %pattern, i32 %n, i32 %icase) nounwind memory(argmem: read) {
+entry:
+  %ok = call i32 @slice_matches(ptr %s, i32 %len, ptr %pattern, i32 %n, i32 %icase, i1 false, i1 false)
+  ret i32 %ok
+}
+
+; API: Test a byte slice against a NUL-terminated string. Return 1 for equality. Nonzero icase folds ASCII only.
+define dso_local i32 @lml_slice_eq_cstr(ptr captures(address_is_null) %s, i32 %len, ptr captures(address_is_null) %pattern, i32 %icase) nounwind memory(argmem: read) {
+entry:
+  %ok = call i32 @slice_matches(ptr %s, i32 %len, ptr %pattern, i32 0, i32 %icase, i1 false, i1 true)
+  ret i32 %ok
+}
+
+; API: Test a byte slice against a second byte slice, including embedded zero bytes. Return 1 for a matching prefix. Nonzero icase folds ASCII only.
+define dso_local i32 @lml_slice_starts_with(ptr captures(address_is_null) %s, i32 %len, ptr captures(address_is_null) %pattern, i32 %n, i32 %icase) nounwind memory(argmem: read) {
+entry:
+  %ok = call i32 @slice_matches(ptr %s, i32 %len, ptr %pattern, i32 %n, i32 %icase, i1 true, i1 false)
+  ret i32 %ok
+}
+
+; API: Test a byte slice against a NUL-terminated string. Return 1 for a matching prefix. Nonzero icase folds ASCII only.
+define dso_local i32 @lml_slice_starts_with_cstr(ptr captures(address_is_null) %s, i32 %len, ptr captures(address_is_null) %pattern, i32 %icase) nounwind memory(argmem: read) {
+entry:
+  %ok = call i32 @slice_matches(ptr %s, i32 %len, ptr %pattern, i32 0, i32 %icase, i1 true, i1 true)
+  ret i32 %ok
+}
+
+; API: Return the first byte offset or -1 for no match, a null pointer or nonpositive length.
+define dso_local i32 @lml_slice_index_byte(ptr captures(address_is_null) %s, i32 %len, i8 %byte) nounwind memory(argmem: read) {
+entry:
+  %null = icmp eq ptr %s, null
+  %empty = icmp sle i32 %len, 0
+  %skip = or i1 %null, %empty
+  br i1 %skip, label %miss, label %loop
+loop:
+  %i = phi i32 [ 0, %entry ], [ %next, %advance ]
+  %p = getelementptr i8, ptr %s, i32 %i
+  %b = load i8, ptr %p, align 1
+  %hit = icmp eq i8 %b, %byte
+  br i1 %hit, label %found, label %advance
+advance:
+  %next = add i32 %i, 1
+  %more = icmp ult i32 %next, %len
+  br i1 %more, label %loop, label %miss
+found:
+  ret i32 %i
+miss:
+  ret i32 -1
+}
+
 ; API: Compare the full buffer length and contents with a NUL-terminated string, including any embedded zero bytes in the buffer.
-define dso_local i1 @lml_buf_eq_cstr(ptr captures(none) %buf, ptr captures(none) %lit) nounwind memory(read) {
+define dso_local i1 @lml_buf_eq_cstr(ptr captures(none) %buf, ptr captures(address_is_null) %lit) nounwind memory(read) {
 entry:
   %p_data = getelementptr %struct.LmlByteBuf, ptr %buf, i64 0, i32 0
   %p_len = getelementptr %struct.LmlByteBuf, ptr %buf, i64 0, i32 1
   %data = load ptr, ptr %p_data, align 8
   %blen = load i32, ptr %p_len, align 4
-  %llen = call i32 @lml_str_len(ptr %lit)
-  %same_len = icmp eq i32 %blen, %llen
-  br i1 %same_len, label %chk_z, label %ret_f
-chk_z:
-  %is_z = icmp eq i32 %blen, 0
-  br i1 %is_z, label %ret_t, label %chk_ptr
-chk_ptr:
-  %dn = icmp eq ptr %data, null
-  br i1 %dn, label %ret_f, label %loop
-loop:
-  %i = phi i32 [ 0, %chk_ptr ], [ %ni, %next ]
-  %lt = icmp slt i32 %i, %blen
-  br i1 %lt, label %cmp, label %ret_t
-cmp:
-  %i64 = zext i32 %i to i64
-  %pa = getelementptr i8, ptr %data, i64 %i64
-  %pb = getelementptr i8, ptr %lit, i64 %i64
-  %ba = load i8, ptr %pa, align 1
-  %bb = load i8, ptr %pb, align 1
-  %eq = icmp eq i8 %ba, %bb
-  br i1 %eq, label %next, label %ret_f
-next:
-  %ni = add i32 %i, 1
-  br label %loop
-ret_t:
-  ret i1 true
-ret_f:
-  ret i1 false
+  ; Preserve the historical null-as-empty behavior of the buffer helper.
+  %null = icmp eq ptr %lit, null
+  %text = select i1 %null, ptr @slice_empty, ptr %lit
+  %ok = call i32 @lml_slice_eq_cstr(ptr %data, i32 %blen, ptr %text, i32 0)
+  %same = icmp ne i32 %ok, 0
+  ret i1 %same
 }
 
 ; API: Parse an entire decimal slice with optional plus if enabled. On overflow or invalid input return 0 without writing the output.
@@ -268,25 +360,8 @@ entry:
   %lp = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 1
   %d = load ptr, ptr %dp, align 8
   %l = load i32, ptr %lp, align 4
-  %bad = icmp eq ptr %d, null
-  br i1 %bad, label %miss, label %loop
-loop:
-  %i = phi i32 [ 0, %entry ], [ %i1, %next ]
-  %done = icmp sge i32 %i, %l
-  br i1 %done, label %miss, label %chk
-chk:
-  %i64 = zext i32 %i to i64
-  %p = getelementptr i8, ptr %d, i64 %i64
-  %b = load i8, ptr %p, align 1
-  %is_nl = icmp eq i8 %b, 10
-  br i1 %is_nl, label %hit, label %next
-next:
-  %i1 = add i32 %i, 1
-  br label %loop
-hit:
-  ret i32 %i
-miss:
-  ret i32 -1
+  %offset = call i32 @lml_slice_index_byte(ptr %d, i32 %l, i8 10)
+  ret i32 %offset
 }
 
 ; API: Remove up to drop_n bytes in place, retaining capacity. Nonpositive counts do nothing.
@@ -473,4 +548,43 @@ invalid:
   %ri0 = insertvalue %struct.LmlUtf8Step poison, i32 65533, 0
   %ri1 = insertvalue %struct.LmlUtf8Step %ri0, i32 %p1_i, 1
   ret %struct.LmlUtf8Step %ri1
+}
+
+; API: Validate the entire slice. Return 1 for valid UTF-8, 0 on failure. Optional bad_offset receives -1 or the start of the first invalid sequence. Null is valid at length zero.
+define dso_local i32 @lml_utf8_validate(ptr captures(address_is_null) %s, i32 %len, ptr captures(address_is_null) %bad_offset) nounwind memory(argmem: readwrite) {
+entry:
+  %empty = icmp eq i32 %len, 0
+  %negative = icmp slt i32 %len, 0
+  %null = icmp eq ptr %s, null
+  %invalid = or i1 %negative, %null
+  br i1 %empty, label %valid, label %check
+check:
+  br i1 %invalid, label %finish, label %loop
+loop:
+  %pos = phi i32 [ 0, %check ], [ %next, %advance ]
+  %step = call %struct.LmlUtf8Step @lml_utf8_next(ptr %s, i32 %len, i32 %pos)
+  %cp = extractvalue %struct.LmlUtf8Step %step, 0
+  %next = extractvalue %struct.LmlUtf8Step %step, 1
+  ; Only an error consumes a single byte as U+FFFD. The scalar itself needs three.
+  %replacement = icmp eq i32 %cp, 65533
+  %one = add i32 %pos, 1
+  %single = icmp eq i32 %next, %one
+  %err = and i1 %replacement, %single
+  br i1 %err, label %finish, label %advance
+advance:
+  %more = icmp ult i32 %next, %len
+  br i1 %more, label %loop, label %valid
+valid:
+  br label %finish
+finish:
+  %off = phi i32 [ -1, %valid ], [ 0, %check ], [ %pos, %loop ]
+  %report = icmp ne ptr %bad_offset, null
+  br i1 %report, label %store, label %done
+store:
+  store i32 %off, ptr %bad_offset, align 4
+  br label %done
+done:
+  %good = icmp eq i32 %off, -1
+  %result = zext i1 %good to i32
+  ret i32 %result
 }

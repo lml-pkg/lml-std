@@ -29,6 +29,9 @@ declare i32 @lml_fs_close(i64)
 
 @t_thr_join = private unnamed_addr constant [24 x i8] c"thread/spawn_join_futex\00", align 1
 @t_thr_l1 = private unnamed_addr constant [27 x i8] c"thread/syscall_id_bounds64\00", align 1
+%struct.LmlFileInfo = type { i32, i32, i64, i64 }
+declare i32 @lml_fs_stat(ptr, i32, ptr, ptr)
+@t_stat_link = private constant [13 x i8] c"fs/stat_link\00"
 @t_fs_h1 = private unnamed_addr constant [23 x i8] c"fs/h1_symlink_longpath\00", align 1
 @t_fs_h2 = private unnamed_addr constant [23 x i8] c"fs/std1_h2_fd64_reject\00", align 1
 @t_fs_h3 = private unnamed_addr constant [25 x i8] c"fs/std1_h3_umask_respect\00", align 1
@@ -51,6 +54,7 @@ declare i32 @lml_fs_close(i64)
 define internal void @test_linux_fs_h1() nounwind {
 entry:
   %base = alloca [1100 x i8], align 1
+  %info = alloca %struct.LmlFileInfo, align 8
   %vic = alloca [1120 x i8], align 1
   %tgt = alloca [1120 x i8], align 1
   %lnk = alloca [1120 x i8], align 1
@@ -82,6 +86,19 @@ paths:
   %vi = ptrtoint ptr %vic to i64
   %li = ptrtoint ptr %lnk to i64
   %sr = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}"(i64 266, i64 %vi, i64 -100, i64 %li)
+  store %struct.LmlFileInfo zeroinitializer, ptr %info, align 8
+  %lstat = call i32 @lml_fs_stat(ptr %lnk, i32 0, ptr %info, ptr null)
+  %lk = load i32, ptr %info, align 4
+  %stat = call i32 @lml_fs_stat(ptr %lnk, i32 1, ptr %info, ptr null)
+  %fk = load i32, ptr %info, align 4
+  %islink = icmp eq i32 %lk, 3
+  %isfile = icmp eq i32 %fk, 1
+  %kinds = and i1 %islink, %isfile
+  %both = and i32 %stat, %lstat
+  %queries = icmp eq i32 %both, 1
+  %matched = and i1 %kinds, %queries
+  %stat_ok = zext i1 %matched to i32
+  call void @lml_test_record(ptr @t_stat_link, i32 %stat_ok)
   %wt = call i32 @lml_fs_write_file_atomic(ptr %tgt, ptr @s_h1_safe, i32 4, i32 384, ptr %err)
 
   call void @lml_buf_init(ptr %rb1)

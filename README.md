@@ -21,13 +21,13 @@ Omit `--write` to check for drift and missing direct tests.
 | [`lml/core`](core/README.md) | Windows, Linux, macOS | Runtime primitives, heap, arena, `LmlByteBuf`, fmt, hash, PCG32 RNG, strings, UTF-8/UTF-16 |
 | [`lml/math`](math/README.md) | Windows, Linux, macOS | Pure-IR IEEE-754 f64/f32 `libm` (`<=1 ULP` native f32), binary16 half-float, sRGB helpers |
 | [`lml/compress`](compress/README.md) | Windows, Linux, macOS | CRC32, Adler-32, RFC 1951 DEFLATE inflate/deflate, zlib, and gzip |
-| [`lml/json`](json/README.md) | Windows, Linux, macOS | Streaming RFC 8259 JSON parser & string escaper |
+| [`lml/json`](json/README.md) | Windows, Linux, macOS | JSON parsing, escaping and optional bit-preserving binary64 serialization |
 | [`lml/cli`](cli/README.md) | Windows, Linux, macOS | Typed flags, CSV lists, exact option tables and Windows argument quoting |
-| [`lml/fs`](fs/README.md) | Windows, Linux, macOS | Filesystem, atomic file I/O, streaming file handles, env vars, standard user dirs |
+| [`lml/fs`](fs/README.md) | Windows, Linux, macOS | File metadata, atomic and bounded I/O, buffered record reads, environment and standard directories |
 | [`lml/net`](net/README.md) | Windows, Linux, macOS | IPv4 endpoints, loopback servers and timed TCP streams |
 | [`lml/collections`](collections/README.md) | Windows, Linux, macOS | Checked vectors, ordered string lists and sorted string maps |
 | [`lml/http1`](http1/README.md) | Windows, Linux, macOS | Static HTTP response framing and plaintext IPv4 JSON POST |
-| [`lml/process`](process/README.md) | Linux, macOS | Piped process filters and Linux fork workers (unsupported operations return zero) |
+| [`lml/process`](process/README.md) | Windows, Linux, macOS | Shell-free commands, bounded output, timeouts, filters and Linux fork workers |
 | [`lml/thread`](thread/README.md) | Windows, Linux, macOS | OS threads, futex wait/wake, monotonic clock, CPU count, `ParallelFor` / `ParallelFor2D` pool |
 | [`lml/http`](http/README.md) | Windows, Linux | Thread-safe HTTP/HTTPS client (WinHTTP on Windows; OpenSSL 3 + POSIX sockets on Linux) |
 | [`lml/test`](test/README.md) | Windows, Linux, macOS | Console unit test harness |

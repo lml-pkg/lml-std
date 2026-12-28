@@ -1,18 +1,25 @@
 {
   "name": "lml/process",
   "version": "0.0.1",
-  "description": "Pipe-backed filters (Linux/macOS) and fork workers (Linux) with unsupported-platform fallbacks",
+  "description": "Shell-free command execution, bounded capture, child waits, stdin filters and Linux fork workers",
   "platforms": [
     "windows",
     "linux",
     "macos"
   ],
   "dependencies": {
-    "lml/core": "path:../core"
+    "lml/core": "path:../core",
+    "lml/fs": "path:../fs",
+    "lml/thread": "path:../thread",
+    "lml/cli": "path:../cli"
   },
+  "sources": [
+    "command.ll"
+  ],
   "targets": {
     "linux": {
       "sources": [
+        "command_posix.ll",
         "workers_linux.ll",
         "run_linux.ll"
       ]
@@ -25,6 +32,7 @@
     },
     "macos": {
       "sources": [
+        "command_posix.ll",
         "workers_fallback.ll",
         "run_macos.ll"
       ]

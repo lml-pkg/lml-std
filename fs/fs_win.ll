@@ -1,6 +1,7 @@
 ; lml/fs (Windows backend) -- Zero-CRT filesystem, atomic file I/O, streaming FD I/O,
 ; environment variables, and standard user directories using Win32 kernel32.lib only.
 
+%struct.LmlFileInfo = type { i32, i32, i64, i64 }
 %struct.LmlByteBuf = type { ptr, i32, i32 }
 %struct.LmlByteBuf64 = type { ptr, i64, i64 }
 
@@ -35,6 +36,8 @@ declare dllimport i32 @RemoveDirectoryW(ptr)
 declare dllimport i32 @MoveFileExW(ptr, ptr, i32)
 declare dllimport ptr @CreateFileW(ptr, i32, i32, ptr, i32, i32, ptr)
 declare dllimport i32 @GetFileType(ptr)
+declare dllimport i32 @GetFileInformationByHandle(ptr, ptr)
+declare dllimport i32 @MultiByteToWideChar(i32, i32, ptr, i32, ptr, i32)
 declare dllimport i32 @GetFileSizeEx(ptr, ptr)
 declare dllimport i32 @ReadFile(ptr, ptr, i32, ptr, ptr)
 declare dllimport i32 @WriteFile(ptr, ptr, i32, ptr, ptr)
@@ -1043,12 +1046,12 @@ ret_err:
 ; API: Write len bytes; return bytes transferred, possibly partial, or a negative error before progress. Caller retains the descriptor.
 define dso_local i64 @lml_fs_write(i64 %fd, ptr %buf, i64 %len) nounwind {
 entry:
-  %result = call i64 @fs_write_loop(i64 %fd, ptr %buf, i64 %len, i1 true)
+  %result = call i64 @lml_fs_write_loop(i64 %fd, ptr %buf, i64 %len, i1 true, ptr null)
   ret i64 %result
 }
 
 ; Whole-file callers need the terminal error, streaming callers need progress.
-define internal i64 @fs_write_loop(i64 %fd, ptr %buf, i64 %len, i1 %partial) nounwind {
+define hidden i64 @lml_fs_write_loop(i64 %fd, ptr %buf, i64 %len, i1 %partial, ptr captures(address_is_null) %progress) nounwind {
 entry:
   %wn = alloca i32, align 4
   %bad_fd = icmp sle i64 %fd, 0
@@ -1084,6 +1087,12 @@ ret_zero_wr:
   br label %failed
 failed:
   %error = phi i64 [ -5, %ret_zero_wr ], [ %ne, %ret_err ]
+  %save = icmp ne ptr %progress, null
+  br i1 %save, label %record, label %status
+record:
+  store i64 %off, ptr %progress, align 8
+  br label %status
+status:
   %has_prog = icmp sgt i64 %off, 0
   %report = and i1 %partial, %has_prog
   %result = select i1 %report, i64 %off, i64 %error
@@ -1273,7 +1282,7 @@ chk_zero:
   %is_z = icmp eq i64 %len, 0
   br i1 %is_z, label %do_close, label %do_wr
 do_wr:
-  %nw = call i64 @fs_write_loop(i64 %fd, ptr %data, i64 %len, i1 false)
+  %nw = call i64 @lml_fs_write_loop(i64 %fd, ptr %data, i64 %len, i1 false, ptr null)
   %w_neg = icmp slt i64 %nw, 0
   br i1 %w_neg, label %wr_err, label %do_close
 wr_err:
@@ -1404,4 +1413,132 @@ done_close:
   %result = phi i32 [ 0, %invoke_cb ], [ %status, %find_end ]
   %cl = call i32 @FindClose(ptr %h)
   ret i32 %result
+}
+
+; Null path selects a borrowed descriptor. Preserve the output on failure.
+define hidden i32 @lml_fs_query(ptr %path, i64 %fd, i32 %follow, ptr %info, ptr captures(address_is_null) %os_error) nounwind {
+entry:
+  %raw = alloca [52 x i8], align 4
+  %by_fd = icmp eq ptr %path, null
+  %bad_fd = icmp sle i64 %fd, 0
+  %invalid = and i1 %by_fd, %bad_fd
+  %no_out = icmp eq ptr %info, null
+  %bad = or i1 %invalid, %no_out
+  br i1 %bad, label %reject, label %start
+reject:
+  call void @fs_store_err(ptr %os_error, i32 87)
+  ret i32 -1
+start:
+  br i1 %by_fd, label %borrow, label %check
+borrow:
+  %handle = inttoptr i64 %fd to ptr
+  br label %query
+check:
+  %wide = call ptr @lml_fs_path_wide_checked(ptr %path, ptr %os_error)
+  %converted = icmp ne ptr %wide, null
+  br i1 %converted, label %open, label %fail
+fail:
+  ret i32 -1
+open:
+  ; FILE_FLAG_BACKUP_SEMANTICS, optionally FILE_FLAG_OPEN_REPARSE_POINT.
+  %nofollow = icmp eq i32 %follow, 0
+  %flags = select i1 %nofollow, i32 35651584, i32 33554432
+  %owned = call ptr @CreateFileW(ptr %wide, i32 0, i32 7, ptr null, i32 3, i32 %flags, ptr null)
+  %open_err = call i32 @GetLastError()
+  call void @lml_free(ptr %wide)
+  %failed = icmp eq ptr %owned, inttoptr (i64 -1 to ptr)
+  br i1 %failed, label %open_failed, label %query
+open_failed:
+  call void @fs_store_err(ptr %os_error, i32 %open_err)
+  switch i32 %open_err, label %fail [
+    i32 2, label %missing
+    i32 3, label %missing
+    i32 267, label %missing
+  ]
+missing:
+  ret i32 0
+query:
+  %h = phi ptr [ %handle, %borrow ], [ %owned, %open ]
+  %type = call i32 @GetFileType(ptr %h)
+  %disk = icmp eq i32 %type, 1
+  br i1 %disk, label %stat, label %other
+other:
+  %type_err = call i32 @GetLastError()
+  %unknown = icmp eq i32 %type, 0
+  %other_err = select i1 %unknown, i32 %type_err, i32 0
+  br label %release
+stat:
+  %r = call i32 @GetFileInformationByHandle(ptr %h, ptr %raw)
+  %query_err = call i32 @GetLastError()
+  %ok = icmp ne i32 %r, 0
+  %stat_err = select i1 %ok, i32 0, i32 %query_err
+  br label %release
+release:
+  %err = phi i32 [ %other_err, %other ], [ %stat_err, %stat ]
+  br i1 %by_fd, label %result, label %close
+close:
+  %closed = call i32 @CloseHandle(ptr %h)
+  br label %result
+result:
+  %success = icmp eq i32 %err, 0
+  br i1 %success, label %classify, label %report
+report:
+  call void @fs_store_err(ptr %os_error, i32 %err)
+  ret i32 -1
+classify:
+  br i1 %disk, label %decode, label %commit
+decode:
+  %attrs = load i32, ptr %raw, align 4
+  %dirbit = and i32 %attrs, 16
+  %rpbit = and i32 %attrs, 1024
+  %dir = icmp ne i32 %dirbit, 0
+  %link = icmp ne i32 %rpbit, 0
+  %plain = select i1 %dir, i32 2, i32 1
+  %file_kind = select i1 %link, i32 3, i32 %plain
+  %regular = icmp eq i32 %file_kind, 1
+  %hi_ptr = getelementptr i8, ptr %raw, i32 32
+  %lo_ptr = getelementptr i8, ptr %raw, i32 36
+  %hi = load i32, ptr %hi_ptr, align 4
+  %lo = load i32, ptr %lo_ptr, align 4
+  %hi64 = zext i32 %hi to i64
+  %lo64 = zext i32 %lo to i64
+  %upper = shl i64 %hi64, 32
+  %bytes = or i64 %upper, %lo64
+  %file_size = select i1 %regular, i64 %bytes, i64 -1
+  ; Divide the unsigned 100ns count before rebasing, including dates before 1970.
+  %tp = getelementptr i8, ptr %raw, i32 20
+  %ticks = load i64, ptr %tp, align 4
+  %whole = udiv i64 %ticks, 10000000
+  %part = urem i64 %ticks, 10000000
+  %file_sec = sub i64 %whole, 11644473600
+  %frac = trunc i64 %part to i32
+  %file_ns = mul i32 %frac, 100
+  br label %commit
+commit:
+  %kind = phi i32 [ 4, %classify ], [ %file_kind, %decode ]
+  %ns = phi i32 [ -1, %classify ], [ %file_ns, %decode ]
+  %sec = phi i64 [ 0, %classify ], [ %file_sec, %decode ]
+  %size = phi i64 [ -1, %classify ], [ %file_size, %decode ]
+  %r0 = insertvalue %struct.LmlFileInfo poison, i32 %kind, 0
+  %r1 = insertvalue %struct.LmlFileInfo %r0, i32 %ns, 1
+  %r2 = insertvalue %struct.LmlFileInfo %r1, i64 %size, 2
+  %r3 = insertvalue %struct.LmlFileInfo %r2, i64 %sec, 3
+  store %struct.LmlFileInfo %r3, ptr %info, align 8
+  call void @fs_store_err(ptr %os_error, i32 0)
+  ret i32 1
+}
+
+; Metadata and executable names must not silently replace malformed UTF-8.
+define hidden ptr @lml_fs_path_wide_checked(ptr %path, ptr captures(address_is_null) %os_error) nounwind {
+entry:
+  %units = call i32 @MultiByteToWideChar(i32 65001, i32 8, ptr %path, i32 -1, ptr null, i32 0)
+  %valid = icmp ne i32 %units, 0
+  br i1 %valid, label %convert, label %encoding
+encoding:
+  %invalid_utf8 = call i32 @GetLastError()
+  call void @fs_store_err(ptr %os_error, i32 %invalid_utf8)
+  ret ptr null
+convert:
+  %wide = call ptr @fs_path_wide(ptr %path, i32 -1, ptr %os_error)
+  ret ptr %wide
 }

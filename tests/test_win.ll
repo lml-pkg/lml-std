@@ -159,6 +159,7 @@ finish:
 
 define dso_local void @mainCRTStartup() nounwind {
 entry:
+  call void @command_child()
   call void @lml_win_save_startup(i32 0, ptr null)
   %rc = call i32 @std_test_run()
   call void @lml_exit(i32 %rc)
@@ -634,4 +635,133 @@ entry:
   %result = zext i1 %ok to i32
   call void @lml_test_record(ptr @win_dirs_name, i32 %result)
   ret void
+}
+
+; Exercise the installed command-line quoting, inherited handle list and
+; working directory using this image as the child. No external tools required.
+%struct.LmlStrList = type { ptr, i32, i32 }
+declare dllimport ptr @GetCommandLineW()
+declare dllimport void @Sleep(i32)
+declare ptr @lml_utf16_to_utf8_alloc(ptr, ptr)
+declare i32 @lml_fs_exe_path(ptr, i32)
+declare i32 @lml_fs_is_file(ptr)
+declare i32 @lml_cli_split_windows(ptr, ptr, ptr)
+declare i32 @lml_cli_stdin_read(ptr, i32)
+declare void @lml_str_list_init(ptr)
+declare void @lml_str_list_free(ptr)
+declare i32 @lml_str_list_push_dup(ptr, ptr)
+declare ptr @lml_str_list_get(ptr, i32)
+declare void @lml_stdout_write(ptr, i32)
+declare void @lml_stderr_write(ptr, i32)
+@child_flag = external hidden constant [3 x i8]
+@child_exit127 = external hidden constant [9 x i8]
+@child_exit9 = external hidden constant [7 x i8]
+@child_copy = external hidden constant [14 x i8]
+@child_streams = external hidden constant [82 x i8]
+@child_big = external hidden constant [55 x i8]
+@child_hang = external hidden constant [20 x i8]
+@child_token = external hidden constant [12 x i8]
+@child_empty = external hidden constant [1 x i8]
+@child_file = private constant [2 x i8] c"x\00"
+@child_err = private constant [2 x i8] c"E\00"
+@child_block = private constant [4096 x i8] zeroinitializer
+
+define hidden ptr @std_command_exe(ptr %scratch) nounwind {
+entry:
+  %found = call i32 @lml_fs_exe_path(ptr %scratch, i32 4096)
+  ret ptr %scratch
+}
+
+define internal void @command_child() nounwind {
+entry:
+  %args = alloca %struct.LmlStrList, align 8
+  %buf = alloca [64 x i8], align 8
+  %command = call ptr @GetCommandLineW()
+  %u8 = call ptr @lml_utf16_to_utf8_alloc(ptr %command, ptr null)
+  %ok = icmp ne ptr %u8, null
+  br i1 %ok, label %parse, label %failed
+parse:
+  call void @lml_str_list_init(ptr %args)
+  %split = call i32 @lml_cli_split_windows(ptr %u8, ptr @lml_str_list_push_dup, ptr %args)
+  call void @lml_free(ptr %u8)
+  %parsed = icmp ne i32 %split, 0
+  br i1 %parsed, label %check, label %failed
+check:
+  %flag = call ptr @lml_str_list_get(ptr %args, i32 1)
+  %child = call i32 @lml_str_eq(ptr %flag, ptr @child_flag)
+  %run = icmp ne i32 %child, 0
+  br i1 %run, label %action, label %parent
+parent:
+  call void @lml_str_list_free(ptr %args)
+  ret void
+action:
+  %script = call ptr @lml_str_list_get(ptr %args, i32 2)
+  %a = call i32 @lml_str_eq(ptr %script, ptr @child_exit127)
+  %exit127 = icmp ne i32 %a, 0
+  br i1 %exit127, label %return127, label %check9
+return127:
+  call void @lml_exit(i32 127)
+  unreachable
+check9:
+  %b = call i32 @lml_str_eq(ptr %script, ptr @child_exit9)
+  %exit9 = icmp ne i32 %b, 0
+  br i1 %exit9, label %return9, label %check_hang
+return9:
+  call void @lml_exit(i32 9)
+  unreachable
+check_hang:
+  %c = call i32 @lml_str_eq(ptr %script, ptr @child_hang)
+  %hang = icmp ne i32 %c, 0
+  br i1 %hang, label %sleep, label %check_big
+sleep:
+  call void @Sleep(i32 30000)
+  br label %failed
+check_big:
+  %d = call i32 @lml_str_eq(ptr %script, ptr @child_big)
+  %big = icmp ne i32 %d, 0
+  br i1 %big, label %write, label %check_copy
+write:
+  %i = phi i32 [ 0, %check_big ], [ %next, %write ]
+  call void @lml_stdout_write(ptr @child_block, i32 4096)
+  %next = add i32 %i, 1
+  %finished = icmp eq i32 %next, 64
+  br i1 %finished, label %success, label %write
+check_copy:
+  %e = call i32 @lml_str_eq(ptr %script, ptr @child_copy)
+  %cat = icmp ne i32 %e, 0
+  br i1 %cat, label %read, label %check_args
+read:
+  %n = call i32 @lml_cli_stdin_read(ptr %buf, i32 64)
+  %more = icmp sgt i32 %n, 0
+  br i1 %more, label %echo, label %end
+echo:
+  call void @lml_stdout_write(ptr %buf, i32 %n)
+  br label %read
+end:
+  %eof = icmp eq i32 %n, 0
+  br i1 %eof, label %success, label %failed
+check_args:
+  %f = call i32 @lml_str_eq(ptr %script, ptr @child_streams)
+  %arg = call ptr @lml_str_list_get(ptr %args, i32 3)
+  %blank = call ptr @lml_str_list_get(ptr %args, i32 4)
+  %present = icmp ne ptr %blank, null
+  %x = call i32 @lml_str_eq(ptr %arg, ptr @child_token)
+  %y = call i32 @lml_str_eq(ptr %blank, ptr @child_empty)
+  %z = call i32 @lml_fs_is_file(ptr @child_file)
+  %xy = and i32 %x, %y
+  %fz = and i32 %f, %z
+  %all = and i32 %xy, %fz
+  %match = icmp eq i32 %all, 1
+  %accepted = and i1 %present, %match
+  br i1 %accepted, label %print, label %failed
+print:
+  call void @lml_stdout_write(ptr %arg, i32 11)
+  call void @lml_stderr_write(ptr @child_err, i32 1)
+  br label %success
+success:
+  call void @lml_exit(i32 0)
+  unreachable
+failed:
+  call void @lml_exit(i32 3)
+  unreachable
 }

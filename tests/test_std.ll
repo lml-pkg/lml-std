@@ -11,6 +11,10 @@
 declare void @test_core_math()
 declare void @test_collections()
 declare void @test_streams()
+declare void @test_values()
+declare void @test_command()
+declare void @test_file_ops(ptr, ptr, ptr)
+declare void @test_missing_metadata(ptr)
 declare void @lml_test_reset()
 declare void @lml_test_record(ptr, i32)
 declare i32 @lml_test_finish()
@@ -1452,6 +1456,8 @@ run:
   %w = call i32 @lml_fs_write_file_direct_status(ptr %a, ptr @d_fs_digits, i64 10)
   %empty = call i32 @lml_fs_write_file_direct_status(ptr %b, ptr @leaf, i64 0)
   call void @test_regular(ptr %a, ptr %b)
+  call void @test_file_ops(ptr %a, ptr %b, ptr @std_temp)
+  call void @test_command()
   %data = call ptr @lml_fs_read_file_alloc(ptr %a, ptr %len)
   %n = load i64, ptr %len, align 8
   %size = icmp eq i64 %n, 10
@@ -1468,6 +1474,7 @@ run:
   %list = call i32 @lml_fs_list_dir(ptr @std_temp, ptr @stop_first, ptr %count)
   %calls = load i32, ptr %count, align 4
   %rb = call i32 @lml_fs_remove(ptr %b)
+  call void @test_missing_metadata(ptr %b)
   %ra = call i32 @lml_fs_remove(ptr %a)
   %check0 = icmp eq i32 %env, 0
   %check1 = icmp eq i32 %cleared, 0
@@ -1784,6 +1791,7 @@ entry:
   call void @test_json_alias()
   call void @test_collections()
   call void @test_streams()
+  call void @test_values()
   call void @test_cli()
   call void @test_options()
   call void @test_quotes()

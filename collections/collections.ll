@@ -11,7 +11,8 @@ declare ptr @memmove(ptr, ptr, i64) nounwind
 declare i32 @lml_str_cmp(ptr captures(none), ptr captures(none)) nounwind memory(read)
 declare void @lml_str_free_slot(ptr captures(none) %slot) nounwind
 declare ptr @lml_strdup(ptr) nounwind
-declare i32 @lml_str_eq_or_empty(ptr captures(address_is_null) %a, ptr captures(address_is_null) %b) nounwind memory(read)
+declare i32 @lml_str_eq_ascii_icase(ptr captures(address_is_null), ptr captures(address_is_null)) nounwind memory(read)
+declare i32 @lml_str_eq(ptr captures(address_is_null) %a, ptr captures(address_is_null) %b) nounwind memory(read)
 declare i32 @lml_vec_reserve(ptr captures(none) %v, i32 %stride, i32 %additional) nounwind
 declare ptr @lml_vec_insert(ptr captures(none) %v, i32 %stride, i32 %idx) nounwind
 declare ptr @lml_vec_push(ptr captures(none) %v, i32 %stride) nounwind
@@ -39,31 +40,103 @@ fail:
   ret i32 0
 }
 
-; API: Return 1 if a matching string exists, otherwise 0. Null means empty.
-define dso_local i32 @lml_str_list_contains(ptr captures(none) %list, ptr captures(address_is_null) %s) nounwind memory(read) {
+; API: Borrow the string at idx until removal or release. Return null outside the list.
+define dso_local ptr @lml_str_list_get(ptr captures(none) %list, i32 %idx) nounwind memory(read) {
 entry:
+  %lp = getelementptr %struct.LmlStrList, ptr %list, i32 0, i32 1
+  %len = load i32, ptr %lp, align 4
+  %inside = icmp ult i32 %idx, %len
+  br i1 %inside, label %read, label %miss
+read:
   %arr = load ptr, ptr %list, align 8
-  %lp = getelementptr %struct.LmlStrList, ptr %list, i64 0, i32 1
+  %slot = getelementptr ptr, ptr %arr, i32 %idx
+  %s = load ptr, ptr %slot, align 8
+  ret ptr %s
+miss:
+  ret ptr null
+}
+
+; API: Return the first match or -1. Null means empty. Nonzero icase folds ASCII only.
+define dso_local i32 @lml_str_list_index_of(ptr captures(none) %list, ptr captures(address_is_null) %s, i32 %icase) nounwind memory(read) {
+entry:
+  %null = icmp eq ptr %s, null
+  %needle = select i1 %null, ptr @empty, ptr %s
+  %fold = icmp ne i32 %icase, 0
+  %arr = load ptr, ptr %list, align 8
+  %lp = getelementptr %struct.LmlStrList, ptr %list, i32 0, i32 1
   %len = load i32, ptr %lp, align 4
   br label %loop
 loop:
-  %i = phi i32 [ 0, %entry ], [ %ni, %next ]
-  %lt = icmp slt i32 %i, %len
-  br i1 %lt, label %chk, label %no
-chk:
-  %i64 = sext i32 %i to i64
-  %ep = getelementptr ptr, ptr %arr, i64 %i64
+  %i = phi i32 [ 0, %entry ], [ %next, %advance ]
+  %more = icmp slt i32 %i, %len
+  br i1 %more, label %check, label %miss
+check:
+  %ep = getelementptr ptr, ptr %arr, i32 %i
   %cur = load ptr, ptr %ep, align 8
-  %eq = call i32 @lml_str_eq_or_empty(ptr %cur, ptr %s)
+  br i1 %fold, label %folded, label %exact
+folded:
+  %a = call i32 @lml_str_eq_ascii_icase(ptr %cur, ptr %needle)
+  br label %match
+exact:
+  %b = call i32 @lml_str_eq(ptr %cur, ptr %needle)
+  br label %match
+match:
+  %eq = phi i32 [ %a, %folded ], [ %b, %exact ]
   %hit = icmp ne i32 %eq, 0
-  br i1 %hit, label %yes, label %next
-next:
-  %ni = add i32 %i, 1
+  br i1 %hit, label %found, label %advance
+advance:
+  %next = add i32 %i, 1
   br label %loop
-yes:
+found:
+  ret i32 %i
+miss:
+  ret i32 -1
+}
+
+; API: Return 1 if a matching string exists, otherwise 0. Null means empty.
+define dso_local i32 @lml_str_list_contains(ptr captures(none) %list, ptr captures(address_is_null) %s) nounwind memory(read) {
+entry:
+  %idx = call i32 @lml_str_list_index_of(ptr %list, ptr %s, i32 0)
+  %present = icmp sge i32 %idx, 0
+  %result = zext i1 %present to i32
+  ret i32 %result
+}
+
+; API: Append an owned copy only if absent. Nonzero icase folds ASCII only. Return 1 for success including duplicates, 0 for allocation failure.
+define dso_local i32 @lml_str_list_push_unique(ptr captures(none) %list, ptr %s, i32 %icase) nounwind {
+entry:
+  %idx = call i32 @lml_str_list_index_of(ptr %list, ptr %s, i32 %icase)
+  %present = icmp sge i32 %idx, 0
+  br i1 %present, label %done, label %append
+done:
   ret i32 1
-no:
-  ret i32 0
+append:
+  %ok = call i32 @lml_str_list_push_dup(ptr %list, ptr %s)
+  ret i32 %ok
+}
+
+; API: Release entries after the first keep strings and retain capacity. Negative or oversized counts do nothing.
+define dso_local void @lml_str_list_truncate(ptr captures(none) %list, i32 %keep) nounwind {
+entry:
+  %lp = getelementptr %struct.LmlStrList, ptr %list, i32 0, i32 1
+  %len = load i32, ptr %lp, align 4
+  %arr = load ptr, ptr %list, align 8
+  %shrink = icmp ult i32 %keep, %len
+  br i1 %shrink, label %drop, label %done
+drop:
+  %i = phi i32 [ %len, %entry ], [ %prev, %drop ]
+  %prev = sub i32 %i, 1
+  %slot = getelementptr ptr, ptr %arr, i32 %prev
+  %item = load ptr, ptr %slot, align 8
+  call void @lml_free(ptr %item)
+  store ptr null, ptr %slot, align 8
+  %more = icmp ugt i32 %prev, %keep
+  br i1 %more, label %drop, label %commit
+commit:
+  store i32 %keep, ptr %lp, align 4
+  br label %done
+done:
+  ret void
 }
 
 ; API: Remove and release the matching entry if present, preserving order.
@@ -108,7 +181,6 @@ done:
 define dso_local void @lml_str_list_clear(ptr captures(none) %list) nounwind {
 entry:
   call void @lml_str_list_free(ptr %list)
-  call void @lml_str_list_init(ptr %list)
   ret void
 }
 
@@ -459,30 +531,9 @@ entry:
 ; API: Free all owned strings and backing storage and reset the header.
 define dso_local void @lml_str_list_free(ptr captures(none) %list) nounwind {
 entry:
-  %p0 = getelementptr %struct.LmlStrList, ptr %list, i32 0, i32 0
-  %p1 = getelementptr %struct.LmlStrList, ptr %list, i32 0, i32 1
-  %p2 = getelementptr %struct.LmlStrList, ptr %list, i32 0, i32 2
-  %arr = load ptr, ptr %p0, align 8
-  %len = load i32, ptr %p1, align 4
-  %isnull = icmp eq ptr %arr, null
-  br i1 %isnull, label %done, label %loop
-loop:
-  %i = phi i32 [ 0, %entry ], [ %ni, %body ]
-  %cond = icmp slt i32 %i, %len
-  br i1 %cond, label %body, label %free_arr
-body:
-  %i64 = sext i32 %i to i64
-  %sp = getelementptr ptr, ptr %arr, i64 %i64
-  %s = load ptr, ptr %sp, align 8
-  call void @lml_free(ptr %s)
-  %ni = add i32 %i, 1
-  br label %loop
-free_arr:
+  call void @lml_str_list_truncate(ptr %list, i32 0)
+  %arr = load ptr, ptr %list, align 8
   call void @lml_free(ptr %arr)
-  br label %done
-done:
-  store ptr null, ptr %p0, align 8
-  store i32 0, ptr %p1, align 4
-  store i32 0, ptr %p2, align 4
+  call void @lml_str_list_init(ptr %list)
   ret void
 }

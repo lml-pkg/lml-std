@@ -2,7 +2,7 @@
 %struct.LmlUtf8Step = type { i32, i32 }
 %struct.LmlStdinReader = type { [1024 x i8], i32, i32, i32 }
 declare void @lml_buf_drain_prefix(ptr captures(none) %buf, i32 %drop_n) nounwind
-declare i1 @lml_buf_eq_cstr(ptr captures(none) %buf, ptr captures(none) %lit) nounwind memory(read)
+declare i1 @lml_buf_eq_cstr(ptr captures(none) %buf, ptr captures(address_is_null) %lit) nounwind memory(read)
 declare i32 @lml_buf_find_nl(ptr captures(none) %buf) nounwind memory(read)
 declare void @lml_buf_free(ptr captures(none) %buf) nounwind
 declare void @lml_buf_init(ptr captures(none) %buf) nounwind memory(argmem: write)

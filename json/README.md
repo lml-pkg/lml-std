@@ -24,3 +24,10 @@ Run `lml decls` in your project to generate exact LLVM IR `declare` signatures.
 digits, not a lossless binary64 round trip. The largest magnitudes round toward
 zero to `1.79769313486231e308` (with the original sign) so the result stays in
 range for `lml_json_parse_f64`. Infinities and NaNs are rejected.
+
+Use `lml_json_write_f64_roundtrip` or `lml_json_write_kv_f64_roundtrip` for
+lossless finite binary64 interchange. These writers emit up to 17 significant
+digits, preserving signed zero. A 0 return restores the original contents,
+including removal of any new comma and key. Keep the key separate from output
+storage. For strict raw input encoding, check `lml_utf8_validate` alongside
+the JSON grammar check.

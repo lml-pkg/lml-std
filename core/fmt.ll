@@ -1029,7 +1029,7 @@ done:
 
 ; Longest result is fixed FLT_MAX with sign, point and 12 decimals (53
 ; bytes). Commit once so even allocation failure cannot expose a prefix.
-define internal void @fmt_fp(ptr captures(none) %buf, double %v, i32 %requested, i1 %general, i1 %fixed32) nounwind {
+define internal i32 @fmt_fp(ptr captures(none) %buf, double %v, i32 %requested, i1 %general, i1 %fixed32, i1 %roundtrip) nounwind {
 entry:
   %tmp = alloca [64 x i8], align 8
   %bits = bitcast double %v to i64
@@ -1044,6 +1044,10 @@ entry:
   %dst = getelementptr i8, ptr %tmp, i32 %off
   br i1 %special, label %literal, label %finite
 literal:
+  br i1 %roundtrip, label %reject, label %spell
+reject:
+  ret i32 0
+spell:
   %lowercase = or i1 %general, %fixed32
   %upper = select i1 %nan, ptr @s_nan, ptr @s_inf
   %lower = select i1 %nan, ptr @s_nan_l, ptr @s_inf_l
@@ -1052,7 +1056,8 @@ literal:
   br label %emit
 finite:
   %min = zext i1 %general to i32
-  %max = select i1 %general, i32 15, i32 12
+  %precision = select i1 %roundtrip, i32 17, i32 15
+  %max = select i1 %general, i32 %precision, i32 12
   %default = icmp slt i32 %requested, %min
   %p = select i1 %default, i32 6, i32 %requested
   %over = icmp sgt i32 %p, %max
@@ -1060,16 +1065,16 @@ finite:
   %size = call i32 @fmt_finite(ptr %dst, i64 %mag, i32 %prec, i1 %general, i1 %fixed32)
   br label %emit
 emit:
-  %n = phi i32 [ 3, %literal ], [ %size, %finite ]
+  %n = phi i32 [ 3, %spell ], [ %size, %finite ]
   %len = add i32 %n, %off
   %ok = call i32 @lml_buf_push_bytes(ptr %buf, ptr %tmp, i32 %len)
-  ret void
+  ret i32 %ok
 }
 
 ; API: Append decimal FP64 using 0–12 fractional digits, ties away from zero. Allocation failure leaves the buffer unchanged.
 define dso_local void @lml_fmt_f64(ptr captures(none) %buf, double %v_in, i32 %prec_in) nounwind {
 entry:
-  call void @fmt_fp(ptr %buf, double %v_in, i32 %prec_in, i1 false, i1 false)
+  %ok = call i32 @fmt_fp(ptr %buf, double %v_in, i32 %prec_in, i1 false, i1 false, i1 false)
   ret void
 }
 
@@ -1077,14 +1082,14 @@ entry:
 define dso_local void @lml_fmt_f32(ptr captures(none) %buf, float %v, i32 %prec) nounwind {
 entry:
   %d = fpext float %v to double
-  call void @fmt_fp(ptr %buf, double %d, i32 %prec, i1 false, i1 false)
+  %ok = call i32 @fmt_fp(ptr %buf, double %d, i32 %prec, i1 false, i1 false, i1 false)
   ret void
 }
 
 ; API: Append 1–15 significant digits, ties to even, trimming fractional zeros. Precision below range selects 6; above range selects 15.
 define dso_local void @lml_fmt_f64_general(ptr captures(none) %buf, double %v_in, i32 %prec_in) nounwind {
 entry:
-  call void @fmt_fp(ptr %buf, double %v_in, i32 %prec_in, i1 true, i1 false)
+  %ok = call i32 @fmt_fp(ptr %buf, double %v_in, i32 %prec_in, i1 true, i1 false, i1 false)
   ret void
 }
 
@@ -1092,6 +1097,13 @@ entry:
 define dso_local void @lml_fmt_f32_fixed(ptr captures(none) %buf, float %v, i32 %digits_in) nounwind {
 entry:
   %d = fpext float %v to double
-  call void @fmt_fp(ptr %buf, double %d, i32 %digits_in, i1 false, i1 true)
+  %ok = call i32 @fmt_fp(ptr %buf, double %d, i32 %digits_in, i1 false, i1 true, i1 false)
   ret void
+}
+
+; API: Append a finite double with up to 17 significant digits for bit-exact parsing, including signed zero. Return 1 or leave the buffer unchanged and return 0.
+define dso_local i32 @lml_fmt_f64_roundtrip(ptr captures(none) %buf, double %v) nounwind {
+entry:
+  %ok = call i32 @fmt_fp(ptr %buf, double %v, i32 17, i1 true, i1 false, i1 true)
+  ret i32 %ok
 }

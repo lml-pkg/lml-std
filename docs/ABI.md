@@ -34,7 +34,7 @@ Portable `.ll` modules omit hardcoded `target datalayout` and `target triple` he
 | `lml/cli` | `windows`, `linux`, `macos` | [Argv and option parsing](../cli/README.md), only `lml/core` required |
 | `lml/collections` | `windows`, `linux`, `macos` | [Vectors, lists and string maps](../collections/README.md) |
 | `lml/fs` | `windows`, `linux`, `macos` | Filesystem, atomic write (`.tmp.<pid>.<seq>`, `O_EXCL|O_NOFOLLOW`), streaming FD I/O, env vars, standard dirs |
-| `lml/process` | `windows`, `linux`, `macos` | [Filters](../process/README.md) on Linux and macOS, fork workers on Linux. Unsupported operations return 0. |
+| `lml/process` | `windows`, `linux`, `macos` | [Commands](../process/README.md), child waits, bounded capture, timeouts and filters on all targets. Fork workers require Linux. |
 | `lml/thread` | `windows`, `linux`, `macos` | [Threads, wait/wake, monotonic clock, CPU count and parallel loops](../thread/README.md) |
 | `lml/net` | `windows`, `linux`, `macos` | [IPv4 endpoint parsing and TCP](../net/README.md) |
 | `lml/http1` | `windows`, `linux`, `macos` | [HTTP/1 response framing and plaintext JSON POST](../http1/README.md) |
@@ -59,6 +59,10 @@ Portable `.ll` modules omit hardcoded `target datalayout` and `target triple` he
 | Package | Type | Definition | Size |
 |---|---|---|---|
 | `lml/core` | `%struct.LmlByteBuf` | `{ ptr, i32, i32 }` (`data`, `len`, `cap`) | 16 B |
+| `lml/collections` | `%struct.LmlStrList` | `{ ptr, i32, i32 }` (`data`, `len`, `cap` in entries) | 16 B |
+| `lml/fs` | `%struct.LmlFileInfo` | `{ i32, i32, i64, i64 }` (`kind`, `mtime_ns`, `size`, `mtime_sec`) | 24 B |
+| `lml/fs` | `%struct.LmlFileReader` | `{ i64, i32, i32, [4096 x i8] }` (`fd`, `position`, `length`, `buffer`) | 4112 B |
+| `lml/process` | `%struct.LmlProcessResult` | `{ i32, i32, i32 }` (`exit_code`, `signal`, `os_error`) | 12 B |
 | `lml/core` | `%struct.LmlArena` | `{ ptr, ptr, i64, i64 }` (`cur`, `free_list`, `block_size`, `total_alloc`) | 32 B |
 | `lml/core` | `%struct.LmlRng` | `{ i64, i64 }` (`state`, `inc`) | 16 B |
 | `lml/json` | `%struct.LmlJsonCursor` | `{ ptr, i32, i32 }` (`data`, `len`, `pos`) | 16 B |
@@ -121,6 +125,12 @@ declare i32 @lml_fs_close(i64 %fd)
 - `%whence`: strictly `0` (`SEEK_SET`), `1` (`SEEK_CUR`), `2` (`SEEK_END`); any other value returns `-22` (`-EINVAL`).
 - Returns non-negative handle/fd or byte count on success, or negative `-errno` on failure. For a nonempty request, `@lml_fs_write` returns the bytes already written (`%off > 0`) if a subsequent write fails or makes no progress. Before any progress it returns negative errno on failure or `-5` (`-EIO`) on a zero-byte write.
 - On all three platforms, `@lml_fs_list_dir` classifies entries without following symbolic links. It reports links and Windows reparse points with `is_dir = 0` even when the target is a directory.
+
+See [metadata and checked transfers](../fs/README.md#metadata) for status codes, caller-owned descriptors and the behavior at a record boundary. The checked functions return `i32` status and can store a separate `i64` transfer count.
+
+## Process execution (`lml/process`)
+
+Use a counted `ptr` array of NUL-terminated arguments, including `argv[0]`. A successful `lml_process_spawn` returns an owned positive `i64` token. Pass the token exactly once to `lml_process_wait` or remove the consumed token returned by `lml_process_wait_any`. Synchronous `lml_process_run` also supports bounded output and a millisecond deadline. The [module guide](../process/README.md) describes results, stream modes, lifetime and cleanup.
 
 ## Linux Syscall Table (`lml/core`, Indices `0..34`)
 

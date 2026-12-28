@@ -4,6 +4,7 @@
 %struct.LmlJsonCursor = type { ptr, i32, i32 }
 %struct.LmlJsonSlice = type { i32, i32, i32 }
 
+declare hidden void @lml_buf_restore(ptr captures(none), i32) nounwind
 declare i32 @lml_str_len(ptr captures(address_is_null) %s) nounwind
 declare void @lml_buf_init(ptr captures(none) %buf) nounwind memory(argmem: write)
 declare void @lml_buf_free(ptr captures(none) %buf) nounwind
@@ -21,8 +22,9 @@ declare i32 @lml_json_parse_string_append_to_buf(ptr captures(none) %jc, ptr cap
 declare i32 @lml_json_skip_value(ptr captures(none) %jc, i32 %depth) nounwind
 declare i32 @lml_json_append_escaped_string(ptr captures(none) %buf, ptr %utf8, i32 %len) nounwind
 declare void @lml_buf_clear(ptr captures(none) %buf) nounwind
-declare i1 @lml_buf_eq_cstr(ptr captures(none) %buf, ptr captures(none) %lit) nounwind memory(read)
+declare i1 @lml_buf_eq_cstr(ptr captures(none) %buf, ptr captures(address_is_null) %lit) nounwind memory(read)
 declare ptr @lml_str_or_empty(ptr %s) nounwind memory(none)
+declare i32 @lml_fmt_f64_roundtrip(ptr captures(none), double) nounwind
 declare void @lml_fmt_f64_general(ptr captures(none) %buf, double %v_in, i32 %prec_in) nounwind
 declare i32 @lml_json_slice_parse_f64(ptr %s, i32 %len, ptr captures(none) %out_v) nounwind
 declare i32 @lml_json_slice_parse_u64(ptr %s, i32 %len, ptr captures(none) %out) nounwind
@@ -355,4 +357,32 @@ emit:
   ret i32 %written
 fail:
   ret i32 0
+}
+
+; API: Append a finite JSON number that parses to the same double. Return 1 on success or 0 without appending.
+define dso_local i32 @lml_json_write_f64_roundtrip(ptr captures(none) %buf, double %v) nounwind {
+entry:
+  %ok = call i32 @lml_fmt_f64_roundtrip(ptr %buf, double %v)
+  ret i32 %ok
+}
+
+; API: Append optional comma (first=0), a non-aliasing key and a round-tripping finite double. Return 1 or restore the original contents and return 0.
+define dso_local i32 @lml_json_write_kv_f64_roundtrip(ptr %buf, ptr %key, double %v, i32 %first) nounwind {
+entry:
+  %lp = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 1
+  %old = load i32, ptr %lp, align 4
+  %r = call i32 @lml_json_write_key(ptr %buf, ptr %key, i32 %first)
+  %ok = icmp ne i32 %r, 0
+  br i1 %ok, label %emit, label %rollback
+emit:
+  %w = call i32 @lml_json_write_f64_roundtrip(ptr %buf, double %v)
+  %complete = icmp ne i32 %w, 0
+  br i1 %complete, label %done, label %rollback
+rollback:
+  call void @lml_buf_restore(ptr %buf, i32 %old)
+  br label %fail
+fail:
+  ret i32 0
+done:
+  ret i32 1
 }

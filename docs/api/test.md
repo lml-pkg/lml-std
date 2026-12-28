@@ -14,7 +14,7 @@ declare i32 @lml_test_failed_count()
 Return the number of failures since reset. Does not reset the counters.
 
 - [Implementation](../../test/test.ll#L47): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1774)
+- [Direct test](../../tests/test_std.ll#L1781)
 
 ## lml_test_finish
 
@@ -36,7 +36,7 @@ declare i32 @lml_test_passed_count()
 Return the number of successes since reset, not a boolean success flag.
 
 - [Implementation](../../test/test.ll#L41): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1773)
+- [Direct test](../../tests/test_std.ll#L1780)
 
 ## lml_test_print
 

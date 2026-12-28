@@ -200,4 +200,4 @@ declare i32 @lml_x64_gettid()
 Return the kernel thread ID, not a process handle or worker index.
 
 - [Implementation](../../thread/thread_linux_x64.ll#L35): linux-x86_64
-- [Direct test](../../tests/test_thread_x64.ll#L318)
+- [Direct test](../../tests/test_thread_x64.ll#L335)

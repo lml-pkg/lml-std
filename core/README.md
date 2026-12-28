@@ -93,3 +93,11 @@ requirements. The short move paths must load overlapping lanes before stores;
 for larger moves the direction and preloaded edge matter. Direct ABI calls
 return a pointer; the inline intrinsics return void. They are not drop-in
 replacements, and no non-overlap assumption is made for `memmove`.
+
+## Bounded bytes and exact decimal output
+
+`lml_slice_eq` and `lml_slice_starts_with` take two pointer/length pairs and an `icase` flag. Embedded zero bytes count as data. A null slice is valid at length zero. The `_cstr` variants take a non-null terminated string for the second argument. A nonzero flag folds only ASCII letters. `lml_slice_index_byte` returns the first zero-based byte offset or -1.
+
+`lml_utf8_validate(bytes, len, bad_offset)` checks the entire slice. It returns 1 and stores -1 on success. On failure it returns 0 and stores the byte offset of the first malformed sequence. The output pointer is optional. A literal U+FFFD is valid.
+
+`lml_fmt_f64_roundtrip(buf, value)` appends a finite value with up to 17 significant decimal digits. Parsing with `lml_parse_f64_slice` recovers the original bits, including negative zero. It returns 1 on success and 0 for nonfinite input or allocation failure, preserving earlier output. It makes no shortest-string guarantee.

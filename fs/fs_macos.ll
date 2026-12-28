@@ -1,6 +1,7 @@
 ; lml/fs (macOS backend) -- Arch-independent libSystem.B.dylib filesystem,
 ; atomic file I/O, streaming FD I/O, environment variables, and standard user dirs.
 
+%struct.LmlFileInfo = type { i32, i32, i64, i64 }
 %struct.LmlByteBuf = type { ptr, i32, i32 }
 %struct.LmlByteBuf64 = type { ptr, i64, i64 }
 
@@ -40,6 +41,7 @@ declare i64 @lseek(i32, i64, i32)
 declare i32 @close(i32)
 declare i32 @closedir(ptr)
 declare i32 @dirfd(ptr)
+declare i32 @lstat(ptr, ptr)
 declare i32 @fstatat(i32, ptr, ptr, i32)
 declare i32 @mkdir(ptr, i16 zeroext)
 declare i32 @fchmod(i32, i16 zeroext)
@@ -766,12 +768,12 @@ done:
 ; API: Write len bytes; return bytes transferred, possibly partial, or a negative error before progress. Caller retains the descriptor.
 define dso_local i64 @lml_fs_write(i64 %fd, ptr %buf, i64 %len) nounwind {
 entry:
-  %result = call i64 @fs_write_loop(i64 %fd, ptr %buf, i64 %len, i1 true)
+  %result = call i64 @lml_fs_write_loop(i64 %fd, ptr %buf, i64 %len, i1 true, ptr null)
   ret i64 %result
 }
 
 ; Whole-file callers need the terminal error, streaming callers need progress.
-define internal i64 @fs_write_loop(i64 %fd, ptr %buf, i64 %len, i1 %partial) nounwind {
+define hidden i64 @lml_fs_write_loop(i64 %fd, ptr %buf, i64 %len, i1 %partial, ptr captures(address_is_null) %progress) nounwind {
 entry:
   %bad_fd1 = icmp slt i64 %fd, 0
   %bad_fd2 = icmp sgt i64 %fd, 2147483647
@@ -815,6 +817,12 @@ ret_zero_wr:
   br label %failed
 failed:
   %error = phi i64 [ -5, %ret_zero_wr ], [ %ne, %ret_err ]
+  %save = icmp ne ptr %progress, null
+  br i1 %save, label %record, label %status
+record:
+  store i64 %off, ptr %progress, align 8
+  br label %status
+status:
   %has_prog = icmp sgt i64 %off, 0
   %report = and i1 %partial, %has_prog
   %result = select i1 %report, i64 %off, i64 %error
@@ -998,7 +1006,7 @@ chk_zero:
   %is_z = icmp eq i64 %len, 0
   br i1 %is_z, label %do_close, label %do_wr
 do_wr:
-  %nw = call i64 @fs_write_loop(i64 %fd, ptr %data, i64 %len, i1 false)
+  %nw = call i64 @lml_fs_write_loop(i64 %fd, ptr %data, i64 %len, i1 false, ptr null)
   %w_neg = icmp slt i64 %nw, 0
   br i1 %w_neg, label %wr_err, label %do_close
 wr_err:
@@ -1095,4 +1103,76 @@ done:
   %result = phi i32 [ 0, %invoke_cb ], [ %read_result, %read_end ], [ %stat_result, %stat_error ]
   %cl = call i32 @closedir(ptr %dirp)
   ret i32 %result
+}
+
+; Null path selects a borrowed descriptor. Preserve the output on failure.
+define hidden i32 @lml_fs_query(ptr %path, i64 %fd, i32 %follow, ptr %info, ptr captures(address_is_null) %os_error) nounwind {
+entry:
+  %st = alloca [256 x i8], align 8
+  %by_fd = icmp eq ptr %path, null
+  %bad_fd = icmp ugt i64 %fd, 2147483647
+  %invalid = and i1 %by_fd, %bad_fd
+  %no_out = icmp eq ptr %info, null
+  %bad = or i1 %invalid, %no_out
+  %nofollow = icmp eq i32 %follow, 0
+  br i1 %bad, label %reject, label %query
+reject:
+  call void @fs_store_err(ptr %os_error, i32 22)
+  ret i32 -1
+query:
+  %fd32 = trunc i64 %fd to i32
+  br label %retry
+retry:
+  br i1 %by_fd, label %handle, label %name
+handle:
+  %fr = call i32 @lml_macos_fstat(i32 %fd32, ptr %st)
+  br label %check
+name:
+  br i1 %nofollow, label %link, label %target
+link:
+  %lr = call i32 @lstat(ptr %path, ptr %st)
+  br label %check
+target:
+  %sr = call i32 @lml_macos_stat(ptr %path, ptr %st)
+  br label %check
+check:
+  %r = phi i32 [ %fr, %handle ], [ %lr, %link ], [ %sr, %target ]
+  %ok = icmp eq i32 %r, 0
+  br i1 %ok, label %decode, label %error
+error:
+  %err = call i32 @fs_errno()
+  %intr = icmp eq i32 %err, 4
+  br i1 %intr, label %retry, label %failed
+failed:
+  call void @fs_store_err(ptr %os_error, i32 %err)
+  %missing = icmp eq i32 %err, 2
+  %notdir = icmp eq i32 %err, 20
+  %absent = or i1 %missing, %notdir
+  %use_missing = select i1 %by_fd, i1 false, i1 %absent
+  %result = select i1 %use_missing, i32 0, i32 -1
+  ret i32 %result
+decode:
+  %mp = getelementptr i8, ptr %st, i32 4
+  %mode = load i16, ptr %mp, align 2
+  %type = and i16 %mode, -4096
+  %regular = icmp eq i16 %type, -32768
+  %dir = icmp eq i16 %type, 16384
+  %link_type = icmp eq i16 %type, -24576
+  %other = select i1 %link_type, i32 3, i32 4
+  %nonfile = select i1 %dir, i32 2, i32 %other
+  %kind = select i1 %regular, i32 1, i32 %nonfile
+  %sp = getelementptr i8, ptr %st, i32 96
+  %tp = getelementptr i8, ptr %st, i32 48
+  %np = getelementptr i8, ptr %st, i32 56
+  %bytes = load i64, ptr %sp, align 8
+  %seconds = load i64, ptr %tp, align 8
+  %nanos = load i32, ptr %np, align 4
+  %size = select i1 %regular, i64 %bytes, i64 -1
+  %r0 = insertvalue %struct.LmlFileInfo poison, i32 %kind, 0
+  %r1 = insertvalue %struct.LmlFileInfo %r0, i32 %nanos, 1
+  %r2 = insertvalue %struct.LmlFileInfo %r1, i64 %size, 2
+  %r3 = insertvalue %struct.LmlFileInfo %r2, i64 %seconds, 3
+  store %struct.LmlFileInfo %r3, ptr %info, align 8
+  call void @fs_store_err(ptr %os_error, i32 0)
+  ret i32 1
 }

@@ -1,6 +1,6 @@
 ; Linux x64 -- direct I/O syscalls.
 ; Syscall numbers (arch/x86/entry/syscalls/syscall_64.tbl):
-;   bind=49, listen=50, accept4=288, getsockname=51, recvfrom=45, ppoll=271, fcntl=72
+;   bind=49, listen=50, accept4=288, getsockname=51, recvfrom=45, ppoll=271, fcntl=72, kill=62
 
 define hidden i64 @lml_linux_sys_bind(i64 %fd, i64 %addr, i64 %addrlen) nounwind {
 entry:
@@ -41,5 +41,11 @@ entry:
 define hidden i64 @lml_linux_sys_fcntl(i64 %fd, i64 %cmd, i64 %arg) nounwind {
 entry:
   %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}"(i64 72, i64 %fd, i64 %cmd, i64 %arg)
+  ret i64 %r
+}
+
+define hidden i64 @lml_linux_sys_kill(i64 %pid, i64 %signal) nounwind {
+entry:
+  %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},~{rcx},~{r11},~{memory}"(i64 62, i64 %pid, i64 %signal)
   ret i64 %r
 }

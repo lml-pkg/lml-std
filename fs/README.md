@@ -36,3 +36,24 @@ All paths are NUL-terminated UTF-8 strings. Metadata, environment, and standard 
 - `lml_fs_is_file` tests regular files on POSIX and non-directory attributes on Windows. `lml_fs_open_regular(path)` validates the actual read-only descriptor (disk file on Windows) and returns a negative error on failure. POSIX uses `O_NONBLOCK` so a FIFO without a writer cannot block the open. Close a successful result with `lml_fs_close`. This is not a no-follow API; use `lml_fs_open` for device or stream inputs.
 
 Run `lml decls` in your project to generate exact LLVM IR `declare` signatures.
+
+## Metadata
+
+`lml_fs_stat(path, follow, info, os_error)` returns 1 on success, 0 when the path is absent and -1 for other failures. With `follow=0` it inspects the final link or Windows reparse point, trimming trailing separators and preserving roots. Parent directory links can still be followed. `lml_fs_fstat(fd, info, os_error)` inspects a borrowed open descriptor and returns 1 or -1 without moving the file offset.
+
+Both functions update the caller's `LmlFileInfo` only on success. A separate optional `i32` receives the native error if available, otherwise zero.
+
+| Field in ABI order | Type | Meaning |
+|---|---|---|
+| `kind` | `i32` | 1 regular file, 2 directory, 3 link or reparse point, 4 other |
+| `mtime_ns` | `i32` | Fractional nanoseconds from 0 through 999999999, or -1 if unavailable |
+| `size` | `i64` | Regular-file byte count, or -1 if unavailable or a different kind |
+| `mtime_sec` | `i64` | Signed Unix seconds, rounded down before adding `mtime_ns` |
+
+## Checked transfers and records
+
+- `lml_fs_read_exact(fd, data, length, progress)` returns 1 for a complete transfer, 0 for EOF before any data, 2 for partial EOF, or a negative error.
+- `lml_fs_write_all(fd, data, length, progress)` returns 1 on success or a negative error even after a partial transfer. Both functions take `i64` lengths and optionally store the transferred byte count through a separate `i64` pointer. A zero-length transfer succeeds without accessing data.
+- `lml_fs_reader_init(reader, fd)` borrows a descriptor. Use the same `LmlFileReader` until finished with its buffered data. Mixing reads or seeks on the descriptor may skip buffered bytes. The caller closes the descriptor.
+- `lml_fs_read_until(reader, delim, limit, buf)` replaces an initialized byte buffer and includes the delimiter on success. The limit must be positive. Status 1 means the delimiter was found, 0 means initial EOF, and 2 means an unterminated final fragment. Reaching the limit without a delimiter immediately returns -75. Continue with the same reader, even if the next call finds EOF. Negative errors preserve the fragment already transferred.
+- `lml_fs_read_regular_append_to_buf(path, buf, limit)` checks the opened file, appends up to the byte limit and closes it. It returns 1 on complete success, including an exact fit, or 0 with the previous contents restored. A zero limit permits an empty file.

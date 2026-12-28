@@ -287,3 +287,11 @@ entry:
   call void @lml_test_record(ptr @env_test, i32 %ok)
   ret void
 }
+
+; Use the host shell as a known executable, including under user-mode QEMU.
+@command_sh = private constant [8 x i8] c"/bin/sh\00"
+
+define hidden ptr @std_command_exe(ptr captures(none) %scratch) nounwind memory(none) {
+entry:
+  ret ptr @command_sh
+}

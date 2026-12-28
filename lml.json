@@ -12,6 +12,9 @@
     "tests/test_math_compress.ll",
     "tests/test_thread_common.ll",
     "tests/test_streams.ll",
+    "tests/test_values.ll",
+    "tests/test_command.ll",
+    "tests/test_file_ops.ll",
     "tests/test_collections.ll"
   ],
   "devDependencies": {

@@ -41,15 +41,57 @@ Fork at least two Linux workers from a single-threaded parent, drain and reap. S
 - [Implementation](../../process/workers_fallback.ll#L16): macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_streams.ll#L195)
 
+## lml_process_run
+
+```llvm
+declare i32 @lml_process_run(ptr %exe, i32 %argc, ptr %argv, ptr %cwd, ptr %capture, i32 %stdout_only, i32 %max_bytes, i32 %timeout_ms, ptr %result)
+```
+
+Run counted argv with optional cwd and optional append capture (stdout_only or merged). Return 1 on completion, 0 on launch failure, -1 on I/O or wait error, -2 on timeout, -3 on output limit. Zero timeout_ms disables the deadline.
+
+- [Implementation](../../process/command.ll#L210): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_command.ll#L101)
+
 ## lml_process_run_filter
 
 ```llvm
 declare i32 @lml_process_run_filter(ptr %argv, ptr %body, i32 %body_len, ptr %out_body_buf)
 ```
 
-Run an argv vector on Linux/macOS, write input then read stdout into a cleared buffer. Use only filters that drain input first. Return 0 on failure or unsupported host.
+Run a null-terminated argv, write input then read stdout into a cleared buffer. Use only filters that drain input first. Return 1 on exit zero and complete transfer, 0 on failure.
 
-- [Implementation](../../process/run_linux.ll#L23): linux-aarch64, linux-x86_64
-- [Implementation](../../process/run_macos.ll#L27): macos-aarch64
-- [Implementation](../../process/run_win.ll#L6): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L193)
+- [Implementation](../../process/command.ll#L256): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_command.ll#L118)
+
+## lml_process_spawn
+
+```llvm
+declare i64 @lml_process_spawn(ptr %exe, i32 %argc, ptr %argv, ptr %cwd, ptr %result)
+```
+
+Start an executable with counted argv including argv[0], optional cwd and inherited streams. Return an owned positive token or 0. Requires an LmlProcessResult.
+
+- [Implementation](../../process/command.ll#L64): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_command.ll#L133)
+
+## lml_process_wait
+
+```llvm
+declare i32 @lml_process_wait(i64 %child, ptr %result)
+```
+
+Wait for one owned child and consume its token. Return 1 for a collected exit code or signal in LmlProcessResult, 0 on error.
+
+- [Implementation](../../process/command.ll#L71): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_command.ll#L152)
+
+## lml_process_wait_any
+
+```llvm
+declare i64 @lml_process_wait_any(ptr captures(address_is_null) %tokens, i32 %count, ptr %result)
+```
+
+Wait for one of count owned i64 tokens, ignoring zero slots. Return the consumed token to remove from the array, or 0 for an empty set or error. Never reap unrelated children.
+
+- [Implementation](../../process/command.ll#L87): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_command.ll#L139)

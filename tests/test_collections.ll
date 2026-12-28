@@ -1,7 +1,7 @@
 
 declare ptr @lml_buf_as_cstr(ptr captures(none) %buf) nounwind memory(read)
 declare void @lml_buf_clear(ptr captures(none) %buf) nounwind
-declare i1 @lml_buf_eq_cstr(ptr captures(none) %buf, ptr captures(none) %lit) nounwind memory(read)
+declare i1 @lml_buf_eq_cstr(ptr captures(none) %buf, ptr captures(address_is_null) %lit) nounwind memory(read)
 declare void @lml_buf_free(ptr captures(none) %buf) nounwind
 declare i32 @lml_buf_push_cstr(ptr captures(none) %buf, ptr captures(address) %s) nounwind
 declare i32 @lml_buf_push_u8(ptr captures(none) %buf, i8 %b) nounwind

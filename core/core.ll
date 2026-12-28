@@ -480,14 +480,23 @@ define dso_local void @lml_buf_init(ptr captures(none) %buf) nounwind memory(arg
 ; API: Set length to zero, preserving capacity and a terminator when allocated.
 define dso_local void @lml_buf_clear(ptr captures(none) %buf) nounwind {
 entry:
+  call void @lml_buf_restore(ptr %buf, i32 0)
+  ret void
+}
+
+; Restore a saved length after a failed append. The data pointer may have
+; changed during growth. Only pass a length previously held by this buffer.
+define hidden void @lml_buf_restore(ptr captures(none) %buf, i32 %len) nounwind {
+entry:
   %p0 = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 0
   %p1 = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 1
-  store i32 0, ptr %p1, align 4
+  store i32 %len, ptr %p1, align 4
   %data = load ptr, ptr %p0, align 8
   %has = icmp ne ptr %data, null
   br i1 %has, label %nul, label %done
 nul:
-  store i8 0, ptr %data, align 1
+  %end = getelementptr i8, ptr %data, i32 %len
+  store i8 0, ptr %end, align 1
   br label %done
 done:
   ret void
