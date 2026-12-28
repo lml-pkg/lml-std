@@ -200,8 +200,85 @@ entry:
 
 define dso_local void @test_file_ops(ptr %file, ptr %empty, ptr %dir) nounwind {
 entry:
+  call void @check_publication(ptr %dir)
   call void @check_metadata(ptr %file, ptr %empty, ptr %dir)
   call void @check_transfers(ptr %file)
   call void @check_records(ptr %file)
+  ret void
+}
+
+@publication = private constant [19 x i8] c"fs/exclusive_write\00"
+@process_id = private constant [11 x i8] c"os/process\00"
+declare i32 @lml_os_pid()
+declare ptr @lml_path_join_alloc(ptr, ptr)
+declare i32 @lml_fs_write_file_exclusive(ptr, ptr, i32, i32, ptr)
+declare i32 @lml_fs_write_file_atomic(ptr, ptr, i32, i32, ptr)
+declare i32 @lml_fs_remove(ptr)
+declare void @lml_free(ptr)
+declare void @llvm.memset.p0.i64(ptr, i8, i64, i1 immarg)
+
+; A full component must not need room for an appended staging suffix.
+define internal void @check_publication(ptr %dir) nounwind {
+entry:
+  %leaf = alloca [256 x i8], align 1
+  %err = alloca i32, align 4
+  %buf = alloca %struct.LmlByteBuf, align 8
+  %pid = call i32 @lml_os_pid()
+  %again = call i32 @lml_os_pid()
+  %valid = icmp ne i32 %pid, 0
+  %same = icmp eq i32 %pid, %again
+  %stable = and i1 %valid, %same
+  %pr = zext i1 %stable to i32
+  call void @lml_test_record(ptr @process_id, i32 %pr)
+  call void @llvm.memset.p0.i64(ptr %leaf, i8 97, i64 255, i1 false)
+  %end = getelementptr i8, ptr %leaf, i64 255
+  store i8 0, ptr %end, align 1
+  %path = call ptr @lml_path_join_alloc(ptr %dir, ptr %leaf)
+  %ok = icmp ne ptr %path, null
+  br i1 %ok, label %create, label %finish
+create:
+  store i32 -1, ptr %err, align 4
+  %made = call i32 @lml_fs_write_file_exclusive(ptr %path, ptr @first, i32 3, i32 0, ptr %err)
+  %e1 = load i32, ptr %err, align 4
+  %created = icmp eq i32 %made, 1
+  br i1 %created, label %check, label %release
+check:
+  %dup = call i32 @lml_fs_write_file_exclusive(ptr %path, ptr @second, i32 2, i32 0, ptr %err)
+  %e2 = load i32, ptr %err, align 4
+  store %struct.LmlByteBuf zeroinitializer, ptr %buf, align 8
+  %read = call i32 @lml_fs_read_regular_append_to_buf(ptr %path, ptr %buf, i32 3)
+  %kept = call i1 @lml_buf_eq_cstr(ptr %buf, ptr @first)
+  %replace = call i32 @lml_fs_write_file_atomic(ptr %path, ptr @second, i32 2, i32 384, ptr %err)
+  %e3 = load i32, ptr %err, align 4
+  call void @lml_buf_free(ptr %buf)
+  %read2 = call i32 @lml_fs_read_regular_append_to_buf(ptr %path, ptr %buf, i32 2)
+  %updated = call i1 @lml_buf_eq_cstr(ptr %buf, ptr @second)
+  call void @lml_buf_free(ptr %buf)
+  %removed = call i32 @lml_fs_remove(ptr %path)
+  %empty = call i32 @lml_fs_write_file_exclusive(ptr %path, ptr null, i32 0, i32 0, ptr null)
+  %clean = call i32 @lml_fs_remove(ptr %path)
+  %success = and i32 %read, %read2
+  %status = and i32 %success, %replace
+  %both = and i32 %removed, %clean
+  %files = and i32 %both, %empty
+  %all = and i32 %status, %files
+  %complete = icmp eq i32 %all, 1
+  %bad = or i32 %e1, %e3
+  %unexpected = or i32 %bad, %dup
+  %codes = icmp eq i32 %unexpected, 0
+  %reported = icmp ne i32 %e2, 0
+  %results = and i1 %codes, %reported
+  %contents = and i1 %kept, %updated
+  %valid_data = and i1 %results, %contents
+  %pass = and i1 %valid_data, %complete
+  br label %release
+release:
+  %done = phi i1 [ false, %create ], [ %pass, %check ]
+  call void @lml_free(ptr %path)
+  br label %finish
+finish:
+  %passed = phi i1 [ false, %entry ], [ %done, %release ]
+  %result = zext i1 %passed to i32
+  call void @lml_test_record(ptr @publication, i32 %result)
   ret void
 }

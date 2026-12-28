@@ -10,13 +10,10 @@ declare ptr @lml_alloc(i64)
 declare ptr @lml_alloc_zero(i64)
 declare void @lml_free(ptr)
 declare void @lml_buf_init(ptr)
-declare void @lml_buf_clear(ptr)
 declare void @lml_buf_free(ptr)
 declare i32 @lml_buf_reserve_additional(ptr, i32)
 declare i32 @lml_buf_push_u8(ptr, i8)
 declare i32 @lml_buf_push_bytes(ptr, ptr, i32)
-declare i32 @lml_buf_push_cstr(ptr, ptr)
-declare i32 @lml_buf_push_u32_dec(ptr, i32)
 declare void @lml_buf64_init(ptr)
 declare void @lml_buf64_free(ptr)
 declare i32 @lml_buf64_push_u8(ptr, i8)
@@ -28,7 +25,6 @@ declare i32 @lml_utf16_to_utf8_buf(ptr, i32, ptr, i32)
 
 ; Win32 kernel32.lib imports
 declare dllimport i32 @GetLastError()
-declare dllimport i32 @GetCurrentProcessId()
 declare dllimport i32 @GetFileAttributesW(ptr)
 declare dllimport i32 @CreateDirectoryW(ptr, ptr)
 declare dllimport i32 @DeleteFileW(ptr)
@@ -197,9 +193,7 @@ done:
   ret ptr %wide
 }
 
-@g_fs_tmp_seq = internal global i32 0, align 4
 
-@s_fs_tmp_pfx = private unnamed_addr constant [6 x i8] c".tmp.\00", align 1
 @s_fs_env_appdata = private unnamed_addr constant [8 x i8] c"APPDATA\00", align 1
 @s_fs_env_userprof = private unnamed_addr constant [12 x i8] c"USERPROFILE\00", align 1
 @s_fs_env_localapp = private unnamed_addr constant [13 x i8] c"LOCALAPPDATA\00", align 1
@@ -644,142 +638,6 @@ fail_read:
   ret i32 0
 }
 
-; API: Replace via a temporary file. Returns 1 on success, 0 on failure; optional OS error is not a byte count.
-define dso_local i32 @lml_fs_write_file_atomic(ptr %path_u8, ptr %data, i32 %len, i32 %mode, ptr captures(address_is_null) %out_err) nounwind {
-entry:
-  %tbuf = alloca %struct.LmlByteBuf, align 8
-  %wn = alloca i32, align 4
-  call void @fs_store_err(ptr %out_err, i32 0)
-  %okp = icmp ne ptr %path_u8, null
-  %okl = icmp sge i32 %len, 0
-  %need_d = icmp sgt i32 %len, 0
-  %bad_d0 = icmp eq ptr %data, null
-  %bad_d = and i1 %need_d, %bad_d0
-  %ok_d = xor i1 %bad_d, true
-  %ok0 = and i1 %okp, %okl
-  %ok = and i1 %ok0, %ok_d
-  br i1 %ok, label %chk_nonempty, label %fail_inval
-chk_nonempty:
-  %p0c = load i8, ptr %path_u8, align 1
-  %has_p = icmp ne i8 %p0c, 0
-  br i1 %has_p, label %prep, label %fail_inval
-fail_inval:
-  call void @fs_store_err(ptr %out_err, i32 87) ; ERROR_INVALID_PARAMETER
-  ret i32 0
-prep:
-  %dw = call ptr @fs_path_wide(ptr %path_u8, i32 -1, ptr %out_err)
-  %dwn = icmp eq ptr %dw, null
-  br i1 %dwn, label %fail_path, label %prep_tmp
-fail_path:
-  ret i32 0
-prep_tmp:
-  %pid = call i32 @GetCurrentProcessId()
-  call void @lml_buf_init(ptr %tbuf)
-  %tbp = getelementptr %struct.LmlByteBuf, ptr %tbuf, i64 0, i32 0
-  br label %open_try
-open_try:
-  %attempt = phi i32 [ 0, %prep_tmp ], [ %att_next, %open_eexist ]
-  call void @lml_buf_clear(ptr %tbuf)
-  %seq = atomicrmw add ptr @g_fs_tmp_seq, i32 1 monotonic, align 4
-  %b1 = call i32 @lml_buf_push_cstr(ptr %tbuf, ptr %path_u8)
-  %b2 = call i32 @lml_buf_push_cstr(ptr %tbuf, ptr @s_fs_tmp_pfx)
-  %b3 = call i32 @lml_buf_push_u32_dec(ptr %tbuf, i32 %pid)
-  %b4 = call i32 @lml_buf_push_u8(ptr %tbuf, i8 46)
-  %b5 = call i32 @lml_buf_push_u32_dec(ptr %tbuf, i32 %seq)
-  %ba = and i32 %b1, %b2
-  %bb = and i32 %b3, %b4
-  %bc = and i32 %ba, %bb
-  %bok = and i32 %bc, %b5
-  %b_ok = icmp ne i32 %bok, 0
-  br i1 %b_ok, label %mk_tw, label %fail_oom_open
-mk_tw:
-  %tmp = load ptr, ptr %tbp, align 8
-  %tw = call ptr @fs_path_wide(ptr %tmp, i32 -1, ptr %out_err)
-  %twn = icmp eq ptr %tw, null
-  br i1 %twn, label %fail_tmp, label %do_create
-fail_oom_open:
-  call void @fs_store_err(ptr %out_err, i32 8)
-  br label %fail_tmp
-fail_tmp:
-  call void @lml_buf_free(ptr %tbuf)
-  call void @lml_free(ptr %dw)
-  ret i32 0
-do_create:
-  ; GENERIC_WRITE(0x40000000), share=0, CREATE_NEW(1),
-  ; FILE_ATTRIBUTE_NORMAL(128)|FILE_FLAG_OPEN_REPARSE_POINT(0x200000) = 2097280
-  %h = call ptr @CreateFileW(ptr %tw, i32 1073741824, i32 0, ptr null, i32 1, i32 2097280, ptr null)
-  %bad = icmp eq ptr %h, inttoptr (i64 -1 to ptr)
-  br i1 %bad, label %open_err, label %wloop
-open_err:
-  %eo = call i32 @GetLastError()
-  call void @lml_free(ptr %tw)
-  %is_ex1 = icmp eq i32 %eo, 80  ; ERROR_FILE_EXISTS
-  %is_ex2 = icmp eq i32 %eo, 183 ; ERROR_ALREADY_EXISTS
-  %is_ex = or i1 %is_ex1, %is_ex2
-  %can_retry = icmp slt i32 %attempt, 63
-  %do_retry = and i1 %is_ex, %can_retry
-  br i1 %do_retry, label %open_eexist, label %fail_open
-open_eexist:
-  %att_next = add i32 %attempt, 1
-  br label %open_try
-fail_open:
-  call void @lml_buf_free(ptr %tbuf)
-  call void @lml_free(ptr %dw)
-  call void @fs_store_err(ptr %out_err, i32 %eo)
-  ret i32 0
-wloop:
-  %off = phi i32 [ 0, %do_create ], [ %off1, %w_adv ]
-  %done = icmp sge i32 %off, %len
-  br i1 %done, label %close_mv, label %do_wr
-do_wr:
-  %rem = sub i32 %len, %off
-  %o64 = zext i32 %off to i64
-  %dp = getelementptr i8, ptr %data, i64 %o64
-  store i32 0, ptr %wn, align 4
-  %wok = call i32 @WriteFile(ptr %h, ptr %dp, i32 %rem, ptr %wn, ptr null)
-  %is_ok = icmp ne i32 %wok, 0
-  br i1 %is_ok, label %w_adv, label %fail_wr
-w_adv:
-  %n = load i32, ptr %wn, align 4
-  %prog = icmp sgt i32 %n, 0
-  %off1 = add i32 %off, %n
-  br i1 %prog, label %wloop, label %fail_w0
-fail_w0:
-  %c_f0 = call i32 @CloseHandle(ptr %h)
-  br label %del_fail
-fail_wr:
-  %ew = call i32 @GetLastError()
-  %c_f = call i32 @CloseHandle(ptr %h)
-  br label %del_fail
-close_mv:
-  %c_ok = call i32 @CloseHandle(ptr %h)
-  %c_good = icmp ne i32 %c_ok, 0
-  br i1 %c_good, label %do_mv, label %fail_close
-fail_close:
-  %ec = call i32 @GetLastError()
-  br label %del_fail
-do_mv:
-  %mv = call i32 @MoveFileExW(ptr %tw, ptr %dw, i32 1)
-  %mok = icmp ne i32 %mv, 0
-  br i1 %mok, label %ret1, label %fail_mv
-fail_mv:
-  %em = call i32 @GetLastError()
-  br label %del_fail
-del_fail:
-  %saved = phi i32 [ 112, %fail_w0 ], [ %ew, %fail_wr ], [ %ec, %fail_close ], [ %em, %fail_mv ]
-  %dlf = call i32 @DeleteFileW(ptr %tw)
-  call void @lml_free(ptr %tw)
-  call void @lml_free(ptr %dw)
-  call void @lml_buf_free(ptr %tbuf)
-  call void @fs_store_err(ptr %out_err, i32 %saved)
-  ret i32 0
-ret1:
-  call void @lml_free(ptr %tw)
-  call void @lml_free(ptr %dw)
-  call void @lml_buf_free(ptr %tbuf)
-  ret i32 1
-}
-
 declare hidden i32 @lml_win_read_value(ptr, ptr, i32)
 
 ; fs callers require the entire value; only absence allows directory fallback.
@@ -1053,6 +911,13 @@ entry:
 ; Whole-file callers need the terminal error, streaming callers need progress.
 define hidden i64 @lml_fs_write_loop(i64 %fd, ptr %buf, i64 %len, i1 %partial, ptr captures(address_is_null) %progress) nounwind {
 entry:
+  %r = call i64 @lml_win_write_loop(i64 %fd, ptr %buf, i64 %len, i1 %partial, ptr %progress, ptr null)
+  ret i64 %r
+}
+
+; File publication also needs the original Win32 code before cleanup.
+define hidden i64 @lml_win_write_loop(i64 %fd, ptr %buf, i64 %len, i1 %partial, ptr captures(address_is_null) %progress, ptr captures(address_is_null) %os_error) nounwind {
+entry:
   %wn = alloca i32, align 4
   %bad_fd = icmp sle i64 %fd, 0
   %bad_buf = icmp eq ptr %buf, null
@@ -1087,6 +952,8 @@ ret_zero_wr:
   br label %failed
 failed:
   %error = phi i64 [ -5, %ret_zero_wr ], [ %ne, %ret_err ]
+  %native = phi i32 [ 112, %ret_zero_wr ], [ %we, %ret_err ]
+  call void @fs_store_err(ptr %os_error, i32 %native)
   %save = icmp ne ptr %progress, null
   br i1 %save, label %record, label %status
 record:

@@ -5,6 +5,8 @@ Cross-platform runtime primitives, memory allocators, growable byte buffer, math
 - **Spec**: `github:lml-pkg/lml-std@main#core`
 - **Platforms**: Windows (`x64`, `arm64`), Linux (`x86_64`, `aarch64`), macOS (`arm64`)
 
+`lml_os_pid()` returns the current process ID as a 32-bit value. IDs can be reused after exit. Use an owned token from `lml/process` when waiting for a child.
+
 ## Platform Backends
 
 - **Windows** (`core_win.ll`, `core_win_x64.ll` / `core_win_arm64.ll`): `ProcessHeap` allocators, `WriteFile` stdout/stderr, `ExitProcess`, `_fltused`, `__chkstk`. Links `kernel32.lib`.

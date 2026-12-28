@@ -415,8 +415,10 @@ test:
   %ew = load i32, ptr %err, align 4
   %open = call i64 @lml_fs_open(ptr %path, i32 0, i32 0)
   %list = call i32 @lml_fs_list_dir(ptr %path, ptr @unexpected_entry, ptr null)
-  ; Now the destination including NUL fits exactly. Only the .tmp suffix
-  ; exceeds the buffer; its error must survive freeing the destination.
+  ; A short leaf makes the destination fit exactly, but its longer staging
+  ; sibling still exceeds the UTF-16 limit before either path is opened.
+  %sep = getelementptr i8, ptr %path, i64 32762
+  store i8 92, ptr %sep, align 1
   %end = getelementptr i8, ptr %path, i64 32767
   store i8 0, ptr %end, align 1
   store i32 0, ptr %err, align 4

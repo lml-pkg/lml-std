@@ -155,3 +155,12 @@ define dso_local void @lml_advise_hugepage(ptr captures(none) %p, i64 %bytes) no
 entry:
   ret void
 }
+
+declare i32 @getpid()
+
+; API: Return the current process ID. Operating systems can reuse IDs after a process exits.
+define dso_local i32 @lml_os_pid() nounwind {
+entry:
+  %p = call i32 @getpid()
+  ret i32 %p
+}

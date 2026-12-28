@@ -13,9 +13,9 @@ declare i32 @lml_fs_close(i64 %fd)
 
 Release a descriptor once. Check the close status, including after successful writes.
 
-- [Implementation](../../fs/fs_linux.ll#L994): linux-aarch64, linux-x86_64
-- [Implementation](../../fs/fs_macos.ll#L869): macos-aarch64
-- [Implementation](../../fs/fs_win.ll#L1146): windows-aarch64, windows-x86_64
+- [Implementation](../../fs/fs_linux.ll#L804): linux-aarch64, linux-x86_64
+- [Implementation](../../fs/fs_macos.ll#L719): macos-aarch64
+- [Implementation](../../fs/fs_win.ll#L1013): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_file_ops.ll#L117)
 
 ## lml_fs_exe_path
@@ -26,9 +26,9 @@ declare i32 @lml_fs_exe_path(ptr %out_u8, i32 %cap)
 
 Copy this program's executable path into cap bytes including NUL. Check for 1 before reading it.
 
-- [Implementation](../../fs/fs_linux.ll#L784): linux-aarch64, linux-x86_64
-- [Implementation](../../fs/fs_macos.ll#L641): macos-aarch64
-- [Implementation](../../fs/fs_win.ll#L911): windows-aarch64, windows-x86_64
+- [Implementation](../../fs/fs_linux.ll#L594): linux-aarch64, linux-x86_64
+- [Implementation](../../fs/fs_macos.ll#L491): macos-aarch64
+- [Implementation](../../fs/fs_win.ll#L769): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_std.ll#L753)
 
 ## lml_fs_exists
@@ -39,9 +39,9 @@ declare i32 @lml_fs_exists(ptr %path_u8)
 
 Return 1 if the UTF-8 path exists, 0 otherwise. Not an atomic precondition for a later open.
 
-- [Implementation](../../fs/fs_linux.ll#L98): linux-aarch64, linux-x86_64
-- [Implementation](../../fs/fs_macos.ll#L80): macos-aarch64
-- [Implementation](../../fs/fs_win.ll#L273): windows-aarch64, windows-x86_64
+- [Implementation](../../fs/fs_linux.ll#L68): linux-aarch64, linux-x86_64
+- [Implementation](../../fs/fs_macos.ll#L72): macos-aarch64
+- [Implementation](../../fs/fs_win.ll#L267): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_std.ll#L760)
 
 ## lml_fs_fstat
@@ -63,9 +63,9 @@ declare i32 @lml_fs_get_cwd(ptr %out_u8, i32 %cap)
 
 Copy the current working directory including NUL. Return the UTF-8 byte length excluding NUL, or 0 on failure.
 
-- [Implementation](../../fs/fs_linux.ll#L756): linux-aarch64, linux-x86_64
-- [Implementation](../../fs/fs_macos.ll#L615): macos-aarch64
-- [Implementation](../../fs/fs_win.ll#L878): windows-aarch64, windows-x86_64
+- [Implementation](../../fs/fs_linux.ll#L566): linux-aarch64, linux-x86_64
+- [Implementation](../../fs/fs_macos.ll#L465): macos-aarch64
+- [Implementation](../../fs/fs_win.ll#L736): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_std.ll#L1376)
 
 ## lml_fs_get_env
@@ -76,9 +76,9 @@ declare i32 @lml_fs_get_env(ptr %name_u8, ptr %out_u8, i32 %cap)
 
 Copy a complete UTF-8 environment value including NUL, even when empty. Return 0 for an empty name, a name containing "=", a missing variable or insufficient space.
 
-- [Implementation](../../fs/fs_linux.ll#L711): linux-aarch64, linux-x86_64
-- [Implementation](../../fs/fs_macos.ll#L578): macos-aarch64
-- [Implementation](../../fs/fs_win.ll#L828): windows-aarch64, windows-x86_64
+- [Implementation](../../fs/fs_linux.ll#L521): linux-aarch64, linux-x86_64
+- [Implementation](../../fs/fs_macos.ll#L428): macos-aarch64
+- [Implementation](../../fs/fs_win.ll#L686): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_linux.ll#L266)
 
 ## lml_fs_is_dir
@@ -89,9 +89,9 @@ declare i32 @lml_fs_is_dir(ptr %path)
 
 Return 1 for a directory and 0 for a missing path or other kind of file.
 
-- [Implementation](../../fs/fs_linux.ll#L142): linux-aarch64, linux-x86_64
-- [Implementation](../../fs/fs_macos.ll#L117): macos-aarch64
-- [Implementation](../../fs/fs_win.ll#L314): windows-aarch64, windows-x86_64
+- [Implementation](../../fs/fs_linux.ll#L112): linux-aarch64, linux-x86_64
+- [Implementation](../../fs/fs_macos.ll#L109): macos-aarch64
+- [Implementation](../../fs/fs_win.ll#L308): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_std.ll#L812)
 
 ## lml_fs_is_file
@@ -102,9 +102,9 @@ declare i32 @lml_fs_is_file(ptr %path)
 
 Return 1 for a file, 0 for directories or inaccessible paths. Use open_regular to obtain a descriptor.
 
-- [Implementation](../../fs/fs_linux.ll#L149): linux-aarch64, linux-x86_64
-- [Implementation](../../fs/fs_macos.ll#L124): macos-aarch64
-- [Implementation](../../fs/fs_win.ll#L321): windows-aarch64, windows-x86_64
+- [Implementation](../../fs/fs_linux.ll#L119): linux-aarch64, linux-x86_64
+- [Implementation](../../fs/fs_macos.ll#L116): macos-aarch64
+- [Implementation](../../fs/fs_win.ll#L315): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_std.ll#L1408)
 
 ## lml_fs_list_dir
@@ -115,9 +115,9 @@ declare i32 @lml_fs_list_dir(ptr %dir_path, ptr %cb, ptr %ctx)
 
 Call cb for entries; nonzero stops successfully. Links are not directories. Negative errors indicate failed enumeration.
 
-- [Implementation](../../fs/fs_linux.ll#L1145): linux-aarch64, linux-x86_64
-- [Implementation](../../fs/fs_macos.ll#L1022): macos-aarch64
-- [Implementation](../../fs/fs_win.ll#L1298): windows-aarch64, windows-x86_64
+- [Implementation](../../fs/fs_linux.ll#L955): linux-aarch64, linux-x86_64
+- [Implementation](../../fs/fs_macos.ll#L872): macos-aarch64
+- [Implementation](../../fs/fs_win.ll#L1165): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_std.ll#L1453)
 
 ## lml_fs_mkdir_p
@@ -128,9 +128,9 @@ declare i32 @lml_fs_mkdir_p(ptr %dir_u8, i32 %mode)
 
 Create missing parent directories and the leaf. Returns 1 on success; mode interpretation depends on the OS.
 
-- [Implementation](../../fs/fs_linux.ll#L156): linux-aarch64, linux-x86_64
-- [Implementation](../../fs/fs_macos.ll#L131): macos-aarch64
-- [Implementation](../../fs/fs_win.ll#L330): windows-aarch64, windows-x86_64
+- [Implementation](../../fs/fs_linux.ll#L126): linux-aarch64, linux-x86_64
+- [Implementation](../../fs/fs_macos.ll#L123): macos-aarch64
+- [Implementation](../../fs/fs_win.ll#L324): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_std.ll#L805)
 
 ## lml_fs_open
@@ -141,9 +141,9 @@ declare i64 @lml_fs_open(ptr %path, i32 %flags, i32 %mode)
 
 Use modes 0=read, 1=truncate, 2=read/write-create, 3=append. On success close the returned descriptor with `lml_fs_close`.
 
-- [Implementation](../../fs/fs_linux.ll#L854): linux-aarch64, linux-x86_64
-- [Implementation](../../fs/fs_macos.ll#L704): macos-aarch64
-- [Implementation](../../fs/fs_win.ll#L937): windows-aarch64, windows-x86_64
+- [Implementation](../../fs/fs_linux.ll#L664): linux-aarch64, linux-x86_64
+- [Implementation](../../fs/fs_macos.ll#L554): macos-aarch64
+- [Implementation](../../fs/fs_win.ll#L795): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_file_ops.ll#L114)
 
 ## lml_fs_open_regular
@@ -154,9 +154,9 @@ declare i64 @lml_fs_open_regular(ptr %path)
 
 Open a regular file for reading. Check failure before use and release the handle with `lml_fs_close`.
 
-- [Implementation](../../fs/fs_linux.ll#L862): linux-aarch64, linux-x86_64
-- [Implementation](../../fs/fs_macos.ll#L712): macos-aarch64
-- [Implementation](../../fs/fs_win.ll#L989): windows-aarch64, windows-x86_64
+- [Implementation](../../fs/fs_linux.ll#L672): linux-aarch64, linux-x86_64
+- [Implementation](../../fs/fs_macos.ll#L562): macos-aarch64
+- [Implementation](../../fs/fs_win.ll#L847): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_file_ops.ll#L118)
 
 ## lml_fs_read
@@ -167,9 +167,9 @@ declare i64 @lml_fs_read(i64 %fd, ptr %buf, i64 %len)
 
 Read up to len bytes; return bytes read, zero at EOF, or a negative error. A short read is not necessarily EOF.
 
-- [Implementation](../../fs/fs_linux.ll#L879): linux-aarch64, linux-x86_64
-- [Implementation](../../fs/fs_macos.ll#L730): macos-aarch64
-- [Implementation](../../fs/fs_win.ll#L1007): windows-aarch64, windows-x86_64
+- [Implementation](../../fs/fs_linux.ll#L689): linux-aarch64, linux-x86_64
+- [Implementation](../../fs/fs_macos.ll#L580): macos-aarch64
+- [Implementation](../../fs/fs_win.ll#L865): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_linux.ll#L70)
 
 ## lml_fs_read_exact
@@ -191,9 +191,9 @@ declare ptr @lml_fs_read_file_alloc(ptr %path, ptr captures(address_is_null) %ou
 
 Read through EOF and NUL-terminate the result. Check null and free successful storage with `lml_free`. Use the length for binary files.
 
-- [Implementation](../../fs/fs_linux.ll#L1015): linux-aarch64, linux-x86_64
-- [Implementation](../../fs/fs_macos.ll#L895): macos-aarch64
-- [Implementation](../../fs/fs_win.ll#L1171): windows-aarch64, windows-x86_64
+- [Implementation](../../fs/fs_linux.ll#L825): linux-aarch64, linux-x86_64
+- [Implementation](../../fs/fs_macos.ll#L745): macos-aarch64
+- [Implementation](../../fs/fs_win.ll#L1038): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_std.ll#L1461)
 
 ## lml_fs_read_file_append_to_buf
@@ -204,9 +204,9 @@ declare i32 @lml_fs_read_file_append_to_buf(ptr %path_u8, ptr %out_buf, i32 %max
 
 Append at most max_bytes to an initialized ByteBuf. Check for 1; on 0 inspect the optional OS error. Clear first to replace.
 
-- [Implementation](../../fs/fs_linux.ll#L314): linux-aarch64, linux-x86_64
-- [Implementation](../../fs/fs_macos.ll#L271): macos-aarch64
-- [Implementation](../../fs/fs_win.ll#L484): windows-aarch64, windows-x86_64
+- [Implementation](../../fs/fs_linux.ll#L284): linux-aarch64, linux-x86_64
+- [Implementation](../../fs/fs_macos.ll#L263): macos-aarch64
+- [Implementation](../../fs/fs_win.ll#L478): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_std.ll#L827)
 
 ## lml_fs_read_regular_append_to_buf
@@ -250,10 +250,10 @@ declare i32 @lml_fs_remove(ptr %path_u8)
 
 Remove the specified UTF-8 path, not a recursive tree. Check for success (1).
 
-- [Implementation](../../fs/fs_linux.ll#L229): linux-aarch64, linux-x86_64
-- [Implementation](../../fs/fs_macos.ll#L202): macos-aarch64
-- [Implementation](../../fs/fs_win.ll#L412): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L72)
+- [Implementation](../../fs/fs_linux.ll#L199): linux-aarch64, linux-x86_64
+- [Implementation](../../fs/fs_macos.ll#L194): macos-aarch64
+- [Implementation](../../fs/fs_win.ll#L406): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_file_ops.ll#L257)
 
 ## lml_fs_rename
 
@@ -263,9 +263,9 @@ declare i32 @lml_fs_rename(ptr %src_u8, ptr %dst_u8)
 
 Rename a UTF-8 path to its destination. Check for 1; cross-device moves can fail.
 
-- [Implementation](../../fs/fs_linux.ll#L255): linux-aarch64, linux-x86_64
-- [Implementation](../../fs/fs_macos.ll#L229): macos-aarch64
-- [Implementation](../../fs/fs_win.ll#L438): windows-aarch64, windows-x86_64
+- [Implementation](../../fs/fs_linux.ll#L225): linux-aarch64, linux-x86_64
+- [Implementation](../../fs/fs_macos.ll#L221): macos-aarch64
+- [Implementation](../../fs/fs_win.ll#L432): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_std.ll#L841)
 
 ## lml_fs_seek
@@ -276,9 +276,9 @@ declare i64 @lml_fs_seek(i64 %fd, i64 %offset, i32 %whence)
 
 Reposition by a signed byte offset relative to whence. Check for a negative result before using the position.
 
-- [Implementation](../../fs/fs_linux.ll#L973): linux-aarch64, linux-x86_64
-- [Implementation](../../fs/fs_macos.ll#L841): macos-aarch64
-- [Implementation](../../fs/fs_win.ll#L1113): windows-aarch64, windows-x86_64
+- [Implementation](../../fs/fs_linux.ll#L783): linux-aarch64, linux-x86_64
+- [Implementation](../../fs/fs_macos.ll#L691): macos-aarch64
+- [Implementation](../../fs/fs_win.ll#L980): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_linux.ll#L69)
 
 ## lml_fs_stat
@@ -300,9 +300,9 @@ declare i32 @lml_fs_user_config_dir(ptr %out_u8, i32 %cap)
 
 Write the user configuration directory to cap UTF-8 bytes including NUL. Returns 1 on success, not a descriptor.
 
-- [Implementation](../../fs/fs_linux.ll#L722): linux-aarch64, linux-x86_64
-- [Implementation](../../fs/fs_macos.ll#L593): macos-aarch64
-- [Implementation](../../fs/fs_win.ll#L860): windows-aarch64, windows-x86_64
+- [Implementation](../../fs/fs_linux.ll#L532): linux-aarch64, linux-x86_64
+- [Implementation](../../fs/fs_macos.ll#L443): macos-aarch64
+- [Implementation](../../fs/fs_win.ll#L718): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_linux.ll#L273)
 
 ## lml_fs_user_runtime_dir
@@ -313,9 +313,9 @@ declare i32 @lml_fs_user_runtime_dir(ptr %out_u8, i32 %cap)
 
 Write the user runtime directory to cap UTF-8 bytes including NUL. Returns 0 if unavailable or too long.
 
-- [Implementation](../../fs/fs_linux.ll#L742): linux-aarch64, linux-x86_64
-- [Implementation](../../fs/fs_macos.ll#L601): macos-aarch64
-- [Implementation](../../fs/fs_win.ll#L867): windows-aarch64, windows-x86_64
+- [Implementation](../../fs/fs_linux.ll#L552): linux-aarch64, linux-x86_64
+- [Implementation](../../fs/fs_macos.ll#L451): macos-aarch64
+- [Implementation](../../fs/fs_win.ll#L725): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_std.ll#L1011)
 
 ## lml_fs_write
@@ -326,9 +326,9 @@ declare i64 @lml_fs_write(i64 %fd, ptr %buf, i64 %len)
 
 Write len bytes; return bytes transferred, possibly partial, or a negative error before progress. Caller retains the descriptor.
 
-- [Implementation](../../fs/fs_linux.ll#L908): linux-aarch64, linux-x86_64
-- [Implementation](../../fs/fs_macos.ll#L769): macos-aarch64
-- [Implementation](../../fs/fs_win.ll#L1047): windows-aarch64, windows-x86_64
+- [Implementation](../../fs/fs_linux.ll#L718): linux-aarch64, linux-x86_64
+- [Implementation](../../fs/fs_macos.ll#L619): macos-aarch64
+- [Implementation](../../fs/fs_win.ll#L905): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_linux.ll#L63)
 
 ## lml_fs_write_all
@@ -350,10 +350,8 @@ declare i32 @lml_fs_write_file_atomic(ptr %path_u8, ptr %data, i32 %len, i32 %mo
 
 Replace via a temporary file. Returns 1 on success, 0 on failure; optional OS error is not a byte count.
 
-- [Implementation](../../fs/fs_linux.ll#L482): linux-aarch64, linux-x86_64
-- [Implementation](../../fs/fs_macos.ll#L434): macos-aarch64
-- [Implementation](../../fs/fs_win.ll#L648): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L821)
+- [Implementation](../../fs/atomic.ll#L13): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_file_ops.ll#L251)
 
 ## lml_fs_write_file_direct_status
 
@@ -363,10 +361,21 @@ declare i32 @lml_fs_write_file_direct_status(ptr %path, ptr %data, i64 %len)
 
 Write without atomic replacement. Zero means the entire write and close succeeded. A negative error may leave a partial file.
 
-- [Implementation](../../fs/fs_linux.ll#L1107): linux-aarch64, linux-x86_64
-- [Implementation](../../fs/fs_macos.ll#L986): macos-aarch64
-- [Implementation](../../fs/fs_win.ll#L1262): windows-aarch64, windows-x86_64
+- [Implementation](../../fs/fs_linux.ll#L917): linux-aarch64, linux-x86_64
+- [Implementation](../../fs/fs_macos.ll#L836): macos-aarch64
+- [Implementation](../../fs/fs_win.ll#L1129): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_std.ll#L1456)
+
+## lml_fs_write_file_exclusive
+
+```llvm
+declare i32 @lml_fs_write_file_exclusive(ptr %path_u8, ptr %data, i32 %len, i32 %mode, ptr captures(address_is_null) %out_err)
+```
+
+Create and write a new file without replacing an existing entry. Return 1 on success, 0 on failure and optionally report the native error. Readers may see a partial file until close.
+
+- [Implementation](../../fs/atomic.ll#L21): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_file_ops.ll#L241)
 
 ## lml_path_basename_into
 
@@ -411,7 +420,7 @@ declare ptr @lml_path_join_alloc(ptr captures(address_is_null) %dir, ptr capture
 Join components respecting drive and rooted paths. Check null and free the independent result with `lml_free`.
 
 - [Implementation](../../fs/path.ll#L226): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L55)
+- [Direct test](../../tests/test_file_ops.ll#L236)
 
 ## lml_path_normalize_separators_inplace
 

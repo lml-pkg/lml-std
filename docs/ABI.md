@@ -33,7 +33,7 @@ Portable `.ll` modules omit hardcoded `target datalayout` and `target triple` he
 | `lml/json` | `windows`, `linux`, `macos` | Streaming RFC 8259 JSON parser & escaper |
 | `lml/cli` | `windows`, `linux`, `macos` | [Argv and option parsing](../cli/README.md), only `lml/core` required |
 | `lml/collections` | `windows`, `linux`, `macos` | [Vectors, lists and string maps](../collections/README.md) |
-| `lml/fs` | `windows`, `linux`, `macos` | Filesystem, atomic write (`.tmp.<pid>.<seq>`, `O_EXCL|O_NOFOLLOW`), streaming FD I/O, env vars, standard dirs |
+| `lml/fs` | `windows`, `linux`, `macos` | Filesystem, exclusive creation and atomic replacement via a short sibling name, streaming FD I/O, env vars, standard dirs |
 | `lml/process` | `windows`, `linux`, `macos` | [Commands](../process/README.md), child waits, bounded capture, timeouts and filters on all targets. Fork workers require Linux. |
 | `lml/thread` | `windows`, `linux`, `macos` | [Threads, wait/wake, monotonic clock, CPU count and parallel loops](../thread/README.md) |
 | `lml/net` | `windows`, `linux`, `macos` | [IPv4 endpoint parsing and TCP](../net/README.md) |

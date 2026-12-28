@@ -18,8 +18,6 @@ declare void @lml_buf_free(ptr)
 declare i32 @lml_buf_reserve_additional(ptr, i32)
 declare i32 @lml_buf_push_u8(ptr, i8)
 declare i32 @lml_buf_push_bytes(ptr, ptr, i32)
-declare i32 @lml_buf_push_cstr(ptr, ptr)
-declare i32 @lml_buf_push_u32_dec(ptr, i32)
 declare void @lml_buf64_init(ptr)
 declare void @lml_buf64_free(ptr)
 declare i32 @lml_buf64_push_u8(ptr, i8)
@@ -37,10 +35,7 @@ declare i64 @lml_linux_syscall3_by_id(i32, i64, i64, i64)
 declare i64 @lml_linux_syscall4_by_id(i32, i64, i64, i64, i64)
 declare i64 @lml_linux_syscall5_by_id(i32, i64, i64, i64, i64, i64)
 
-@g_fs_tmp_seq = internal global i32 0, align 4
 
-@s_fs_tmp_pfx = private unnamed_addr constant [6 x i8] c".tmp.\00", align 1
-@s_fs_proc_self = private unnamed_addr constant [11 x i8] c"/proc/self\00", align 1
 @s_fs_proc_env = private unnamed_addr constant [19 x i8] c"/proc/self/environ\00", align 1
 @s_fs_proc_exe = private unnamed_addr constant [15 x i8] c"/proc/self/exe\00", align 1
 @s_fs_env_xdg_cfg = private unnamed_addr constant [16 x i8] c"XDG_CONFIG_HOME\00", align 1
@@ -62,31 +57,6 @@ do_st:
   store i32 %err, ptr %out_err, align 4
   br label %done
 done:
-  ret void
-}
-
-; Populate buf with decimal PID via readlink("/proc/self"), falling back to "0".
-define internal void @fs_pid_str(ptr %buf, i32 %cap) nounwind {
-entry:
-  %pi = ptrtoint ptr @s_fs_proc_self to i64
-  %bi = ptrtoint ptr %buf to i64
-  %m1 = sub i32 %cap, 1
-  %m64 = zext i32 %m1 to i64
-  ; sys 21 = readlinkat(AT_FDCWD=-100, "/proc/self", buf, cap-1)
-  %n = call i64 @lml_linux_syscall4_by_id(i32 21, i64 -100, i64 %pi, i64 %bi, i64 %m64)
-  %err = icmp ugt i64 %n, -4096
-  %pos = icmp sgt i64 %n, 0
-  %not_err = xor i1 %err, true
-  %ok = and i1 %not_err, %pos
-  br i1 %ok, label %term, label %fallback
-term:
-  %np = getelementptr i8, ptr %buf, i64 %n
-  store i8 0, ptr %np, align 1
-  ret void
-fallback:
-  store i8 48, ptr %buf, align 1
-  %p1 = getelementptr i8, ptr %buf, i64 1
-  store i8 0, ptr %p1, align 1
   ret void
 }
 
@@ -271,7 +241,7 @@ ret0:
 }
 
 ; ============================================================================
-; File I/O (Capped Read + Atomic Write + 64-bit Whole-File & Dir Listing)
+; Capped file reads
 ; ============================================================================
 
 ; Negative: not known to be a regular file. Zero: regular, no size hint.
@@ -476,166 +446,6 @@ fail_read:
   %c4 = call i64 @lml_linux_syscall1_by_id(i32 2, i64 %fdr)
   call void @fs_store_err(ptr %out_err, i32 %er_fin)
   ret i32 0
-}
-
-; API: Replace via a temporary file. Returns 1 on success, 0 on failure; optional OS error is not a byte count.
-define dso_local i32 @lml_fs_write_file_atomic(ptr %path_u8, ptr %data, i32 %len, i32 %mode, ptr captures(address_is_null) %out_err) nounwind {
-entry:
-  %tbuf = alloca %struct.LmlByteBuf, align 8
-  %pid_s = alloca [32 x i8], align 1
-  call void @fs_store_err(ptr %out_err, i32 0)
-  %okp = icmp ne ptr %path_u8, null
-  %okl = icmp sge i32 %len, 0
-  %need_d = icmp sgt i32 %len, 0
-  %bad_d0 = icmp eq ptr %data, null
-  %bad_d = and i1 %need_d, %bad_d0
-  %ok_d = xor i1 %bad_d, true
-  %ok0 = and i1 %okp, %okl
-  %ok = and i1 %ok0, %ok_d
-  br i1 %ok, label %chk_nonempty, label %fail_inval
-chk_nonempty:
-  %p0c = load i8, ptr %path_u8, align 1
-  %has_p = icmp ne i8 %p0c, 0
-  br i1 %has_p, label %prep, label %fail_inval
-fail_inval:
-  call void @fs_store_err(ptr %out_err, i32 22) ; EINVAL
-  ret i32 0
-prep:
-  %has_m = icmp sgt i32 %mode, 0
-  %use_m32 = select i1 %has_m, i32 %mode, i32 420 ; 0644
-  %use_m = zext i32 %use_m32 to i64
-  ; On Linux x86_64: O_DIRECTORY=0200000, O_NOFOLLOW=0400000 (= O_DIRECTORY << 1).
-  ; On Linux aarch64: O_DIRECTORY=040000, O_NOFOLLOW=0100000 (= O_DIRECTORY << 1).
-  %odir32 = call i32 @lml_sys_o_directory()
-  %odir64 = zext i32 %odir32 to i64
-  %onofollow = shl i64 %odir64, 1
-  ; O_WRONLY(1)|O_CREAT(64)|O_EXCL(128)|O_CLOEXEC(524288) = 524481
-  %oflags = or i64 524481, %onofollow
-  call void @fs_pid_str(ptr %pid_s, i32 32)
-  call void @lml_buf_init(ptr %tbuf)
-  %tbp = getelementptr %struct.LmlByteBuf, ptr %tbuf, i64 0, i32 0
-  br label %open_try
-open_try:
-  %attempt = phi i32 [ 0, %prep ], [ %att_next, %open_eexist ]
-  call void @lml_buf_clear(ptr %tbuf)
-  %seq = atomicrmw add ptr @g_fs_tmp_seq, i32 1 monotonic, align 4
-  %b1 = call i32 @lml_buf_push_cstr(ptr %tbuf, ptr %path_u8)
-  %b2 = call i32 @lml_buf_push_cstr(ptr %tbuf, ptr @s_fs_tmp_pfx)
-  %b3 = call i32 @lml_buf_push_cstr(ptr %tbuf, ptr %pid_s)
-  %b4 = call i32 @lml_buf_push_u8(ptr %tbuf, i8 46) ; '.'
-  %b5 = call i32 @lml_buf_push_u32_dec(ptr %tbuf, i32 %seq)
-  %ba = and i32 %b1, %b2
-  %bb = and i32 %b3, %b4
-  %bc = and i32 %ba, %bb
-  %bok = and i32 %bc, %b5
-  %b_ok = icmp ne i32 %bok, 0
-  br i1 %b_ok, label %open_go, label %fail_oom
-fail_oom:
-  call void @lml_buf_free(ptr %tbuf)
-  call void @fs_store_err(ptr %out_err, i32 12) ; ENOMEM
-  ret i32 0
-open_go:
-  %tmp = load ptr, ptr %tbp, align 8
-  %ti = ptrtoint ptr %tmp to i64
-  br label %open_eintr
-open_eintr:
-  %fdr = call i64 @lml_linux_syscall4_by_id(i32 13, i64 -100, i64 %ti, i64 %oflags, i64 %use_m)
-  %is_oin = icmp eq i64 %fdr, -4 ; -EINTR
-  br i1 %is_oin, label %open_eintr, label %open_chk
-open_chk:
-  %bad_fd = icmp ugt i64 %fdr, -4096
-  br i1 %bad_fd, label %open_err, label %wloop
-open_err:
-  %eo64 = sub i64 0, %fdr
-  %eo = trunc i64 %eo64 to i32
-  %is_ex = icmp eq i32 %eo, 17 ; EEXIST
-  %can_retry = icmp slt i32 %attempt, 63
-  %do_retry = and i1 %is_ex, %can_retry
-  br i1 %do_retry, label %open_eexist, label %fail_open
-open_eexist:
-  %att_next = add i32 %attempt, 1
-  br label %open_try
-fail_open:
-  call void @lml_buf_free(ptr %tbuf)
-  call void @fs_store_err(ptr %out_err, i32 %eo)
-  ret i32 0
-wloop:
-  %off = phi i32 [ 0, %open_chk ], [ %off_n, %wstep ]
-  %done = icmp sge i32 %off, %len
-  br i1 %done, label %chk_chmod, label %do_wr
-do_wr:
-  %o64 = zext i32 %off to i64
-  %rem = sub i32 %len, %off
-  %r64 = zext i32 %rem to i64
-  %dp = getelementptr i8, ptr %data, i64 %o64
-  %di = ptrtoint ptr %dp to i64
-  ; sys 1 = write(fd, ptr, rem)
-  %wr = call i64 @lml_linux_syscall3_by_id(i32 1, i64 %fdr, i64 %di, i64 %r64)
-  %w_err = icmp ugt i64 %wr, -4096
-  br i1 %w_err, label %chk_werr, label %chk_wpos
-chk_wpos:
-  %w_pos = icmp sgt i64 %wr, 0
-  br i1 %w_pos, label %adv, label %fail_w0
-adv:
-  %w32 = trunc i64 %wr to i32
-  %off_a = add i32 %off, %w32
-  br label %wstep
-chk_werr:
-  %ew64 = sub i64 0, %wr
-  %ew = trunc i64 %ew64 to i32
-  %is_in = icmp eq i32 %ew, 4 ; EINTR
-  br i1 %is_in, label %w_eintr, label %fail_wr
-w_eintr:
-  br label %wstep
-wstep:
-  %off_n = phi i32 [ %off_a, %adv ], [ %off, %w_eintr ]
-  br label %wloop
-chk_chmod:
-  br i1 %has_m, label %do_chmod, label %close_mv
-do_chmod:
-  ; sys 20 = fchmod(fd, mode)
-  %cm = call i64 @lml_linux_syscall2_by_id(i32 20, i64 %fdr, i64 %use_m)
-  %cm_ok = icmp eq i64 %cm, 0
-  br i1 %cm_ok, label %close_mv, label %fail_chmod
-fail_chmod:
-  %cm_neg = trunc i64 %cm to i32
-  %cm_err = sub i32 0, %cm_neg
-  br label %fail_wr_close
-fail_w0:
-  br label %fail_wr_close
-fail_wr:
-  br label %fail_wr_close
-fail_wr_close:
-  %w_code = phi i32 [ 28, %fail_w0 ], [ %ew, %fail_wr ], [ %cm_err, %fail_chmod ] ; ENOSPC = 28
-  %c_f = call i64 @lml_linux_syscall1_by_id(i32 2, i64 %fdr)
-  br label %unlink_fail
-close_mv:
-  %c_ok = call i64 @lml_linux_syscall1_by_id(i32 2, i64 %fdr)
-  %c_bad = icmp ugt i64 %c_ok, -4096
-  br i1 %c_bad, label %fail_close, label %do_rename
-fail_close:
-  %ec64 = sub i64 0, %c_ok
-  %ec = trunc i64 %ec64 to i32
-  br label %unlink_fail
-do_rename:
-  %pi = ptrtoint ptr %path_u8 to i64
-  ; sys 18 = renameat2(AT_FDCWD, tmp, AT_FDCWD, path, 0)
-  %rn = call i64 @lml_linux_syscall5_by_id(i32 18, i64 -100, i64 %ti, i64 -100, i64 %pi, i64 0)
-  %rok = icmp eq i64 %rn, 0
-  br i1 %rok, label %ret1, label %fail_rn
-fail_rn:
-  %er64 = sub i64 0, %rn
-  %er = trunc i64 %er64 to i32
-  br label %unlink_fail
-unlink_fail:
-  %saved = phi i32 [ %w_code, %fail_wr_close ], [ %ec, %fail_close ], [ %er, %fail_rn ]
-  %ul = call i64 @lml_linux_syscall3_by_id(i32 15, i64 -100, i64 %ti, i64 0)
-  call void @lml_buf_free(ptr %tbuf)
-  call void @fs_store_err(ptr %out_err, i32 %saved)
-  ret i32 0
-ret1:
-  call void @lml_buf_free(ptr %tbuf)
-  ret i32 1
 }
 
 ; ============================================================================
@@ -1358,4 +1168,51 @@ decode:
   store %struct.LmlFileInfo %r3, ptr %info, align 8
   call void @fs_store_err(ptr %os_error, i32 0)
   ret i32 1
+}
+
+; Pin the parent for path operations without requiring directory read access.
+define hidden i64 @lml_fs_parent(ptr %dir) nounwind {
+entry:
+  %odir = call i32 @lml_sys_o_directory()
+  %flags = or i32 %odir, 2621440 ; O_PATH | O_CLOEXEC
+  %fl = zext i32 %flags to i64
+  %path = ptrtoint ptr %dir to i64
+  %fd = call i64 @lml_linux_syscall4_by_id(i32 13, i64 -100, i64 %path, i64 %fl, i64 0)
+  ret i64 %fd
+}
+
+define hidden i64 @lml_fs_create_at(i64 %parent, ptr %name, i32 %mode) nounwind {
+entry:
+  %dir = call i32 @lml_sys_o_directory()
+  %nofollow = shl i32 %dir, 1
+  %flags = or i32 %nofollow, 524481 ; O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC
+  %fl = zext i32 %flags to i64
+  %m = zext i32 %mode to i64
+  %p = ptrtoint ptr %name to i64
+  %fd = call i64 @lml_linux_syscall4_by_id(i32 13, i64 %parent, i64 %p, i64 %fl, i64 %m)
+  ret i64 %fd
+}
+
+define hidden i32 @lml_fs_chmod(i64 %fd, i32 %mode) nounwind {
+entry:
+  %m = zext i32 %mode to i64
+  %rc = call i64 @lml_linux_syscall2_by_id(i32 20, i64 %fd, i64 %m)
+  %status = trunc i64 %rc to i32
+  ret i32 %status
+}
+
+define hidden i32 @lml_fs_replace_at(i64 %parent, ptr %name, ptr %dest) nounwind {
+entry:
+  %src = ptrtoint ptr %name to i64
+  %dst = ptrtoint ptr %dest to i64
+  %r = call i64 @lml_linux_syscall5_by_id(i32 18, i64 %parent, i64 %src, i64 %parent, i64 %dst, i64 0)
+  %rc = trunc i64 %r to i32
+  ret i32 %rc
+}
+
+define hidden void @lml_fs_unlink_at(i64 %parent, ptr %name) nounwind {
+entry:
+  %path = ptrtoint ptr %name to i64
+  %r = call i64 @lml_linux_syscall3_by_id(i32 15, i64 %parent, i64 %path, i64 0)
+  ret void
 }

@@ -9,14 +9,9 @@
 declare ptr @lml_alloc(i64)
 declare ptr @lml_alloc_zero(i64)
 declare void @lml_free(ptr)
-declare void @lml_buf_init(ptr)
-declare void @lml_buf_clear(ptr)
-declare void @lml_buf_free(ptr)
 declare i32 @lml_buf_reserve_additional(ptr, i32)
 declare i32 @lml_buf_push_u8(ptr, i8)
 declare i32 @lml_buf_push_bytes(ptr, ptr, i32)
-declare i32 @lml_buf_push_cstr(ptr, ptr)
-declare i32 @lml_buf_push_u32_dec(ptr, i32)
 declare void @lml_buf64_init(ptr)
 declare void @lml_buf64_free(ptr)
 declare i32 @lml_buf64_push_u8(ptr, i8)
@@ -32,7 +27,6 @@ declare ptr @lml_macos_readdir(ptr)
 declare ptr @__error()
 declare hidden i32 @lml_env_key_len(ptr captures(address_is_null)) nounwind memory(argmem: read)
 declare ptr @getenv(ptr)
-declare i32 @getpid()
 declare i32 @access(ptr, i32)
 declare i32 @open(ptr, i32, ...)
 declare i64 @read(i32, ptr, i64)
@@ -50,9 +44,7 @@ declare i32 @rmdir(ptr)
 declare i32 @rename(ptr, ptr)
 declare i32 @_NSGetExecutablePath(ptr, ptr)
 
-@g_fs_tmp_seq = internal global i32 0, align 4
 
-@s_fs_tmp_pfx = private unnamed_addr constant [6 x i8] c".tmp.\00", align 1
 @s_fs_env_home = private unnamed_addr constant [5 x i8] c"HOME\00", align 1
 @s_fs_env_tmpdir = private unnamed_addr constant [7 x i8] c"TMPDIR\00", align 1
 @s_fs_app_sup = private unnamed_addr constant [29 x i8] c"/Library/Application Support\00", align 1
@@ -428,148 +420,6 @@ fail_read:
   %c4 = call i32 @close(i32 %fd)
   call void @fs_store_err(ptr %out_err, i32 %er_fin)
   ret i32 0
-}
-
-; API: Replace via a temporary file. Returns 1 on success, 0 on failure; optional OS error is not a byte count.
-define dso_local i32 @lml_fs_write_file_atomic(ptr %path_u8, ptr %data, i32 %len, i32 %mode, ptr captures(address_is_null) %out_err) nounwind {
-entry:
-  %tbuf = alloca %struct.LmlByteBuf, align 8
-  call void @fs_store_err(ptr %out_err, i32 0)
-  %okp = icmp ne ptr %path_u8, null
-  %okl = icmp sge i32 %len, 0
-  %need_d = icmp sgt i32 %len, 0
-  %bad_d0 = icmp eq ptr %data, null
-  %bad_d = and i1 %need_d, %bad_d0
-  %ok_d = xor i1 %bad_d, true
-  %ok0 = and i1 %okp, %okl
-  %ok = and i1 %ok0, %ok_d
-  br i1 %ok, label %chk_nonempty, label %fail_inval
-chk_nonempty:
-  %p0c = load i8, ptr %path_u8, align 1
-  %has_p = icmp ne i8 %p0c, 0
-  br i1 %has_p, label %prep, label %fail_inval
-fail_inval:
-  call void @fs_store_err(ptr %out_err, i32 22)
-  ret i32 0
-prep:
-  %has_m = icmp sgt i32 %mode, 0
-  %use_m32 = select i1 %has_m, i32 %mode, i32 420
-  %use_m16 = trunc i32 %use_m32 to i16
-  %pid = call i32 @getpid()
-  call void @lml_buf_init(ptr %tbuf)
-  %tbp = getelementptr %struct.LmlByteBuf, ptr %tbuf, i64 0, i32 0
-  br label %open_try
-open_try:
-  %attempt = phi i32 [ 0, %prep ], [ %att_next, %open_eexist ]
-  call void @lml_buf_clear(ptr %tbuf)
-  %seq = atomicrmw add ptr @g_fs_tmp_seq, i32 1 monotonic, align 4
-  %b1 = call i32 @lml_buf_push_cstr(ptr %tbuf, ptr %path_u8)
-  %b2 = call i32 @lml_buf_push_cstr(ptr %tbuf, ptr @s_fs_tmp_pfx)
-  %b3 = call i32 @lml_buf_push_u32_dec(ptr %tbuf, i32 %pid)
-  %b4 = call i32 @lml_buf_push_u8(ptr %tbuf, i8 46)
-  %b5 = call i32 @lml_buf_push_u32_dec(ptr %tbuf, i32 %seq)
-  %ba = and i32 %b1, %b2
-  %bb = and i32 %b3, %b4
-  %bc = and i32 %ba, %bb
-  %bok = and i32 %bc, %b5
-  %b_ok = icmp ne i32 %bok, 0
-  br i1 %b_ok, label %open_go, label %fail_oom
-fail_oom:
-  call void @lml_buf_free(ptr %tbuf)
-  call void @fs_store_err(ptr %out_err, i32 12) ; ENOMEM
-  ret i32 0
-open_go:
-  %tmp = load ptr, ptr %tbp, align 8
-  br label %open_eintr
-open_eintr:
-  ; Darwin: O_WRONLY(1)|O_NOFOLLOW(256)|O_CREAT(512)|O_EXCL(2048)|O_CLOEXEC(16777216) = 16780033
-  %fd = call i32 (ptr, i32, ...) @open(ptr %tmp, i32 16780033, i32 %use_m32)
-  %bad = icmp slt i32 %fd, 0
-  br i1 %bad, label %open_err, label %wloop
-open_err:
-  %eo = call i32 @fs_errno()
-  %is_in = icmp eq i32 %eo, 4 ; EINTR
-  br i1 %is_in, label %open_eintr, label %open_chk_ex
-open_chk_ex:
-  %is_ex = icmp eq i32 %eo, 17 ; EEXIST
-  %can_retry = icmp slt i32 %attempt, 63
-  %do_retry = and i1 %is_ex, %can_retry
-  br i1 %do_retry, label %open_eexist, label %fail_open
-open_eexist:
-  %att_next = add i32 %attempt, 1
-  br label %open_try
-fail_open:
-  call void @lml_buf_free(ptr %tbuf)
-  call void @fs_store_err(ptr %out_err, i32 %eo)
-  ret i32 0
-wloop:
-  %off = phi i32 [ 0, %open_eintr ], [ %off_n, %wstep ]
-  %done = icmp sge i32 %off, %len
-  br i1 %done, label %chk_chmod, label %do_wr
-do_wr:
-  %o64 = zext i32 %off to i64
-  %rem = sub i32 %len, %off
-  %r64 = zext i32 %rem to i64
-  %dp = getelementptr i8, ptr %data, i64 %o64
-  %wr = call i64 @write(i32 %fd, ptr %dp, i64 %r64)
-  %pos = icmp sgt i64 %wr, 0
-  br i1 %pos, label %adv, label %chk_werr
-adv:
-  %w32 = trunc i64 %wr to i32
-  %off_a = add i32 %off, %w32
-  br label %wstep
-chk_werr:
-  %neg = icmp slt i64 %wr, 0
-  br i1 %neg, label %chk_intr, label %fail_w0
-chk_intr:
-  %ew = call i32 @fs_errno()
-  %is_win = icmp eq i32 %ew, 4
-  br i1 %is_win, label %w_eintr, label %fail_wr
-w_eintr:
-  br label %wstep
-wstep:
-  %off_n = phi i32 [ %off_a, %adv ], [ %off, %w_eintr ]
-  br label %wloop
-chk_chmod:
-  br i1 %has_m, label %do_chmod, label %close_mv
-do_chmod:
-  %cm = call i32 @fchmod(i32 %fd, i16 zeroext %use_m16)
-  %cm_ok = icmp eq i32 %cm, 0
-  br i1 %cm_ok, label %close_mv, label %fail_chmod
-fail_chmod:
-  %cm_err = call i32 @fs_errno()
-  br label %fail_wr_close
-fail_w0:
-  br label %fail_wr_close
-fail_wr:
-  br label %fail_wr_close
-fail_wr_close:
-  %w_code = phi i32 [ 28, %fail_w0 ], [ %ew, %fail_wr ], [ %cm_err, %fail_chmod ]
-  %c_f = call i32 @close(i32 %fd)
-  br label %unlink_fail
-close_mv:
-  %c_ok = call i32 @close(i32 %fd)
-  %c_bad = icmp ne i32 %c_ok, 0
-  br i1 %c_bad, label %fail_close, label %do_rename
-fail_close:
-  %ec = call i32 @fs_errno()
-  br label %unlink_fail
-do_rename:
-  %rn = call i32 @rename(ptr %tmp, ptr %path_u8)
-  %rok = icmp eq i32 %rn, 0
-  br i1 %rok, label %ret1, label %fail_rn
-fail_rn:
-  %er = call i32 @fs_errno()
-  br label %unlink_fail
-unlink_fail:
-  %saved = phi i32 [ %w_code, %fail_wr_close ], [ %ec, %fail_close ], [ %er, %fail_rn ]
-  %ul = call i32 @unlink(ptr %tmp)
-  call void @lml_buf_free(ptr %tbuf)
-  call void @fs_store_err(ptr %out_err, i32 %saved)
-  ret i32 0
-ret1:
-  call void @lml_buf_free(ptr %tbuf)
-  ret i32 1
 }
 
 declare hidden i32 @lml_fs_copy_env(ptr captures(address_is_null), i32, ptr captures(address_is_null), ptr captures(address_is_null), i1) nounwind memory(argmem: readwrite)
@@ -1175,4 +1025,72 @@ decode:
   store %struct.LmlFileInfo %r3, ptr %info, align 8
   call void @fs_store_err(ptr %os_error, i32 0)
   ret i32 1
+}
+
+declare i32 @openat(i32, ptr, i32, ...)
+declare i32 @renameat(i32, ptr, i32, ptr)
+declare i32 @unlinkat(i32, ptr, i32)
+
+define internal i32 @fs_native_status(i32 %rc) nounwind {
+entry:
+  %ok = icmp sge i32 %rc, 0
+  br i1 %ok, label %success, label %failure
+failure:
+  %err = call i32 @fs_errno()
+  %neg = sub i32 0, %err
+  ret i32 %neg
+success:
+  ret i32 %rc
+}
+
+define hidden i64 @lml_fs_parent(ptr %dir) nounwind {
+entry:
+  ; O_DIRECTORY | O_CLOEXEC. Try search-only access for write-only folders.
+  %fd = call i32 (ptr, i32, ...) @open(ptr %dir, i32 17825792)
+  %first = call i32 @fs_native_status(i32 %fd)
+  %denied = icmp eq i32 %first, -13
+  br i1 %denied, label %search, label %done
+search:
+  %alt = call i32 (ptr, i32, ...) @open(ptr %dir, i32 1091567616)
+  %valid = icmp sge i32 %alt, 0
+  %result = select i1 %valid, i32 %alt, i32 %first
+  br label %done
+done:
+  %status = phi i32 [ %first, %entry ], [ %result, %search ]
+  %wide = sext i32 %status to i64
+  ret i64 %wide
+}
+
+define hidden i64 @lml_fs_create_at(i64 %parent, ptr %name, i32 %mode) nounwind {
+entry:
+  %dfd = trunc i64 %parent to i32
+  ; O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC
+  %fd = call i32 (i32, ptr, i32, ...) @openat(i32 %dfd, ptr %name, i32 16780033, i32 %mode)
+  %rc = call i32 @fs_native_status(i32 %fd)
+  %r = sext i32 %rc to i64
+  ret i64 %r
+}
+
+define hidden i32 @lml_fs_chmod(i64 %fd, i32 %mode) nounwind {
+entry:
+  %f = trunc i64 %fd to i32
+  %m = trunc i32 %mode to i16
+  %r = call i32 @fchmod(i32 %f, i16 zeroext %m)
+  %rc = call i32 @fs_native_status(i32 %r)
+  ret i32 %rc
+}
+
+define hidden i32 @lml_fs_replace_at(i64 %parent, ptr %name, ptr %dest) nounwind {
+entry:
+  %dfd = trunc i64 %parent to i32
+  %r = call i32 @renameat(i32 %dfd, ptr %name, i32 %dfd, ptr %dest)
+  %rc = call i32 @fs_native_status(i32 %r)
+  ret i32 %rc
+}
+
+define hidden void @lml_fs_unlink_at(i64 %parent, ptr %name) nounwind {
+entry:
+  %dir = trunc i64 %parent to i32
+  %rc = call i32 @unlinkat(i32 %dir, ptr %name, i32 0)
+  ret void
 }

@@ -839,6 +839,20 @@ Borrow the startup environment vector. Do not free entries or assume later envir
 - [Implementation](../../core/core_macos.ll#L42): macos-aarch64
 - [Direct test](../../tests/test_linux.ll#L226)
 
+## lml_os_pid
+
+```llvm
+declare i32 @lml_os_pid()
+```
+
+Return the current process ID. Operating systems can reuse IDs after a process exits.
+
+- [Implementation](../../core/core_linux_arm64.ll#L160): linux-aarch64
+- [Implementation](../../core/core_linux_x64.ll#L160): linux-x86_64
+- [Implementation](../../core/core_macos.ll#L162): macos-aarch64
+- [Implementation](../../core/core_win.ll#L340): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_file_ops.ll#L226)
+
 ## lml_pack_win32_point
 
 ```llvm

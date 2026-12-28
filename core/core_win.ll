@@ -333,3 +333,12 @@ fallback:
   %num = select i1 %positive, i32 %active, i32 1
   ret i32 %num
 }
+
+declare dllimport i32 @GetCurrentProcessId()
+
+; API: Return the current process ID. Operating systems can reuse IDs after a process exits.
+define dso_local i32 @lml_os_pid() nounwind {
+entry:
+  %p = call i32 @GetCurrentProcessId()
+  ret i32 %p
+}

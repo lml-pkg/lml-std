@@ -49,7 +49,7 @@ Use NUL-terminated UTF-8 paths. See [filesystem limits and status codes](../fs/R
 | `lml_path_resolve_lexical` | Write an absolute path into the supplied buffer. This does not follow symlinks or establish that the file exists. |
 | `lml_path_normalize_separators_inplace` | Supply writable storage. Separator rules are platform-specific. |
 | `lml_fs_read_file_append_to_buf` | Appends bytes to the existing buffer. Clear it first if replacing the contents. |
-| `lml_fs_write_file_direct_status` | Writes without atomic replacement. **0** means the whole write and close succeeded. The separate `lml_fs_write_file_atomic` returns **1** on success. |
+| `lml_fs_write_file_direct_status` | Writes without atomic replacement. **0** means the whole write and close succeeded. `lml_fs_write_file_atomic` and `lml_fs_write_file_exclusive` return **1** on success. |
 
 ## JSON and compression
 

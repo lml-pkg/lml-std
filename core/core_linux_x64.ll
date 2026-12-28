@@ -155,3 +155,12 @@ do_sys:
 enosys:
   ret i64 -38
 }
+
+; API: Return the current process ID. Operating systems can reuse IDs after a process exits.
+define dso_local i32 @lml_os_pid() nounwind {
+entry:
+  ; __NR_getpid = 39 on x86_64
+  %r = call i64 asm sideeffect "syscall", "={rax},{rax},~{rcx},~{r11},~{memory}"(i64 39)
+  %p = trunc i64 %r to i32
+  ret i32 %p
+}

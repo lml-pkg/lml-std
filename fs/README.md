@@ -9,12 +9,19 @@ Cross-platform zero-CRT / zero-libc filesystem, atomic file I/O, environment var
 
 ## Key APIs
 
-All paths are NUL-terminated UTF-8 strings. Metadata, environment, and standard path queries return `1` on success and `0` on failure. The bounded reader and atomic writer also accept an optional `ptr %out_err` for the OS error code (`GetLastError()` on Windows, `errno` on Linux/macOS).
+All paths are NUL-terminated UTF-8 strings. Boolean file tests, environment and standard path queries return `1` on success and `0` on failure. The bounded reader and both file writers below accept an optional `ptr %out_err` for the OS error code (`GetLastError()` on Windows, `errno` on Linux/macOS).
 
 - **Metadata & directories**: `@lml_fs_exists`, `@lml_fs_is_file`, `@lml_fs_is_dir`, `@lml_fs_mkdir_p`, `@lml_fs_remove`, `@lml_fs_rename`
-- **File I/O**: `@lml_fs_read_file_append_to_buf` (with max-byte cap), `@lml_fs_write_file_atomic` (temp file + mode + atomic replace, preserving failure error code)
+- **File I/O**: `@lml_fs_read_file_append_to_buf` (with max-byte cap), `@lml_fs_write_file_atomic` (replace), `@lml_fs_write_file_exclusive` (create only)
 - **Streaming File Descriptors**: `@lml_fs_open(ptr %path, i32 %flags, i32 %mode) -> i64` (`0`=read, `1`=write/trunc, `2`=rdwr/creat, `3`=append; `O_CLOEXEC`/non-inheritable), `@lml_fs_read`, `@lml_fs_write`, `@lml_fs_seek`, `@lml_fs_close`
 - **Environment & standard paths**: `@lml_fs_get_env`, `@lml_fs_user_config_dir`, `@lml_fs_user_runtime_dir`, `@lml_fs_exe_path`
+
+## File creation and replacement
+
+Both writers accept `(path, data, len, mode, out_err)`. The parent directory must exist. A zero length allows null data. Return 1 means the write and close completed. On failure they return 0 and report the native error before cleanup. A supplied error output receives zero on success. On POSIX a positive mode sets explicit permissions. Otherwise the file is created with 0644 subject to the process umask. Windows ignores mode.
+
+- `lml_fs_write_file_atomic` writes to a short, exclusively created sibling and replaces the destination only after a successful close. A full-length destination component needs no room for a suffix. POSIX uses one parent descriptor throughout. This operation does not request a durability flush.
+- `lml_fs_write_file_exclusive` fails if an entry already exists. A new file is visible during writing. If the write or close fails the library attempts to remove the file it created.
 
 ## Buffer and path behavior
 
