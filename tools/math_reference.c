@@ -410,6 +410,48 @@ static void packed64(unsigned per) {
          (unsigned long long)worst[0], (unsigned long long)worst[1]);
 }
 
+// Use a single exact operation in MPFR. Even DBL_MAX squared plus
+// DBL_TRUE_MIN and the reverse scale gap fit in 3328 bits.
+static void fused(unsigned per) {
+  mpfr_t x, y, z, value;
+  mpfr_inits2(3328, x, y, z, value, (mpfr_ptr)0);
+  unsigned count = 2048 * per;
+  for (int width = 32; width <= 64; width += 32) {
+    for (unsigned i = 0; i < count; ++i) {
+      double args[3];
+      for (unsigned k = 0; k < 3; ++k) {
+        if (width == 32) {
+          args[k] = fp(word());
+        } else {
+          uint64_t raw = word();
+          raw = (raw << 32) | word();
+          memcpy(&args[k], &raw, sizeof raw);
+        }
+      }
+      // Force near cancellation for a third of the cases and exercise
+      // low-bit rounding decisions with a tiny addend in another third.
+      if (i % 3 == 1)
+        args[2] = width == 32 ? -(float)(args[0] * args[1]) : -args[0] * args[1];
+      if (i % 3 == 2)
+        args[2] = copysign(width == 32 ? FLT_TRUE_MIN : DBL_TRUE_MIN, args[2]);
+      mpfr_set_d(x, args[0], MPFR_RNDN);
+      mpfr_set_d(y, args[1], MPFR_RNDN);
+      mpfr_set_d(z, args[2], MPFR_RNDN);
+      int rounded = mpfr_fma(value, x, y, z, MPFR_RNDN);
+      double want = width == 32 ? mpfr_get_flt(value, MPFR_RNDN)
+                                : mpfr_get_d(value, MPFR_RNDN);
+      double got = width == 32 ? fmaf(args[0], args[1], args[2])
+                               : fma(args[0], args[1], args[2]);
+      if ((rounded || (isnan(want) ? !isnan(got) : bits64(want) != bits64(got)))
+          && failures++ < 8)
+        fprintf(stderr, "fma%d(%a,%a,%a): %a expected %a\n",
+                width, args[0], args[1], args[2], got, want);
+    }
+    printf("fma%d: %u MPFR cases\n", width, count);
+  }
+  mpfr_clears(x, y, z, value, (mpfr_ptr)0);
+}
+
 int main(int argc, char **argv) {
   if (argc > 2 || (argc == 2 && strcmp(argv[1], "--deep"))) {
     fputs("usage: check-math.sh [--deep]\n", stderr);
@@ -453,6 +495,7 @@ int main(int argc, char **argv) {
          lane_diff[4]);
   interpolation();
   packed64(per);
+  fused(per);
   mpfr_clears(a, b, r, (mpfr_ptr)0);
   mpfr_free_cache();
   printf("violations: %u\n", failures);

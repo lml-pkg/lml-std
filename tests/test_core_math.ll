@@ -163,6 +163,7 @@ declare void @lml_wstr_trim_inplace(ptr)
 
 define dso_local void @test_core_math() nounwind {
 entry:
+  call void @test_compiler_math()
   %pcg = call i1 @check_pcg()
   %rc_pcg = zext i1 %pcg to i32
   call void @lml_test_record(ptr @label_pcg, i32 %rc_pcg)
@@ -1183,5 +1184,91 @@ entry:
   %narrow1 = and i1 %narrow0, %rounded_ok
   %narrow_rc = zext i1 %narrow1 to i32
   call void @lml_test_record(ptr @lerp_narrow, i32 %narrow_rc)
+  ret void
+}
+
+; Call the target-independent compiler helpers even on hosts with a native FMA.
+@fused64 = private unnamed_addr constant [22 x i8] c"math/fused_rounding64\00"
+@fused32 = private unnamed_addr constant [22 x i8] c"math/fused_rounding32\00"
+@integral = private unnamed_addr constant [23 x i8] c"math/integral_rounding\00"
+
+declare double @fma(double, double, double) nobuiltin nounwind
+declare float @fmaf(float, float, float) nobuiltin nounwind
+declare double @roundeven(double) nobuiltin nounwind
+declare float @roundevenf(float) nobuiltin nounwind
+declare double @trunc(double) nobuiltin nounwind
+declare float @truncf(float) nobuiltin nounwind
+declare double @floor(double) nobuiltin nounwind
+declare float @floorf(float) nobuiltin nounwind
+declare double @ceil(double) nobuiltin nounwind
+declare float @ceilf(float) nobuiltin nounwind
+
+define internal void @test_compiler_math() nounwind {
+entry:
+  ; (1+u)(1-u)-1, cancellation after product overflow, and a midpoint
+  ; moved one smallest subnormal toward the lower result.
+  %a = call double @fma(double f0x3FF0000000000001, double f0x3FEFFFFFFFFFFFFE, double -1.0) nobuiltin
+  %b = call double @fma(double f0x7FEFFFFFFFFFFFFF, double 2.0, double f0xFFEFFFFFFFFFFFFF) nobuiltin
+  %c = call double @fma(double 1.5, double f0x3FF0000000000001, double f0x8000000000000001) nobuiltin
+  %d = call double @fma(double f0x0000000000000001, double 0.5, double f0x8000000000000001) nobuiltin
+  %e = call double @fma(double f0x7FEFFFFFFFFFFFFF, double 2.0, double -inf) nobuiltin
+  %a_ok = fcmp oeq double %a, f0xB970000000000000
+  %b_ok = fcmp oeq double %b, f0x7FEFFFFFFFFFFFFF
+  %c_ok = fcmp oeq double %c, f0x3FF8000000000001
+  %sign = bitcast double %d to i64
+  %d_ok = icmp eq i64 %sign, -9223372036854775808
+  %e_ok = fcmp oeq double %e, -inf
+  %ab = and i1 %a_ok, %b_ok
+  %cd = and i1 %c_ok, %d_ok
+  %abcd = and i1 %ab, %cd
+  %all = and i1 %abcd, %e_ok
+  %result = zext i1 %all to i32
+  call void @lml_test_record(ptr @fused64, i32 %result)
+
+  %af = call float @fmaf(float f0x3F800001, float f0x3F7FFFFE, float -1.0) nobuiltin
+  %bf = call float @fmaf(float f0x7F7FFFFF, float 2.0, float f0xFF7FFFFF) nobuiltin
+  %cf = call float @fmaf(float 1.5, float f0x3F800001, float f0x80000001) nobuiltin
+  %df = call float @fmaf(float f0x00000001, float 0.5, float f0x80000001) nobuiltin
+  %ef = call float @fmaf(float +inf, float 0.0, float 1.0) nobuiltin
+  %af_ok = fcmp oeq float %af, f0xA8800000
+  %bf_ok = fcmp oeq float %bf, f0x7F7FFFFF
+  %cf_ok = fcmp oeq float %cf, f0x3FC00001
+  %signf = bitcast float %df to i32
+  %df_ok = icmp eq i32 %signf, -2147483648
+  %ef_ok = fcmp uno float %ef, %ef
+  %abf = and i1 %af_ok, %bf_ok
+  %cdf = and i1 %cf_ok, %df_ok
+  %abcdf = and i1 %abf, %cdf
+  %allf = and i1 %abcdf, %ef_ok
+  %resultf = zext i1 %allf to i32
+  call void @lml_test_record(ptr @fused32, i32 %resultf)
+
+  %up = call double @roundeven(double 3.5) nobuiltin
+  %down = call float @roundevenf(float 2.5) nobuiltin
+  %lz = call double @trunc(double -0.5) nobuiltin
+  %hz = call float @ceilf(float f0x80000001) nobuiltin
+  %lo = call double @floor(double f0x8000000000000001) nobuiltin
+  %lof = call float @floorf(float -1.25) nobuiltin
+  %hi = call double @ceil(double 1.25) nobuiltin
+  %chop = call float @truncf(float -2.75) nobuiltin
+  %u_ok = fcmp oeq double %up, 4.0
+  %v_ok = fcmp oeq float %down, 2.0
+  %lzb = bitcast double %lz to i64
+  %hzb = bitcast float %hz to i32
+  %lz_ok = icmp eq i64 %lzb, -9223372036854775808
+  %hz_ok = icmp eq i32 %hzb, -2147483648
+  %lo_ok = fcmp oeq double %lo, -1.0
+  %lof_ok = fcmp oeq float %lof, -2.0
+  %hi_ok = fcmp oeq double %hi, 2.0
+  %chop_ok = fcmp oeq float %chop, -2.0
+  %ties = and i1 %u_ok, %v_ok
+  %zeros = and i1 %lz_ok, %hz_ok
+  %floors = and i1 %lo_ok, %lof_ok
+  %others = and i1 %hi_ok, %chop_ok
+  %x = and i1 %ties, %zeros
+  %y = and i1 %floors, %others
+  %pass = and i1 %x, %y
+  %rc = zext i1 %pass to i32
+  call void @lml_test_record(ptr @integral, i32 %rc)
   ret void
 }

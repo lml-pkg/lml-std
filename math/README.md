@@ -6,6 +6,10 @@ Cross-platform zero-CRT / zero-libc IEEE-754 math library in pure LLVM IR.
 - **Platforms**: Windows (`x64`, `arm64`), Linux (`x86_64`, `aarch64`), macOS (`arm64`)
 - **Dependencies**: none (pure portable IR; avoids `@llvm.sin`/`cos`/`exp`/`log`/`pow`/`floor`/`ceil` calls that lower to libc/libm)
 
+## Compiler runtime
+
+LLVM 23 can lower a fused multiply-add or an integral rounding intrinsic to a function call on a baseline CPU. The package includes hidden, zero-CRT definitions for `fma`, `floor`, `ceil`, `trunc`, `roundeven` and their `float` variants in `compiler_rt.ll`. Use LLVM intrinsics at the call site so targets with native instructions can still use them. The helpers use the default IEEE rounding mode and do not maintain floating-point exception flags or NaN payloads. The fused operation retains the full product and rounds once to the requested precision, including subnormal results.
+
 ## Key APIs
 
 - **Double precision (`libm_f64.ll`)**: `@lml_trunc`, `@lml_floor`, `@lml_ceil`, `@lml_rint`, `@lml_ldexp`, `@lml_exp`, `@lml_exp2`, `@lml_expm1`, `@lml_log`, `@lml_log2`, `@lml_log1p`, `@lml_sincos`, `@lml_sin`, `@lml_cos`, `@lml_tan`, `@lml_atan`, `@lml_atan2`, `@lml_asin`, `@lml_acos`, `@lml_sinh`, `@lml_cosh`, `@lml_tanh`, `@lml_fmod`, `@lml_hypot`, `@lml_pow`, `@lml_cbrt`, `@lml_erf`
