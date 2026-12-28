@@ -199,67 +199,8 @@ declare i64 @ERR_peek_error()
 ; ULP comparison helpers (exact IEEE-754 ordered integer distance)
 ; ============================================================================
 
-define internal i1 @ulp64_le(double %got, i64 %exp_bits, i64 %max_ulp) nounwind memory(none) {
-entry:
-  %bits = bitcast double %got to i64
-  %g = and i64 %bits, 9223372036854775807
-  %e = and i64 %exp_bits, 9223372036854775807
-  %gnan = icmp ugt i64 %g, 9218868437227405312
-  %enan = icmp ugt i64 %e, 9218868437227405312
-  %both_nan = and i1 %gnan, %enan
-  %equal = icmp eq i64 %bits, %exp_bits
-  %exact = or i1 %equal, %both_nan
-  ; Only nonzero finite values of the same sign admit a ULP tolerance.
-  %gm = sub i64 %g, 1
-  %em = sub i64 %e, 1
-  %gf = icmp ult i64 %gm, 9218868437227405311
-  %ef = icmp ult i64 %em, 9218868437227405311
-  %finite = and i1 %gf, %ef
-  %xor = xor i64 %bits, %exp_bits
-  %same_sign = icmp sge i64 %xor, 0
-  %compare = and i1 %finite, %same_sign
-  br i1 %compare, label %distance, label %special
-special:
-  ret i1 %exact
-distance:
-  %ge = icmp uge i64 %g, %e
-  %a = sub i64 %g, %e
-  %b = sub i64 %e, %g
-  %diff = select i1 %ge, i64 %a, i64 %b
-  %ok = icmp ule i64 %diff, %max_ulp
-  ret i1 %ok
-}
-
-define internal i1 @ulp32_le(float %got, i32 %exp_bits, i32 %max_ulp) nounwind memory(none) {
-entry:
-  %bits = bitcast float %got to i32
-  %g = and i32 %bits, 2147483647
-  %e = and i32 %exp_bits, 2147483647
-  %gnan = icmp ugt i32 %g, 2139095040
-  %enan = icmp ugt i32 %e, 2139095040
-  %both_nan = and i1 %gnan, %enan
-  %equal = icmp eq i32 %bits, %exp_bits
-  %exact = or i1 %equal, %both_nan
-  ; Only nonzero finite values of the same sign admit a ULP tolerance.
-  %gm = sub i32 %g, 1
-  %em = sub i32 %e, 1
-  %gf = icmp ult i32 %gm, 2139095039
-  %ef = icmp ult i32 %em, 2139095039
-  %finite = and i1 %gf, %ef
-  %xor = xor i32 %bits, %exp_bits
-  %same_sign = icmp sge i32 %xor, 0
-  %compare = and i1 %finite, %same_sign
-  br i1 %compare, label %distance, label %special
-special:
-  ret i1 %exact
-distance:
-  %ge = icmp uge i32 %g, %e
-  %a = sub i32 %g, %e
-  %b = sub i32 %e, %g
-  %diff = select i1 %ge, i32 %a, i32 %b
-  %ok = icmp ule i32 %diff, %max_ulp
-  ret i1 %ok
-}
+declare hidden i1 @test_ulp64_le(double, i64, i64) nounwind memory(none)
+declare hidden i1 @test_ulp32_le(float, i32, i32) nounwind memory(none)
 
 ; ============================================================================
 ; 1. lml/compress Regression Tests (C1, C2, H5, L1)
@@ -395,11 +336,11 @@ entry:
   %cb_p = call double @lml_cbrt(double 1.0e+308)
   %cb_n = call double @lml_cbrt(double -1.0e+308)
   %cb_m = call double @lml_cbrt(double f0x7FEFFFFFFFFFFFFF)
-  %ck0 = call i1 @ulp64_le(double %cb_p, i64 6143072863556699625, i64 2)
+  %ck0 = call i1 @test_ulp64_le(double %cb_p, i64 6143072863556699625, i64 2)
   %cb_n_neg = fneg double %cb_n
-  %ck1 = call i1 @ulp64_le(double %cb_n_neg, i64 6143072863556699625, i64 2)
+  %ck1 = call i1 @test_ulp64_le(double %cb_n_neg, i64 6143072863556699625, i64 2)
   %ck2 = fcmp olt double %cb_n, 0.0
-  %ck3 = call i1 @ulp64_le(double %cb_m, i64 6144080472076808843, i64 2)
+  %ck3 = call i1 @test_ulp64_le(double %cb_m, i64 6144080472076808843, i64 2)
   %ca0 = and i1 %ck0, %ck1
   %ca1 = and i1 %ck2, %ck3
   %cb_ok = and i1 %ca0, %ca1
@@ -451,20 +392,20 @@ entry:
   %sfnz_b = bitcast float %sf_nz to i32
   %tfnz_b = bitcast float %tf_nz to i32
 
-  %tk0  = call i1 @ulp64_le(double %s_2p30, i64 -4619636435283964753, i64 2)
-  %tk1  = call i1 @ulp64_le(double %c_2p30, i64 4605261247356731716, i64 2)
-  %tk2  = call i1 @ulp64_le(double %t_2p30, i64 -4618128898558812909, i64 2)
-  %tk3  = call i1 @ulp64_le(double %s_1e15, i64 4605905853608283834, i64 2)
-  %tk4  = call i1 @ulp64_le(double %c_1e15, i64 -4620574379056966849, i64 2)
-  %tk5  = call i1 @ulp64_le(double %t_1e15, i64 -4613161331092530204, i64 2)
-  %tk6  = call i1 @ulp64_le(double %s_1e20, i64 -4619384910413732784, i64 2)
-  %tk7  = call i1 @ulp64_le(double %c_1e20, i64 4605056453202808125, i64 2)
-  %tk8  = call i1 @ulp32_le(float %sf_2p30, i32 -1088550629, i32 2)
-  %tk9  = call i1 @ulp32_le(float %cf_2p30, i32 1061774755, i32 2)
-  %tk10 = call i1 @ulp32_le(float %tf_2p30, i32 -1085742623, i32 2)
-  %tk11 = call i1 @ulp32_le(float %sf_1e15, i32 1065259839, i32 2)
-  %tk12 = call i1 @ulp32_le(float %cf_1e15, i32 1037551152, i32 2)
-  %tk13 = call i1 @ulp32_le(float %tf_1e15, i32 1092027499, i32 2)
+  %tk0  = call i1 @test_ulp64_le(double %s_2p30, i64 -4619636435283964753, i64 2)
+  %tk1  = call i1 @test_ulp64_le(double %c_2p30, i64 4605261247356731716, i64 2)
+  %tk2  = call i1 @test_ulp64_le(double %t_2p30, i64 -4618128898558812909, i64 2)
+  %tk3  = call i1 @test_ulp64_le(double %s_1e15, i64 4605905853608283834, i64 2)
+  %tk4  = call i1 @test_ulp64_le(double %c_1e15, i64 -4620574379056966849, i64 2)
+  %tk5  = call i1 @test_ulp64_le(double %t_1e15, i64 -4613161331092530204, i64 2)
+  %tk6  = call i1 @test_ulp64_le(double %s_1e20, i64 -4619384910413732784, i64 2)
+  %tk7  = call i1 @test_ulp64_le(double %c_1e20, i64 4605056453202808125, i64 2)
+  %tk8  = call i1 @test_ulp32_le(float %sf_2p30, i32 -1088550629, i32 2)
+  %tk9  = call i1 @test_ulp32_le(float %cf_2p30, i32 1061774755, i32 2)
+  %tk10 = call i1 @test_ulp32_le(float %tf_2p30, i32 -1085742623, i32 2)
+  %tk11 = call i1 @test_ulp32_le(float %sf_1e15, i32 1065259839, i32 2)
+  %tk12 = call i1 @test_ulp32_le(float %cf_1e15, i32 1037551152, i32 2)
+  %tk13 = call i1 @test_ulp32_le(float %tf_1e15, i32 1092027499, i32 2)
   %tk14 = icmp eq i64 %snz_b, -9223372036854775808
   %tk15 = icmp eq i64 %tnz_b, -9223372036854775808
   %tk16 = icmp eq i32 %sfnz_b, -2147483648
@@ -515,9 +456,9 @@ entry:
   %pk5 = icmp eq i64 %pw_nz3_b, -9223372036854775808 ; -0.0
   %pk6 = fcmp oeq double %pw_nzm3, f0xFFF0000000000000 ; -Inf
   %pk7 = icmp eq i64 %pw_nz2_b, 0 ; +0.0
-  %pk8 = call i1 @ulp64_le(double %pw_2_1k, i64 9110782046170513408, i64 2)
-  %pk9 = call i1 @ulp64_le(double %pw_10_3, i64 9214871658872686752, i64 2)
-  %pk10 = call i1 @ulp64_le(double %pw_sq2, i64 9110782046170514024, i64 2)
+  %pk8 = call i1 @test_ulp64_le(double %pw_2_1k, i64 9110782046170513408, i64 2)
+  %pk9 = call i1 @test_ulp64_le(double %pw_10_3, i64 9214871658872686752, i64 2)
+  %pk10 = call i1 @test_ulp64_le(double %pw_sq2, i64 9110782046170514024, i64 2)
 
   %pa0 = and i1 %pk0, %pk1
   %pa1 = and i1 %pk2, %pk3
@@ -535,7 +476,7 @@ entry:
   ; M3b: lml_exp(0x40862E42FEFA39EF) finite (<= 2 ULP), next double overflows to +Inf
   %ex_fin = call double @lml_exp(double f0x40862E42FEFA39EF)
   %ex_ovf = call double @lml_exp(double f0x40862E42FEFA39F0)
-  %ek0 = call i1 @ulp64_le(double %ex_fin, i64 9218868437227405098, i64 2)
+  %ek0 = call i1 @test_ulp64_le(double %ex_fin, i64 9218868437227405098, i64 2)
   %ek1 = fcmp oeq double %ex_ovf, f0x7FF0000000000000
   %exp_ok = and i1 %ek0, %ek1
   %exp_i = zext i1 %exp_ok to i32

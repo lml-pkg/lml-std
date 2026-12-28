@@ -126,66 +126,35 @@ declare i32 @lml_json_skip_value(ptr, i32)
 @j_pre = private unnamed_addr constant [5 x i8] c"PRE:\00", align 1
 @j_abc = private unnamed_addr constant [4 x i8] c"abc\00", align 1
 
-define internal i1 @mc_ulp64_le(double %got, i64 %exp_bits, i64 %max_ulp) nounwind memory(none) {
-entry:
-  %bits = bitcast double %got to i64
-  %g = and i64 %bits, 9223372036854775807
-  %e = and i64 %exp_bits, 9223372036854775807
-  %gnan = icmp ugt i64 %g, 9218868437227405312
-  %enan = icmp ugt i64 %e, 9218868437227405312
-  %both_nan = and i1 %gnan, %enan
-  %equal = icmp eq i64 %bits, %exp_bits
-  %exact = or i1 %equal, %both_nan
-  ; Only nonzero finite values of the same sign admit a ULP tolerance.
-  %gm = sub i64 %g, 1
-  %em = sub i64 %e, 1
-  %gf = icmp ult i64 %gm, 9218868437227405311
-  %ef = icmp ult i64 %em, 9218868437227405311
-  %finite = and i1 %gf, %ef
-  %xor = xor i64 %bits, %exp_bits
-  %same_sign = icmp sge i64 %xor, 0
-  %compare = and i1 %finite, %same_sign
-  br i1 %compare, label %distance, label %special
-special:
-  ret i1 %exact
-distance:
-  %ge = icmp uge i64 %g, %e
-  %a = sub i64 %g, %e
-  %b = sub i64 %e, %g
-  %diff = select i1 %ge, i64 %a, i64 %b
-  %ok = icmp ule i64 %diff, %max_ulp
-  ret i1 %ok
-}
+declare hidden i1 @test_ulp64_le(double, i64, i64) nounwind memory(none)
+declare hidden i1 @test_ulp32_le(float, i32, i32) nounwind memory(none)
 
-define internal i1 @mc_ulp32_le(float %got, i32 %exp_bits, i32 %max_ulp) nounwind memory(none) {
+@t_ulp = private constant [16 x i8] c"math/ulp_policy\00"
+
+define internal void @test_ulp_policy() nounwind {
 entry:
-  %bits = bitcast float %got to i32
-  %g = and i32 %bits, 2147483647
-  %e = and i32 %exp_bits, 2147483647
-  %gnan = icmp ugt i32 %g, 2139095040
-  %enan = icmp ugt i32 %e, 2139095040
-  %both_nan = and i1 %gnan, %enan
-  %equal = icmp eq i32 %bits, %exp_bits
-  %exact = or i1 %equal, %both_nan
-  ; Only nonzero finite values of the same sign admit a ULP tolerance.
-  %gm = sub i32 %g, 1
-  %em = sub i32 %e, 1
-  %gf = icmp ult i32 %gm, 2139095039
-  %ef = icmp ult i32 %em, 2139095039
-  %finite = and i1 %gf, %ef
-  %xor = xor i32 %bits, %exp_bits
-  %same_sign = icmp sge i32 %xor, 0
-  %compare = and i1 %finite, %same_sign
-  br i1 %compare, label %distance, label %special
-special:
-  ret i1 %exact
-distance:
-  %ge = icmp uge i32 %g, %e
-  %a = sub i32 %g, %e
-  %b = sub i32 %e, %g
-  %diff = select i1 %ge, i32 %a, i32 %b
-  %ok = icmp ule i32 %diff, %max_ulp
-  ret i1 %ok
+  %pos = call i1 @test_ulp32_le(float 0.0, i32 -2147483648, i32 2)
+  %neg = call i1 @test_ulp64_le(double -0.0, i64 0, i64 2)
+  %tiny = call i1 @test_ulp32_le(float 0.0, i32 1, i32 1)
+  %edge = call i1 @test_ulp64_le(double +inf, i64 9218868437227405311, i64 1)
+  %opposite = call i1 @test_ulp32_le(float -1.0, i32 1065353216, i32 1)
+  %far = call i1 @test_ulp64_le(double 1.0, i64 4607182418800017410, i64 1)
+  %a = or i1 %pos, %neg
+  %b = or i1 %tiny, %edge
+  %c = or i1 %opposite, %far
+  %d = or i1 %a, %b
+  %wrong = or i1 %c, %d
+  %nan = call i1 @test_ulp32_le(float +qnan, i32 2143289345, i32 0)
+  %inf = call i1 @test_ulp64_le(double -inf, i64 -4503599627370496, i64 0)
+  %step = call i1 @test_ulp32_le(float -1.0, i32 -1082130431, i32 1)
+  %near = call i1 @test_ulp64_le(double 1.0, i64 4607182418800017409, i64 1)
+  %special = and i1 %nan, %inf
+  %ordinary = and i1 %near, %step
+  %ok = and i1 %special, %ordinary
+  %pass = select i1 %wrong, i1 false, i1 %ok
+  %status = zext i1 %pass to i32
+  call void @lml_test_record(ptr @t_ulp, i32 %status)
+  ret void
 }
 
 define internal i1 @near_d(double %a, double %b, double %tol) nounwind {
@@ -335,10 +304,10 @@ entry:
   %sr_lin = call float @lml_srgb_to_linear(float 0.5)
   %sr_rt = call float @lml_linear_to_srgb(float %sr_lin)
 
-  %f0 = call i1 @mc_ulp32_le(float %sf, i32 1065353216, i32 1)
-  %f1 = call i1 @mc_ulp32_le(float %cf, i32 1065353216, i32 1)
-  %f2 = call i1 @mc_ulp32_le(float %ef, i32 1076754516, i32 1)
-  %f3 = call i1 @mc_ulp32_le(float %lf, i32 1065353216, i32 1)
+  %f0 = call i1 @test_ulp32_le(float %sf, i32 1065353216, i32 1)
+  %f1 = call i1 @test_ulp32_le(float %cf, i32 1065353216, i32 1)
+  %f2 = call i1 @test_ulp32_le(float %ef, i32 1076754516, i32 1)
+  %f3 = call i1 @test_ulp32_le(float %lf, i32 1065353216, i32 1)
   %f4 = fcmp oeq float %fe_neg, 0.0
   %f5 = fcmp oeq float %fe_pos, f0x7F800000
   %f6 = fcmp uno float %fe_nan, %fe_nan
@@ -464,14 +433,14 @@ entry:
   %th_x = call double @lml_tanh(double f0x3FCDFE24C735211C)
   %sh_x = call double @lml_sinh(double f0x3FAF0E082B94B340)
   %ch_x = call double @lml_cosh(double f0x4086324B1EBB81DC)
-  %m4 = call i1 @mc_ulp64_le(double %em_n, i64 -4624424121772439449, i64 2)
-  %m5 = call i1 @mc_ulp64_le(double %em_p, i64 4601133428098527026, i64 2)
-  %m6 = call i1 @mc_ulp64_le(double %lp_n, i64 -4622752939317367347, i64 2)
-  %m7 = call i1 @mc_ulp64_le(double %lp_p, i64 4599988492543233813, i64 2)
-  %m8 = call i1 @mc_ulp64_le(double %cb_x, i64 5093275358999595409, i64 1)
-  %m9 = call i1 @mc_ulp64_le(double %th_x, i64 4597459041311750879, i64 2)
-  %m10 = call i1 @mc_ulp64_le(double %sh_x, i64 4588907334190029692, i64 2)
-  %m11 = call i1 @mc_ulp64_le(double %ch_x, i64 9217315931308993972, i64 2)
+  %m4 = call i1 @test_ulp64_le(double %em_n, i64 -4624424121772439449, i64 2)
+  %m5 = call i1 @test_ulp64_le(double %em_p, i64 4601133428098527026, i64 2)
+  %m6 = call i1 @test_ulp64_le(double %lp_n, i64 -4622752939317367347, i64 2)
+  %m7 = call i1 @test_ulp64_le(double %lp_p, i64 4599988492543233813, i64 2)
+  %m8 = call i1 @test_ulp64_le(double %cb_x, i64 5093275358999595409, i64 1)
+  %m9 = call i1 @test_ulp64_le(double %th_x, i64 4597459041311750879, i64 2)
+  %m10 = call i1 @test_ulp64_le(double %sh_x, i64 4588907334190029692, i64 2)
+  %m11 = call i1 @test_ulp64_le(double %ch_x, i64 9217315931308993972, i64 2)
   ; L5: srgb_to_linear(1.0f) == 1.0f exact & tanh(NaN) == NaN
   %sr1 = call float @lml_srgb_to_linear(float 1.0)
   %m12 = fcmp oeq float %sr1, 1.0
@@ -754,6 +723,7 @@ entry:
 
 define dso_local void @test_math_compress_all() nounwind {
 entry:
+  call void @test_ulp_policy()
   call void @test_core_ext()
   call void @test_math()
   call void @test_math_edges()
@@ -791,10 +761,10 @@ entry:
   %h1 = call double @lml_hypot(double f0x7FE6A09E667F3BCC, double f0x7FE6A09E667F3BCC)
   %p0 = call double @lml_pow(double f0x3FF57E53701166F2, double f0x40A2C97A3BD74F5B)
   %p1 = call double @lml_pow(double f0x3FF789B475A1F974, double f0xC09E291DB33005C3)
-  %oh0 = call i1 @mc_ulp64_le(double %h0, i64 9218868437227405312, i64 1)
-  %oh1 = call i1 @mc_ulp64_le(double %h1, i64 9218868437227405311, i64 0)
-  %op0 = call i1 @mc_ulp64_le(double %p0, i64 9218868437227405311, i64 0)
-  %op1 = call i1 @mc_ulp64_le(double %p1, i64 1, i64 0)
+  %oh0 = call i1 @test_ulp64_le(double %h0, i64 9218868437227405312, i64 1)
+  %oh1 = call i1 @test_ulp64_le(double %h1, i64 9218868437227405311, i64 0)
+  %op0 = call i1 @test_ulp64_le(double %p0, i64 9218868437227405311, i64 0)
+  %op1 = call i1 @test_ulp64_le(double %p1, i64 1, i64 0)
   %limits_1 = and i1 %oh0, %oh1
   %limits_2 = and i1 %limits_1, %op0
   %limits_3 = and i1 %limits_2, %op1
@@ -819,7 +789,7 @@ entry:
   %erf_max = call float @lml_erfinvf(float f0x3F7FFFFF)
   %erf_p1 = call float @lml_erfinvf(float 1.0)
   %erf_nan = call float @lml_erfinvf(float f0x7FC00000)
-  %ok_erf_max = call i1 @mc_ulp32_le(float %erf_max, i32 1081427915, i32 1)
+  %ok_erf_max = call i1 @test_ulp32_le(float %erf_max, i32 1081427915, i32 1)
   %ok_erf_p1 = fcmp oeq float %erf_p1, %erf_max
   %ok_erf_nan = fcmp uno float %erf_nan, %erf_nan
   %atan = call float @lml_atan2f(float 176.0, float 171.0)
@@ -834,14 +804,14 @@ entry:
   %reject = icmp eq i32 %rc, 0
   %same_l = fcmp oeq float %l, 2.0
   %same_h = fcmp oeq float %h, 3.0
-  %ok_lerp = call i1 @mc_ulp32_le(float %lerp, i32 2139095039, i32 0)
-  %ok_erf0 = call i1 @mc_ulp32_le(float %erf, i32 1076490432, i32 1)
+  %ok_lerp = call i1 @test_ulp32_le(float %lerp, i32 2139095039, i32 0)
+  %ok_erf0 = call i1 @test_ulp32_le(float %erf, i32 1076490432, i32 1)
   %ok_erf_a = and i1 %ok_erf0, %ok_erf_max
   %ok_erf_b = and i1 %ok_erf_p1, %ok_erf_nan
   %ok_erf = and i1 %ok_erf_a, %ok_erf_b
-  %ok_atan = call i1 @mc_ulp32_le(float %atan, i32 1061994525, i32 1)
-  %ok_diff = call i1 @mc_ulp32_le(float %diff, i32 2139095039, i32 0)
-  %ok_sum = call i1 @mc_ulp32_le(float %sum, i32 2139095039, i32 0)
+  %ok_atan = call i1 @test_ulp32_le(float %atan, i32 1061994525, i32 1)
+  %ok_diff = call i1 @test_ulp32_le(float %diff, i32 2139095039, i32 0)
+  %ok_sum = call i1 @test_ulp32_le(float %sum, i32 2139095039, i32 0)
   %scalar_1 = and i1 %reject, %same_l
   %scalar_2 = and i1 %scalar_1, %same_h
   %scalar_3 = and i1 %scalar_2, %ok_lerp
@@ -854,23 +824,23 @@ entry:
 
   %logv = call <4 x float> @lml_log4f(<4 x float> <float f0x00000001, float f0x00000000, float f0x7F800000, float f0xBF800000>)
   %log0_v = extractelement <4 x float> %logv, i32 0
-  %log0_ok = call i1 @mc_ulp32_le(float %log0_v, i32 -1026650416, i32 0)
+  %log0_ok = call i1 @test_ulp32_le(float %log0_v, i32 -1026650416, i32 0)
   %log1_v = extractelement <4 x float> %logv, i32 1
-  %log1_ok = call i1 @mc_ulp32_le(float %log1_v, i32 -8388608, i32 0)
+  %log1_ok = call i1 @test_ulp32_le(float %log1_v, i32 -8388608, i32 0)
   %log2_v = extractelement <4 x float> %logv, i32 2
-  %log2_ok = call i1 @mc_ulp32_le(float %log2_v, i32 2139095040, i32 0)
+  %log2_ok = call i1 @test_ulp32_le(float %log2_v, i32 2139095040, i32 0)
   %log3_v = extractelement <4 x float> %logv, i32 3
-  %log3_ok = call i1 @mc_ulp32_le(float %log3_v, i32 2143289344, i32 0)
+  %log3_ok = call i1 @test_ulp32_le(float %log3_v, i32 2143289344, i32 0)
 
   %expv = call <4 x float> @lml_exp4f_approx(<4 x float> <float f0x42B17217, float f0xC2B40000, float f0xFF800000, float f0x7FC00000>)
   %exp0_v = extractelement <4 x float> %expv, i32 0
-  %exp0_ok = call i1 @mc_ulp32_le(float %exp0_v, i32 2139094916, i32 64)
+  %exp0_ok = call i1 @test_ulp32_le(float %exp0_v, i32 2139094916, i32 64)
   %exp1_v = extractelement <4 x float> %expv, i32 1
-  %exp1_ok = call i1 @mc_ulp32_le(float %exp1_v, i32 584744, i32 2)
+  %exp1_ok = call i1 @test_ulp32_le(float %exp1_v, i32 584744, i32 2)
   %exp2_v = extractelement <4 x float> %expv, i32 2
-  %exp2_ok = call i1 @mc_ulp32_le(float %exp2_v, i32 0, i32 0)
+  %exp2_ok = call i1 @test_ulp32_le(float %exp2_v, i32 0, i32 0)
   %exp3_v = extractelement <4 x float> %expv, i32 3
-  %exp3_ok = call i1 @mc_ulp32_le(float %exp3_v, i32 2143289344, i32 0)
+  %exp3_ok = call i1 @test_ulp32_le(float %exp3_v, i32 2143289344, i32 0)
   %simd_1 = and i1 %log0_ok, %log1_ok
   %simd_2 = and i1 %simd_1, %log2_ok
   %simd_3 = and i1 %simd_2, %log3_ok

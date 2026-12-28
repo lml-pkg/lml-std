@@ -53,7 +53,7 @@ declare ptr @lml_alloc_zero_with_hugepage_hint(i64 %bytes)
 Allocate zeroed bytes or return null. Huge pages are advisory, not guaranteed. Free with `lml_free`.
 
 - [Implementation](../../core/core.ll#L2827): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L1002)
+- [Direct test](../../tests/test_math_compress.ll#L972)
 
 ## lml_arch_linux_triple
 
@@ -114,7 +114,7 @@ declare ptr @lml_arena_alloc(ptr captures(none) %arena, i64 %size, i64 %align)
 Obtain aligned uninitialized storage or null. The arena owns the pointer; reset and free invalidate it.
 
 - [Implementation](../../core/arena.ll#L191): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L259)
+- [Direct test](../../tests/test_math_compress.ll#L228)
 
 ## lml_arena_alloc_zero
 
@@ -125,7 +125,7 @@ declare ptr @lml_arena_alloc_zero(ptr captures(none) %arena, i64 %size, i64 %ali
 As for arena_alloc, but zero the requested bytes. Returns null on failure; never free the result individually.
 
 - [Implementation](../../core/arena.ll#L198): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L258)
+- [Direct test](../../tests/test_math_compress.ll#L227)
 
 ## lml_arena_free
 
@@ -136,7 +136,7 @@ declare void @lml_arena_free(ptr captures(none) %arena)
 Release all blocks; no arena-derived pointers may remain in use.
 
 - [Implementation](../../core/arena.ll#L249): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L272)
+- [Direct test](../../tests/test_math_compress.ll#L241)
 
 ## lml_arena_init
 
@@ -147,7 +147,7 @@ declare void @lml_arena_init(ptr captures(none) %arena, i64 %block_size)
 Initialize fresh arena state before allocation; use `lml_arena_free` after the last use.
 
 - [Implementation](../../core/arena.ll#L17): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L257)
+- [Direct test](../../tests/test_math_compress.ll#L226)
 
 ## lml_arena_reset
 
@@ -158,7 +158,7 @@ declare void @lml_arena_reset(ptr captures(none) %arena)
 Rewind for reuse. All outstanding arena allocations become invalid even if the backing storage remains mapped.
 
 - [Implementation](../../core/arena.ll#L205): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L269)
+- [Direct test](../../tests/test_math_compress.ll#L238)
 
 ## lml_ascii_lower
 
@@ -345,7 +345,7 @@ declare i32 @lml_buf_push_u32_dec(ptr captures(none) %buf, i32 %v)
 Append unsigned decimal digits and maintain a trailing NUL. Check for 1 before using the new data; growth may invalidate pointers.
 
 - [Implementation](../../core/core.ll#L678): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_netmath_regress.ll#L1544)
+- [Direct test](../../tests/test_netmath_regress.ll#L1485)
 
 ## lml_buf_push_u64_hex16
 
@@ -538,7 +538,7 @@ declare void @lml_fmt_f64(ptr captures(none) %buf, double %v_in, i32 %prec_in)
 Append decimal FP64 using 0–12 fractional digits, ties away from zero. Allocation failure leaves the buffer unchanged.
 
 - [Implementation](../../core/fmt.ll#L1075): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L228)
+- [Direct test](../../tests/test_math_compress.ll#L197)
 
 ## lml_fmt_f64_general
 
@@ -571,7 +571,7 @@ declare void @lml_fmt_i64(ptr captures(none) %buf, i64 %v)
 Append signed base-10 digits including any minus sign to an initialized ByteBuf; reload its data pointer afterwards.
 
 - [Implementation](../../core/fmt.ll#L810): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L222)
+- [Direct test](../../tests/test_math_compress.ll#L191)
 
 ## lml_fmt_u64
 
@@ -788,7 +788,7 @@ declare i64 @lml_mix_bits(i64 %v0)
 Mix one 64-bit word for non-cryptographic indexing. No stored state or seed advancement.
 
 - [Implementation](../../core/hash.ll#L63): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L283)
+- [Direct test](../../tests/test_math_compress.ll#L252)
 
 ## lml_murmur_hash64a
 
@@ -884,7 +884,7 @@ declare i32 @lml_parse_f64(ptr %s, ptr captures(address_is_null) %out_end, ptr c
 Parse a double prefix from NUL-terminated bytes. Check success and the end pointer to require full consumption.
 
 - [Implementation](../../core/fmt.ll#L740): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L217)
+- [Direct test](../../tests/test_math_compress.ll#L186)
 
 ## lml_parse_f64_slice
 
@@ -906,7 +906,7 @@ declare i32 @lml_parse_i64(ptr %s, ptr captures(address_is_null) %out_end, ptr c
 Parse a signed i64 prefix from NUL-terminated bytes. Check success and the end pointer to require full consumption.
 
 - [Implementation](../../core/fmt.ll#L143): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L215)
+- [Direct test](../../tests/test_math_compress.ll#L184)
 
 ## lml_parse_i64_slice
 
@@ -963,7 +963,7 @@ declare void @lml_rng_init_default(ptr captures(none) %rng)
 Initialize the caller's PCG state deterministically. Use separate state for independently advancing workers.
 
 - [Implementation](../../core/rng.ll#L10): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L286)
+- [Direct test](../../tests/test_math_compress.ll#L255)
 
 ## lml_rng_set_sequence
 
@@ -985,7 +985,7 @@ declare float @lml_rng_uniform_f32(ptr captures(none) %rng)
 Advance PCG and return an FP32 sample in [0,1), never rounding up to 1.
 
 - [Implementation](../../core/rng.ll#L81): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L289)
+- [Direct test](../../tests/test_math_compress.ll#L258)
 
 ## lml_rng_uniform_f64
 

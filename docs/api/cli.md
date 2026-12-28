@@ -60,7 +60,7 @@ Read a nonempty environment name without "=". Return the full UTF-8 byte length 
 - [Implementation](../../cli/input_linux.ll#L35): linux-aarch64, linux-x86_64
 - [Implementation](../../cli/input_macos.ll#L37): macos-aarch64
 - [Implementation](../../cli/input_win.ll#L51): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L269)
+- [Direct test](../../tests/test_linux.ll#L270)
 
 ## lml_cli_match_flag
 

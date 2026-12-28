@@ -14,7 +14,7 @@ declare i32 @lml_ipv4_parse_endpoint(ptr captures(address_is_null) %hp, ptr capt
 Parse dotted decimal or ASCII case-insensitive localhost plus port. On 1 write network-order address and host-order port. On 0 leave both untouched.
 
 - [Implementation](../../net/ipv4.ll#L111): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L1012)
+- [Direct test](../../tests/test_math_compress.ll#L982)
 
 ## lml_ipv4_parse_host
 
@@ -51,7 +51,7 @@ Release the socket once; return 0 or negative errno. Do not retry with a possibl
 - [Implementation](../../net/tcp_linux.ll#L16): linux-aarch64, linux-x86_64
 - [Implementation](../../net/tcp_macos.ll#L16): macos-aarch64
 - [Implementation](../../net/tcp_win.ll#L73): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_netmath_regress.ll#L1652)
+- [Direct test](../../tests/test_netmath_regress.ll#L1593)
 
 ## lml_tcp_connect_host
 

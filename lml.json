@@ -10,6 +10,7 @@
     "tests/test_std.ll",
     "tests/test_core_math.ll",
     "tests/test_math_compress.ll",
+    "tests/ulp.ll",
     "tests/test_thread_common.ll",
     "tests/test_streams.ll",
     "tests/test_values.ll",

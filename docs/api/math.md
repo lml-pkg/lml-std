@@ -36,7 +36,7 @@ declare float @lml_add_then_next_down(float %a, float %b)
 Perform FP32 addition, then take one representable step down even when the finite result was exact. Not a hardware rounding-mode switch.
 
 - [Implementation](../../math/interval.ll#L21): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L734)
+- [Direct test](../../tests/test_math_compress.ll#L703)
 
 ## lml_add_then_next_down_f64
 
@@ -58,7 +58,7 @@ declare float @lml_add_then_next_up(float %a, float %b)
 Perform FP32 addition, then take one representable step up even when the finite result was exact. Not a hardware rounding-mode switch.
 
 - [Implementation](../../math/interval.ll#L13): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L956)
+- [Direct test](../../tests/test_math_compress.ll#L926)
 
 ## lml_add_then_next_up_f64
 
@@ -113,7 +113,7 @@ declare double @lml_atan2(double %y, double %x)
 FP64: Return the quadrant-aware angle in radians. Argument order is y, then x.
 
 - [Implementation](../../math/libm_f64.ll#L1222): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L310)
+- [Direct test](../../tests/test_math_compress.ll#L279)
 
 ## lml_atan2f
 
@@ -146,7 +146,7 @@ declare double @lml_cbrt(double %x)
 FP64: Real cube root, including negative arguments.
 
 - [Implementation](../../math/libm_f64.ll#L1845): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L463)
+- [Direct test](../../tests/test_math_compress.ll#L432)
 
 ## lml_cbrtf
 
@@ -190,7 +190,7 @@ declare double @lml_cos(double %x)
 FP64: Cosine of an angle in radians.
 
 - [Implementation](../../math/libm_f64.ll#L897): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L306)
+- [Direct test](../../tests/test_math_compress.ll#L275)
 
 ## lml_cosf
 
@@ -201,7 +201,7 @@ declare float @lml_cosf(float %x)
 FP32: Cosine of an angle in radians.
 
 - [Implementation](../../math/libm_f32.ll#L169): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L327)
+- [Direct test](../../tests/test_math_compress.ll#L296)
 
 ## lml_cosh
 
@@ -212,7 +212,7 @@ declare double @lml_cosh(double %x)
 FP64: Hyperbolic cosine with minimum 1 at zero. Large magnitudes can overflow.
 
 - [Implementation](../../math/libm_f64.ll#L2011): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L466)
+- [Direct test](../../tests/test_math_compress.ll#L435)
 
 ## lml_coshf
 
@@ -234,7 +234,7 @@ declare float @lml_diff_of_products(float %a, float %b, float %c, float %d)
 Compute a*b - c*d, returning a single float. The compensated variant in linalg is a distinct API.
 
 - [Implementation](../../math/float_bits.ll#L236): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L827)
+- [Direct test](../../tests/test_math_compress.ll#L797)
 
 ## lml_diff_of_products_f64
 
@@ -256,7 +256,7 @@ declare float @lml_div_then_next_down(float %a, float %b)
 Perform FP32 division, then take one representable step down even when the finite result was exact. Not a hardware rounding-mode switch.
 
 - [Implementation](../../math/interval.ll#L69): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L965)
+- [Direct test](../../tests/test_math_compress.ll#L935)
 
 ## lml_div_then_next_down_f64
 
@@ -278,7 +278,7 @@ declare float @lml_div_then_next_up(float %a, float %b)
 Perform FP32 division, then take one representable step up even when the finite result was exact. Not a hardware rounding-mode switch.
 
 - [Implementation](../../math/interval.ll#L61): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L964)
+- [Direct test](../../tests/test_math_compress.ll#L934)
 
 ## lml_div_then_next_up_f64
 
@@ -333,7 +333,7 @@ declare float @lml_erfinvf(float %x_in)
 Inverse error function after clamping to [-0x1.fffffep-1,0x1.fffffep-1]. Inputs of ±1 yield finite values rather than infinities.
 
 - [Implementation](../../math/libm_f32.ll#L1487): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L818)
+- [Direct test](../../tests/test_math_compress.ll#L788)
 
 ## lml_exp
 
@@ -344,7 +344,7 @@ declare double @lml_exp(double %x)
 FP64: Natural exponential. Large positive values can overflow to infinity.
 
 - [Implementation](../../math/libm_f64.ll#L217): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L307)
+- [Direct test](../../tests/test_math_compress.ll#L276)
 
 ## lml_exp2
 
@@ -399,7 +399,7 @@ declare <4 x float> @lml_exp4f_approx(<4 x float> %x)
 Evaluate the approximate exp polynomial on four independent FP32 lanes. Not the full exp4f implementation.
 
 - [Implementation](../../math/libm_f32.ll#L1551): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L865)
+- [Direct test](../../tests/test_math_compress.ll#L835)
 
 ## lml_expf
 
@@ -421,7 +421,7 @@ declare float @lml_expf_approx(float %x)
 Fast polynomial approximation to exp(x), not interchangeable with full expf for accuracy-sensitive work.
 
 - [Implementation](../../math/libm_f32.ll#L1510): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L330)
+- [Direct test](../../tests/test_math_compress.ll#L299)
 
 ## lml_expm1
 
@@ -432,7 +432,7 @@ declare double @lml_expm1(double %x)
 FP64: Compute exp(x)-1 without the direct subtraction loss near zero.
 
 - [Implementation](../../math/libm_f64.ll#L275): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L459)
+- [Direct test](../../tests/test_math_compress.ll#L428)
 
 ## lml_expm1f
 
@@ -454,7 +454,7 @@ declare i16 @lml_f32_to_half(float %f)
 Round to binary16 bits including signed zeros and subnormals; overflow can produce infinity.
 
 - [Implementation](../../math/float_bits.ll#L61): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L333)
+- [Direct test](../../tests/test_math_compress.ll#L302)
 
 ## lml_find_interval_f32
 
@@ -542,7 +542,7 @@ declare float @lml_half_to_f32(i16 %h)
 Decode binary16 bits including subnormals, signed zeros, infinities and NaNs into a float.
 
 - [Implementation](../../math/float_bits.ll#L23): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L334)
+- [Direct test](../../tests/test_math_compress.ll#L303)
 
 ## lml_hypot
 
@@ -553,7 +553,7 @@ declare double @lml_hypot(double %x, double %y)
 FP64: Compute the Euclidean length of the two components, not its square.
 
 - [Implementation](../../math/libm_f64.ll#L1901): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L790)
+- [Direct test](../../tests/test_math_compress.ll#L760)
 
 ## lml_hypotf
 
@@ -575,7 +575,7 @@ declare %struct.LmlInterval @lml_interval_add(%struct.LmlInterval %a, %struct.Lm
 Enclose interval addition with outward-stepped FP32 endpoints. Pass ordered lower and upper bounds.
 
 - [Implementation](../../math/interval.ll#L94): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L978)
+- [Direct test](../../tests/test_math_compress.ll#L948)
 
 ## lml_interval_add_f64
 
@@ -597,7 +597,7 @@ declare %struct.LmlInterval @lml_interval_from_error(float %v, float %err)
 Enclose v with a nonnegative absolute error, not a relative percentage. Returns two FP32 endpoints.
 
 - [Implementation](../../math/interval.ll#L77): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L952)
+- [Direct test](../../tests/test_math_compress.ll#L922)
 
 ## lml_interval_from_error_f64
 
@@ -619,7 +619,7 @@ declare %struct.LmlInterval @lml_interval_mul(%struct.LmlInterval %a, %struct.Lm
 Enclose interval multiplication with outward-stepped FP32 endpoints. Pass ordered lower and upper bounds.
 
 - [Implementation](../../math/interval.ll#L122): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L972)
+- [Direct test](../../tests/test_math_compress.ll#L942)
 
 ## lml_interval_mul_f64
 
@@ -641,7 +641,7 @@ declare %struct.LmlInterval @lml_interval_sub(%struct.LmlInterval %a, %struct.Lm
 Enclose interval subtraction with outward-stepped FP32 endpoints. Pass ordered lower and upper bounds.
 
 - [Implementation](../../math/interval.ll#L108): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L979)
+- [Direct test](../../tests/test_math_compress.ll#L949)
 
 ## lml_interval_sub_f64
 
@@ -663,7 +663,7 @@ declare double @lml_ldexp(double %x, i32 %exp_in)
 FP64: Scale the significand by an integer power of two. Overflow and underflow are possible.
 
 - [Implementation](../../math/libm_f64.ll#L118): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L447)
+- [Direct test](../../tests/test_math_compress.ll#L416)
 
 ## lml_ldexpf
 
@@ -696,7 +696,7 @@ declare float @lml_lerpf(float %t, float %a, float %b)
 Interpolate from a at t=0 to b at t=1. Values outside [0,1] extrapolate.
 
 - [Implementation](../../math/float_bits.ll#L149): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L817)
+- [Direct test](../../tests/test_math_compress.ll#L787)
 
 ## lml_linear_to_srgb
 
@@ -707,7 +707,7 @@ declare float @lml_linear_to_srgb(float %v)
 Encode a linear component with the sRGB transfer function. Does not quantize to eight bits.
 
 - [Implementation](../../math/float_bits.ll#L425): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L336)
+- [Direct test](../../tests/test_math_compress.ll#L305)
 
 ## lml_log
 
@@ -718,7 +718,7 @@ declare double @lml_log(double %x)
 FP64: Natural logarithm. Zero maps to negative infinity and negative finite values are outside the real domain.
 
 - [Implementation](../../math/libm_f64.ll#L376): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L308)
+- [Direct test](../../tests/test_math_compress.ll#L277)
 
 ## lml_log1p
 
@@ -729,7 +729,7 @@ declare double @lml_log1p(double %x)
 FP64: Compute log(1+x) near zero. Supply x greater than -1 for a finite result.
 
 - [Implementation](../../math/libm_f64.ll#L452): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L461)
+- [Direct test](../../tests/test_math_compress.ll#L430)
 
 ## lml_log1pf
 
@@ -751,7 +751,7 @@ declare double @lml_log2(double %x)
 FP64: Base-two logarithm. Use a strictly positive finite input for a finite result.
 
 - [Implementation](../../math/libm_f64.ll#L426): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L451)
+- [Direct test](../../tests/test_math_compress.ll#L420)
 
 ## lml_log2f
 
@@ -784,7 +784,7 @@ declare <4 x float> @lml_log4f(<4 x float> %x)
 Natural logarithm per FP32 lane. Use positive finite inputs for finite results.
 
 - [Implementation](../../math/libm_f32.ll#L1637): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L855)
+- [Direct test](../../tests/test_math_compress.ll#L825)
 
 ## lml_logf
 
@@ -795,7 +795,7 @@ declare float @lml_logf(float %x)
 FP32: Natural logarithm. Zero maps to negative infinity and negative finite values are outside the real domain.
 
 - [Implementation](../../math/libm_f32.ll#L842): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L329)
+- [Direct test](../../tests/test_math_compress.ll#L298)
 
 ## lml_mul_then_next_down
 
@@ -806,7 +806,7 @@ declare float @lml_mul_then_next_down(float %a, float %b)
 Perform FP32 multiplication, then take one representable step down even when the finite result was exact. Not a hardware rounding-mode switch.
 
 - [Implementation](../../math/interval.ll#L53): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L737)
+- [Direct test](../../tests/test_math_compress.ll#L706)
 
 ## lml_mul_then_next_down_f64
 
@@ -828,7 +828,7 @@ declare float @lml_mul_then_next_up(float %a, float %b)
 Perform FP32 multiplication, then take one representable step up even when the finite result was exact. Not a hardware rounding-mode switch.
 
 - [Implementation](../../math/interval.ll#L45): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L736)
+- [Direct test](../../tests/test_math_compress.ll#L705)
 
 ## lml_mul_then_next_up_f64
 
@@ -894,7 +894,7 @@ declare double @lml_pow(double %x, double %y)
 FP64: Raise the first argument to the second. Negative finite bases require integer exponents for real results.
 
 - [Implementation](../../math/libm_f64.ll#L1748): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L309)
+- [Direct test](../../tests/test_math_compress.ll#L278)
 
 ## lml_pow4f_nonnegative_base
 
@@ -905,7 +905,7 @@ declare <4 x float> @lml_pow4f_nonnegative_base(<4 x float> %x, <4 x float> %y)
 Raise each nonnegative base to its corresponding exponent. Negative bases are unsupported even for integer exponents.
 
 - [Implementation](../../math/libm_f32.ll#L1682): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L747)
+- [Direct test](../../tests/test_math_compress.ll#L716)
 
 ## lml_powf
 
@@ -927,7 +927,7 @@ declare i32 @lml_quadratic(float %af, float %bf, float %cf, ptr captures(none) %
 Solve a*x² + b*x + c = 0. Supply two writable float slots and check success before using the real roots.
 
 - [Implementation](../../math/float_bits.ll#L266): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L831)
+- [Direct test](../../tests/test_math_compress.ll#L801)
 
 ## lml_quadratic_f64
 
@@ -1026,7 +1026,7 @@ declare double @lml_sin(double %x)
 FP64: Sine of an angle in radians.
 
 - [Implementation](../../math/libm_f64.ll#L831): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L305)
+- [Direct test](../../tests/test_math_compress.ll#L274)
 
 ## lml_sincos
 
@@ -1070,7 +1070,7 @@ declare float @lml_sinf(float %x)
 FP32: Sine of an angle in radians.
 
 - [Implementation](../../math/libm_f32.ll#L105): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L326)
+- [Direct test](../../tests/test_math_compress.ll#L295)
 
 ## lml_sinh
 
@@ -1081,7 +1081,7 @@ declare double @lml_sinh(double %x)
 FP64: Hyperbolic sine, not a circular function; large magnitudes can overflow.
 
 - [Implementation](../../math/libm_f64.ll#L1974): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L465)
+- [Direct test](../../tests/test_math_compress.ll#L434)
 
 ## lml_sinhf
 
@@ -1103,7 +1103,7 @@ declare float @lml_srgb_to_linear(float %v)
 Decode a normalized sRGB component, not a byte index. Alpha is not a color component.
 
 - [Implementation](../../math/float_bits.ll#L410): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L335)
+- [Direct test](../../tests/test_math_compress.ll#L304)
 
 ## lml_sub_then_next_down
 
@@ -1114,7 +1114,7 @@ declare float @lml_sub_then_next_down(float %a, float %b)
 Perform FP32 subtraction, then take one representable step down even when the finite result was exact. Not a hardware rounding-mode switch.
 
 - [Implementation](../../math/interval.ll#L37): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L957)
+- [Direct test](../../tests/test_math_compress.ll#L927)
 
 ## lml_sub_then_next_down_f64
 
@@ -1136,7 +1136,7 @@ declare float @lml_sub_then_next_up(float %a, float %b)
 Perform FP32 subtraction, then take one representable step up even when the finite result was exact. Not a hardware rounding-mode switch.
 
 - [Implementation](../../math/interval.ll#L29): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L735)
+- [Direct test](../../tests/test_math_compress.ll#L704)
 
 ## lml_sub_then_next_up_f64
 
@@ -1158,7 +1158,7 @@ declare float @lml_sum_of_products(float %a, float %b, float %c, float %d)
 Compute a*b + c*d, returning a single float. No caller storage required.
 
 - [Implementation](../../math/float_bits.ll#L251): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L828)
+- [Direct test](../../tests/test_math_compress.ll#L798)
 
 ## lml_sum_of_products_f64
 
@@ -1180,7 +1180,7 @@ declare double @lml_tan(double %x)
 FP64: Tangent of an angle in radians. Near odd multiples of π/2 small changes in input can dominate.
 
 - [Implementation](../../math/libm_f64.ll#L990): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_netmath_regress.ll#L433)
+- [Direct test](../../tests/test_netmath_regress.ll#L374)
 
 ## lml_tanf
 
@@ -1191,7 +1191,7 @@ declare float @lml_tanf(float %x)
 FP32: Tangent of an angle in radians. Near odd multiples of π/2 small changes in input can dominate.
 
 - [Implementation](../../math/libm_f32.ll#L304): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_netmath_regress.ll#L441)
+- [Direct test](../../tests/test_netmath_regress.ll#L382)
 
 ## lml_tanh
 
@@ -1202,7 +1202,7 @@ declare double @lml_tanh(double %x)
 FP64: Hyperbolic tangent, bounded by -1 and 1 for real input.
 
 - [Implementation](../../math/libm_f64.ll#L2028): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L464)
+- [Direct test](../../tests/test_math_compress.ll#L433)
 
 ## lml_tanhf
 

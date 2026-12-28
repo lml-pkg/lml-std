@@ -14,7 +14,7 @@ declare i32 @lml_http_request_u8(ptr captures(address_is_null) %sess, ptr %user_
 Use UTF-8 text, a byte body and milliseconds. HTTPS needs a session. Check both transport result and HTTP status; a response need not be 2xx.
 
 - [Implementation](../../http/http_linux.ll#L1795): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_netmath_regress.ll#L1259)
+- [Direct test](../../tests/test_netmath_regress.ll#L1200)
 
 ## lml_http_request_w
 
@@ -26,7 +26,7 @@ Use UTF-16 text, a byte body and milliseconds. HTTPS needs a session. Check both
 
 - [Implementation](../../http/http_linux.ll#L2497): linux-aarch64, linux-x86_64
 - [Implementation](../../http/http.ll#L851): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_netmath_regress.ll#L1048)
+- [Direct test](../../tests/test_netmath_regress.ll#L989)
 
 ## lml_http_session_borrow_handle
 
@@ -38,7 +38,7 @@ Borrow the cached platform handle without an extra reference. Do not release it 
 
 - [Implementation](../../http/http_linux.ll#L287): linux-aarch64, linux-x86_64
 - [Implementation](../../http/http.ll#L246): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_netmath_regress.ll#L1068)
+- [Direct test](../../tests/test_netmath_regress.ll#L1009)
 
 ## lml_http_session_close
 
@@ -50,7 +50,7 @@ Detach the cached handle. For final shutdown, prevent new requests and wait for 
 
 - [Implementation](../../http/http_linux.ll#L294): linux-aarch64, linux-x86_64
 - [Implementation](../../http/http.ll#L257): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_netmath_regress.ll#L1069)
+- [Direct test](../../tests/test_netmath_regress.ll#L1010)
 
 ## lml_http_session_init
 
@@ -62,4 +62,4 @@ Initialize a fresh session before sharing. HTTPS requires a session. Close after
 
 - [Implementation](../../http/http_linux.ll#L195): linux-aarch64, linux-x86_64
 - [Implementation](../../http/http.ll#L100): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_netmath_regress.ll#L1291)
+- [Direct test](../../tests/test_netmath_regress.ll#L1232)

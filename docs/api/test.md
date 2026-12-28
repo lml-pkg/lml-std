@@ -25,7 +25,7 @@ declare i32 @lml_test_finish()
 Print the summary and return an exit status, 0 for no failures. Does not terminate the process.
 
 - [Implementation](../../test/test.ll#L117): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_netmath_regress.ll#L1618)
+- [Direct test](../../tests/test_netmath_regress.ll#L1559)
 
 ## lml_test_passed_count
 
@@ -69,4 +69,4 @@ declare void @lml_test_reset()
 Clear global test counters. Call before recording tests, not while workers report.
 
 - [Implementation](../../test/test.ll#L34): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_netmath_regress.ll#L1612)
+- [Direct test](../../tests/test_netmath_regress.ll#L1553)
