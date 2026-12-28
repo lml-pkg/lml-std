@@ -91,6 +91,9 @@ declare void @test_math_compress_all()
 @t_core_math = private unnamed_addr constant [15 x i8] c"core/math_pack\00", align 1
 @t_core_m1 = private unnamed_addr constant [21 x i8] c"core/m1_round_bounds\00", align 1
 @t_core_str = private unnamed_addr constant [16 x i8] c"core/str_basics\00", align 1
+@t_find_repeat = private unnamed_addr constant [32 x i8] c"core/repeated prefix and period\00", align 1
+@d_find_period = private unnamed_addr constant [19 x i8] c"aaaaaaaabaaaaaaaab\00", align 1
+@d_find_late = private unnamed_addr constant [98 x i8] c"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacaaaaaaabaaaaaaaabaaaaaaaab\00", align 1
 @t_core_m2 = private unnamed_addr constant [21 x i8] c"core/m2_wstr_icase_n\00", align 1
 @t_general = private constant [32 x i8] c"core/general significant digits\00"
 @d_general = private constant [12 x i8] c"12,1.23e-05\00"
@@ -309,6 +312,18 @@ fin_n1:
   %m2ok = and i1 %m2a, %m2b
   %m2i = zext i1 %m2ok to i32
   call void @lml_test_record(ptr @t_core_m2, i32 %m2i)
+
+  ; The first right-half match has a different leading byte. A shift
+  ; by one period reuses its suffix and finds the match at byte 79.
+  %late = call i32 @lml_str_find(ptr @d_find_late, ptr @d_find_period)
+  %late_ok = icmp eq i32 %late, 79
+  ; Reuse the long UTF-16 fixture with a folded match at the last 'a' run.
+  store i16 120, ptr %n127, align 2
+  %wide_late = call i32 @lml_wstr_find_bmp_icase(ptr %hay, ptr %ndl1)
+  %wide_ok = icmp eq i32 %wide_late, 8
+  %repeat_ok = and i1 %late_ok, %wide_ok
+  %repeat_pass = zext i1 %repeat_ok to i32
+  call void @lml_test_record(ptr @t_find_repeat, i32 %repeat_pass)
 
   ; M4 + XR-5 regression: bounded slice parsers, i64 overflow, f64 subnormals/NaN/Inf, sci fmt
   %p_null = call i32 @lml_parse_i64_slice(ptr null, i64 5, ptr %endp, ptr %iv)

@@ -1333,6 +1333,190 @@ ret0:
   ret i32 0
 }
 
+; Compare exactly the same units during factorization and matching. The
+; mode is constant at each public entry point, including the byte path.
+define internal i16 @find_unit(ptr captures(none) %s, i64 %i, i1 %wide) nounwind memory(read) alwaysinline {
+entry:
+  br i1 %wide, label %utf16, label %bytes
+bytes:
+  %bp = getelementptr i8, ptr %s, i64 %i
+  %byte = load i8, ptr %bp, align 1
+  %value = zext i8 %byte to i16
+  ret i16 %value
+utf16:
+  %wp = getelementptr i16, ptr %s, i64 %i
+  %unit = load i16, ptr %wp, align 2
+  %folded = call i16 @fold_bmp(i16 %unit)
+  ret i16 %folded
+}
+
+; Maximal suffix and its period for one of the two alphabet orders.
+; Compare the suffix at cut with the candidate at j, starting at offset k.
+define internal { i64, i64 } @maximal_suffix(ptr captures(none) %s, i64 %n, i1 %wide, i1 %reverse) nounwind memory(read) {
+entry:
+  br label %loop
+loop:
+  %cut = phi i64 [ 0, %entry ], [ %cut, %equal ], [ %cut, %skip ], [ %j, %replace ]
+  %j = phi i64 [ 1, %entry ], [ %next_j, %equal ], [ %beyond, %skip ], [ %succ, %replace ]
+  %k = phi i64 [ 0, %entry ], [ %next_k, %equal ], [ 0, %skip ], [ 0, %replace ]
+  %period = phi i64 [ 1, %entry ], [ %period, %equal ], [ %span, %skip ], [ 1, %replace ]
+  %right = add i64 %j, %k
+  %more = icmp ult i64 %right, %n
+  br i1 %more, label %compare, label %done
+compare:
+  %left = add i64 %cut, %k
+  %a = call i16 @find_unit(ptr %s, i64 %left, i1 %wide)
+  %b = call i16 @find_unit(ptr %s, i64 %right, i1 %wide)
+  %same = icmp eq i16 %a, %b
+  br i1 %same, label %equal, label %different
+equal:
+  %matched = add i64 %k, 1
+  %cycle = icmp eq i64 %matched, %period
+  %after = add i64 %j, %period
+  %next_j = select i1 %cycle, i64 %after, i64 %j
+  %next_k = select i1 %cycle, i64 0, i64 %matched
+  br label %loop
+different:
+  %smaller = icmp ult i16 %b, %a
+  %keep = xor i1 %smaller, %reverse
+  br i1 %keep, label %skip, label %replace
+skip:
+  %beyond = add i64 %right, 1
+  %span = sub i64 %beyond, %cut
+  br label %loop
+replace:
+  %succ = add i64 %j, 1
+  br label %loop
+done:
+  %r0 = insertvalue { i64, i64 } poison, i64 %cut, 0
+  %r = insertvalue { i64, i64 } %r0, i64 %period, 1
+  ret { i64, i64 } %r
+}
+
+; Start with a direct scan. Switch to Crochemore-Perrin Two-Way search
+; once unsuccessful comparisons have matched more than hl units in total.
+; The scan visits at most hl windows and overshoots by at most nl units.
+define internal i32 @find_units(ptr captures(none) %hay, i64 %hl, ptr captures(none) %needle, i64 %nl, i1 %wide) nounwind memory(read) alwaysinline {
+entry:
+  %overflow = icmp ugt i64 %hl, 2147483647
+  %longer = icmp ugt i64 %nl, %hl
+  %invalid = or i1 %overflow, %longer
+  br i1 %invalid, label %not_found, label %choose
+choose:
+  %limit = sub i64 %hl, %nl
+  %empty = icmp eq i64 %nl, 0
+  br i1 %empty, label %zero, label %start
+zero:
+  ret i32 0
+start:
+  %first = call i16 @find_unit(ptr %needle, i64 0, i1 %wide)
+  br label %scan
+scan:
+  %base = phi i64 [ 0, %start ], [ %succ, %advance ]
+  %spent = phi i64 [ 0, %start ], [ %total, %advance ]
+  %candidate = call i16 @find_unit(ptr %hay, i64 %base, i1 %wide)
+  %hit = icmp eq i16 %candidate, %first
+  br i1 %hit, label %test, label %advance
+test:
+  %offset = phi i64 [ 1, %scan ], [ %inc, %compare ]
+  %all = icmp eq i64 %offset, %nl
+  br i1 %all, label %direct, label %compare
+compare:
+  %abs = add i64 %base, %offset
+  %hc = call i16 @find_unit(ptr %hay, i64 %abs, i1 %wide)
+  %nc = call i16 @find_unit(ptr %needle, i64 %offset, i1 %wide)
+  %match = icmp eq i16 %hc, %nc
+  %inc = add i64 %offset, 1
+  br i1 %match, label %test, label %charge
+direct:
+  %result = trunc i64 %base to i32
+  ret i32 %result
+charge:
+  %cost = add i64 %spent, %offset
+  %expensive = icmp ugt i64 %cost, %hl
+  br i1 %expensive, label %factor, label %advance
+advance:
+  %total = phi i64 [ %spent, %scan ], [ %cost, %charge ]
+  %succ = add i64 %base, 1
+  %more = icmp ule i64 %succ, %limit
+  br i1 %more, label %scan, label %not_found
+factor:
+  %resume = add i64 %base, 1
+  %a = call { i64, i64 } @maximal_suffix(ptr %needle, i64 %nl, i1 %wide, i1 false)
+  %b = call { i64, i64 } @maximal_suffix(ptr %needle, i64 %nl, i1 %wide, i1 true)
+  %ca = extractvalue { i64, i64 } %a, 0
+  %cb = extractvalue { i64, i64 } %b, 0
+  %later = icmp ugt i64 %cb, %ca
+  %chosen = select i1 %later, { i64, i64 } %b, { i64, i64 } %a
+  %split = extractvalue { i64, i64 } %chosen, 0
+  %period = extractvalue { i64, i64 } %chosen, 1
+  %overlap = sub i64 %nl, %period
+  br label %prefix
+prefix:
+  %t = phi i64 [ 0, %factor ], [ %t1, %check ]
+  %complete = icmp eq i64 %t, %split
+  br i1 %complete, label %ready, label %check
+check:
+  %shifted = add i64 %t, %period
+  %u = call i16 @find_unit(ptr %needle, i64 %t, i1 %wide)
+  %v = call i16 @find_unit(ptr %needle, i64 %shifted, i1 %wide)
+  %same = icmp eq i16 %u, %v
+  %t1 = add i64 %t, 1
+  br i1 %same, label %prefix, label %aperiodic
+aperiodic:
+  ; The right-hand period does not extend to the whole pattern.
+  %suffix = sub i64 %nl, %split
+  %after = add i64 %suffix, 1
+  %left_longer = icmp ugt i64 %split, %after
+  %skip = select i1 %left_longer, i64 %split, i64 %after
+  br label %ready
+ready:
+  %step = phi i64 [ %period, %prefix ], [ %skip, %aperiodic ]
+  %reuse = phi i64 [ %overlap, %prefix ], [ 0, %aperiodic ]
+  br label %window
+window:
+  %i = phi i64 [ %resume, %ready ], [ %next, %mismatch ], [ %slide, %shift ]
+  %known = phi i64 [ 0, %ready ], [ 0, %mismatch ], [ %reuse, %shift ]
+  %in_range = icmp ule i64 %i, %limit
+  %past = icmp ugt i64 %known, %split
+  %begin = select i1 %past, i64 %known, i64 %split
+  br i1 %in_range, label %forward, label %not_found
+forward:
+  %j = phi i64 [ %begin, %window ], [ %j1, %right ]
+  %matched = icmp eq i64 %j, %nl
+  br i1 %matched, label %backward, label %right
+right:
+  %pos = add i64 %i, %j
+  %h = call i16 @find_unit(ptr %hay, i64 %pos, i1 %wide)
+  %n = call i16 @find_unit(ptr %needle, i64 %j, i1 %wide)
+  %eq = icmp eq i16 %h, %n
+  %j1 = add i64 %j, 1
+  br i1 %eq, label %forward, label %mismatch
+mismatch:
+  %delta = sub i64 %j1, %split
+  %next = add i64 %i, %delta
+  br label %window
+backward:
+  %k = phi i64 [ %split, %forward ], [ %prev, %left ]
+  %done = icmp ule i64 %k, %known
+  br i1 %done, label %found, label %left
+left:
+  %prev = sub i64 %k, 1
+  %at = add i64 %i, %prev
+  %hv = call i16 @find_unit(ptr %hay, i64 %at, i1 %wide)
+  %nv = call i16 @find_unit(ptr %needle, i64 %prev, i1 %wide)
+  %equal = icmp eq i16 %hv, %nv
+  br i1 %equal, label %backward, label %shift
+shift:
+  %slide = add i64 %i, %step
+  br label %window
+found:
+  %index = trunc i64 %i to i32
+  ret i32 %index
+not_found:
+  ret i32 -1
+}
+
 ; API: Locate the first exact byte substring. Return a byte offset or -1 when absent.
 define dso_local i32 @lml_str_find(ptr captures(address_is_null) %hay, ptr captures(address_is_null) %needle) nounwind memory(read) {
 entry:
@@ -1343,44 +1527,8 @@ entry:
 meas:
   %hl = call i64 @lml_strnlen(ptr %hay, i64 2147483648)
   %nl = call i64 @lml_strnlen(ptr %needle, i64 2147483648)
-  %overflow = icmp ugt i64 %hl, 2147483647
-  br i1 %overflow, label %not_found, label %check_empty
-check_empty:
-  %n0 = icmp eq i64 %nl, 0
-  br i1 %n0, label %ret0, label %chk
-chk:
-  %lt = icmp slt i64 %hl, %nl
-  br i1 %lt, label %not_found, label %prep
-prep:
-  %lim = sub i64 %hl, %nl
-  br label %outer
-outer:
-  %i = phi i64 [ 0, %prep ], [ %i1, %outer_next ]
-  %over = icmp sgt i64 %i, %lim
-  br i1 %over, label %not_found, label %inner
-inner:
-  %j = phi i64 [ 0, %outer ], [ %j1, %inner_ok ]
-  %done_j = icmp sge i64 %j, %nl
-  br i1 %done_j, label %found, label %cmp
-cmp:
-  %hi = add i64 %i, %j
-  %hp = getelementptr i8, ptr %hay, i64 %hi
-  %np = getelementptr i8, ptr %needle, i64 %j
-  %hc = load i8, ptr %hp, align 1
-  %nc = load i8, ptr %np, align 1
-  %eq = icmp eq i8 %hc, %nc
-  br i1 %eq, label %inner_ok, label %outer_next
-inner_ok:
-  %j1 = add i64 %j, 1
-  br label %inner
-outer_next:
-  %i1 = add i64 %i, 1
-  br label %outer
-found:
-  %index = trunc i64 %i to i32
-  ret i32 %index
-ret0:
-  ret i32 0
+  %result = call i32 @find_units(ptr %hay, i64 %hl, ptr %needle, i64 %nl, i1 false)
+  ret i32 %result
 not_found:
   ret i32 -1
 }
@@ -2207,46 +2355,8 @@ entry:
 meas:
   %hl = call i64 @lml_wstrnlen(ptr %haystack, i64 2147483648)
   %nl = call i64 @lml_wstrnlen(ptr %needle, i64 2147483648)
-  %overflow = icmp ugt i64 %hl, 2147483647
-  br i1 %overflow, label %not_found, label %check_empty
-check_empty:
-  %n0 = icmp eq i64 %nl, 0
-  br i1 %n0, label %ret0, label %chk
-chk:
-  %lt = icmp slt i64 %hl, %nl
-  br i1 %lt, label %not_found, label %prep
-prep:
-  %lim = sub i64 %hl, %nl
-  br label %outer
-outer:
-  %i = phi i64 [ 0, %prep ], [ %i1, %outer_next ]
-  %over = icmp sgt i64 %i, %lim
-  br i1 %over, label %not_found, label %inner
-inner:
-  %j = phi i64 [ 0, %outer ], [ %j1, %inner_ok ]
-  %done_j = icmp sge i64 %j, %nl
-  br i1 %done_j, label %found, label %cmp
-cmp:
-  %hi = add i64 %i, %j
-  %hp = getelementptr i16, ptr %haystack, i64 %hi
-  %np = getelementptr i16, ptr %needle, i64 %j
-  %hc0 = load i16, ptr %hp, align 2
-  %nc0 = load i16, ptr %np, align 2
-  %hc = call i16 @fold_bmp(i16 %hc0)
-  %nc = call i16 @fold_bmp(i16 %nc0)
-  %eq = icmp eq i16 %hc, %nc
-  br i1 %eq, label %inner_ok, label %outer_next
-inner_ok:
-  %j1 = add i64 %j, 1
-  br label %inner
-outer_next:
-  %i1 = add i64 %i, 1
-  br label %outer
-found:
-  %index = trunc i64 %i to i32
-  ret i32 %index
-ret0:
-  ret i32 0
+  %result = call i32 @find_units(ptr %haystack, i64 %hl, ptr %needle, i64 %nl, i1 true)
+  ret i32 %result
 not_found:
   ret i32 -1
 }

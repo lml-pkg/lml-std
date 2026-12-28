@@ -58,7 +58,7 @@ declare i32 @lml_json_consume_if_byte(ptr captures(none) %jc, i32 %ch)
 Skip whitespace, then consume a matching byte and return 1. Whitespace can be skipped even on mismatch (0).
 
 - [Implementation](../../json/json.ll#L266): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L615)
+- [Direct test](../../tests/test_std.ll#L630)
 
 ## lml_json_init
 
@@ -80,7 +80,7 @@ declare i32 @lml_json_match_literal(ptr captures(none) %jc, ptr captures(none) %
 Consume an exact literal prefix; restore the cursor on mismatch. Check the following delimiter separately.
 
 - [Implementation](../../json/json.ll#L280): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L672)
+- [Direct test](../../tests/test_std.ll#L687)
 
 ## lml_json_obj_get_raw
 

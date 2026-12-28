@@ -34,6 +34,7 @@ Run `lml decls` in your project to generate exact LLVM IR `declare` signatures.
 
 ## Strings and Linux syscalls
 
+- `lml_str_find` and `lml_wstr_find_bmp_icase` use linear time and constant extra space. They switch from a direct scan to Two-Way search when many candidate prefixes match.
 - String copies and appends support overlap and truncate valid UTF-8 and UTF-16 at character boundaries. Capacity includes the terminator. Append returns 0 for nonpositive capacity and returns the capacity unchanged if the destination has no terminator within it. Neither case writes to the destination.
 - `lml_str_len` and `lml_wstr_len` return `-1` above `INT32_MAX` code units. For oversized NUL-terminated inputs, searches return `-1`, suffix tests return false, and UTF conversion returns `-1` for buffer calls or null for allocating calls. Allocating conversions also reject output longer than `INT32_MAX`.
 - UTF-16 case-insensitive comparison and search share locale-independent single-unit BMP folding. Search offsets count original UTF-16 units. Lowercasing writes at most `cap` units without adding a terminator or splitting a surrogate pair. Multi-unit case expansions and supplementary case mappings are unsupported.
