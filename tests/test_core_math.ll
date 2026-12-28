@@ -976,6 +976,8 @@ entry:
 
 @scale_lerp = private constant [31 x i8] c"math/FP64 finite extrapolation\00"
 
+@lerp_residual = private constant [34 x i8] c"math/FP64 interpolation residuals\00"
+
 @scale_products = private constant [46 x i8] c"math/FP64 product cancellation and subnormals\00"
 
 define internal void @test_fp64_range() nounwind {
@@ -1005,6 +1007,30 @@ entry:
   %all_end = and i1 %all_lerp6, %ok_end
   %rc_lerp = zext i1 %all_end to i32
   call void @lml_test_record(ptr @scale_lerp, i32 %rc_lerp)
+  ; Reversing the segment must preserve the residual of 2^-55.
+  %forward = call double @lml_lerp_f64(double 0.25, double f0x3FEFFFFFFFFFFFFF, double f0xC007FFFFFFFFFFFF)
+  %reverse = call double @lml_lerp_f64(double 0.75, double f0xC007FFFFFFFFFFFF, double f0x3FEFFFFFFFFFFFFF)
+  %forward_ok = fcmp oeq double %forward, f0x3C80000000000000
+  %reverse_ok = fcmp oeq double %reverse, %forward
+  %residual_ok = and i1 %forward_ok, %reverse_ok
+  ; In minimum-subnormal units, -10 + 0.75*12 = -1 and 1.5 rounds to 2.
+  %tiny = call double @lml_lerp_f64(double 0.75, double f0x800000000000000A, double f0x0000000000000002)
+  %tie = call double @lml_lerp_f64(double 0.5, double f0x0000000000000001, double f0x0000000000000002)
+  %tiny_ok = fcmp oeq double %tiny, f0x8000000000000001
+  %tie_ok = fcmp oeq double %tie, f0x0000000000000002
+  %units_ok = and i1 %tiny_ok, %tie_ok
+  %before = call double @lml_lerp_f64(double f0x3FEFFFFFFFFFFFFF, double 1.0, double f0x3C90000000000000)
+  %at = call double @lml_lerp_f64(double 1.0, double 1.0, double f0x3C90000000000000)
+  %after = call double @lml_lerp_f64(double f0x3FF0000000000001, double 1.0, double f0x3C90000000000000)
+  %before_ok = fcmp oeq double %before, f0x3CA8000000000000
+  %at_ok = fcmp oeq double %at, f0x3C90000000000000
+  %after_ok = fcmp olt double %after, %at
+  %near_ok = and i1 %before_ok, %after_ok
+  %end_ok = and i1 %near_ok, %at_ok
+  %values_ok = and i1 %units_ok, %residual_ok
+  %lerp_ok = and i1 %values_ok, %end_ok
+  %rc_residual = zext i1 %lerp_ok to i32
+  call void @lml_test_record(ptr @lerp_residual, i32 %rc_residual)
   %products0 = call double @lml_diff_of_products_f64(double f0x7FEFFFFFFFFFFFFF, double 2.0, double f0x7FEFFFFFFFFFFFFF, double 2.0)
   %ok_products0 = fcmp oeq double %products0, 0.0
   %products1 = call double @lml_diff_of_products_f64(double f0x7FEFFFFFFFFFFFFF, double 2.0, double f0x7FEFFFFFFFFFFFFF, double 1.0)

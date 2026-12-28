@@ -518,7 +518,7 @@ entry:
   %inf = call i1 @llvm.is.fpclass.f64(double %step, i32 516)
   %same = xor i1 %cross, true
   %overflow = and i1 %inf, %same
-  br i1 %overflow, label %extrapolate, label %regular
+  br i1 %overflow, label %extrapolate, label %check
 extrapolate:
   ; Retain the subtraction error as well. Quarter scale leaves enough
   ; room for a step up to twice the largest finite value.
@@ -537,9 +537,41 @@ extrapolate:
   %valid = fcmp ord double %scaled, %scaled
   %result = select i1 %valid, double %scaled, double %linear
   br label %regular
+check:
+  %fast = select i1 %cross, double %weighted, double %linear
+  ; Recompute after eight bits of cancellation to preserve a
+  ; small residual. Products near underflow may round to zero.
+  %av = call double @llvm.fabs.f64(double %fast)
+  %aa = call double @llvm.fabs.f64(double %a)
+  %threshold = fmul double %aa, 0.00390625
+  %cancel = fcmp olt double %av, %threshold
+  %tiny = fcmp olt double %av, f0x0360000000000000 ; 2^-969
+  %small = or i1 %tiny, %cancel
+  br i1 %small, label %recover, label %regular
+recover:
+  ; Use a + t*(b-a) unless the slope itself overflowed or t is
+  ; close to 1, where 1-t is exact and the weighted form is stable.
+  %slope_inf = call i1 @llvm.is.fpclass.f64(double %d, i32 516)
+  %lo = fcmp oge double %t, 0.5
+  %hi = fcmp ole double %t, 2.0
+  %near = and i1 %lo, %hi
+  %use_weights = or i1 %slope_inf, %near
+  %lhs = select i1 %use_weights, double 1.0, double %b
+  %rhs = select i1 %use_weights, double %t, double %a
+  %negative_rhs = fneg double %rhs
+  %difference = call { double, double } @two_sum_f64(double %lhs, double %negative_rhs)
+  %difference_err = extractvalue { double, double } %difference, 1
+  %factor_t = select i1 %use_weights, double %b, double %d
+  %factor_a = select i1 %use_weights, double %u, double 1.0
+  %sum = call double @lml_sum_of_products_f64(double %t, double %factor_t, double %factor_a, double %a)
+  %error_factor = select i1 %use_weights, double %a, double %t
+  %low_term = fmul double %error_factor, %difference_err
+  %refined = fadd double %sum, %low_term
+  %ok = fcmp ord double %refined, %refined
+  %restored = select i1 %ok, double %refined, double %fast
+  br label %regular
 regular:
-  %value = phi double [ %linear, %entry ], [ %result, %extrapolate ]
-  %v = select i1 %cross, double %weighted, double %value
+  %v = phi double [ %fast, %check ], [ %result, %extrapolate ], [ %restored, %recover ]
   %a_or_v = select i1 %use_a, double %a, double %v
   %r = select i1 %one, double %b, double %a_or_v
   ret double %r

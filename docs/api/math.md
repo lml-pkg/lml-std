@@ -244,8 +244,8 @@ declare double @lml_diff_of_products_f64(double %a, double %b, double %c, double
 
 FP64: Compute a*b - c*d with double-double error compensation against catastrophic cancellation.
 
-- [Implementation](../../math/float_bits.ll#L661): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L1008)
+- [Implementation](../../math/float_bits.ll#L693): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_core_math.ll#L1034)
 
 ## lml_div_then_next_down
 
@@ -475,7 +475,7 @@ declare i32 @lml_find_interval_f64(i32 %n, ptr captures(address_is_null) %arr, d
 
 FP64: Search n nondecreasing doubles; choose the rightmost lower endpoint, clamped to [0,n-2]. Returns 0 for n below 2.
 
-- [Implementation](../../math/float_bits.ll#L904): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../math/float_bits.ll#L936): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_core_math.ll#L672)
 
 ## lml_floor
@@ -685,7 +685,7 @@ declare double @lml_lerp_f64(double %t, double %a, double %b)
 FP64: Interpolate from a at t=0 to b at t=1. Values outside [0,1] extrapolate.
 
 - [Implementation](../../math/float_bits.ll#L500): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L1000)
+- [Direct test](../../tests/test_core_math.ll#L1002)
 
 ## lml_lerpf
 
@@ -937,7 +937,7 @@ declare i32 @lml_quadratic_f64(double %a, double %b, double %c, ptr captures(non
 
 FP64: Solve a*x² + b*x + c = 0 with compensated discriminant. Supply two writable double slots and check success before reading roots.
 
-- [Implementation](../../math/float_bits.ll#L771): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../math/float_bits.ll#L803): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_core_math.ll#L662)
 
 ## lml_rint
@@ -959,7 +959,7 @@ declare double @lml_safe_acos_f64(double %x)
 
 FP64: Clamp to [-1,1] before arccosine. Returns radians.
 
-- [Implementation](../../math/float_bits.ll#L569): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../math/float_bits.ll#L601): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_core_math.ll#L644)
 
 ## lml_safe_acosf
@@ -981,7 +981,7 @@ declare double @lml_safe_asin_f64(double %x)
 
 FP64: Clamp to [-1,1] before arcsine. Returns radians.
 
-- [Implementation](../../math/float_bits.ll#L558): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../math/float_bits.ll#L590): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_core_math.ll#L643)
 
 ## lml_safe_asinf
@@ -1003,7 +1003,7 @@ declare double @lml_safe_sqrt_f64(double %x)
 
 FP64: Clamp negative input to zero before square root. NaN propagates.
 
-- [Implementation](../../math/float_bits.ll#L549): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../math/float_bits.ll#L581): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_core_math.ll#L642)
 
 ## lml_safe_sqrtf
@@ -1168,8 +1168,8 @@ declare double @lml_sum_of_products_f64(double %a, double %b, double %c, double 
 
 FP64: Compute a*b + c*d with double-double error compensation against catastrophic cancellation.
 
-- [Implementation](../../math/float_bits.ll#L669): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L1022)
+- [Implementation](../../math/float_bits.ll#L701): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_core_math.ll#L1048)
 
 ## lml_tan
 
