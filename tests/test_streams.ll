@@ -197,6 +197,7 @@ entry:
   %wr = call i32 @lml_process_fd_write_all(i32 -1, ptr %byte, i32 1)
   %rd = call i32 @lml_process_fd_read_all(i32 -1, ptr %buf)
   %io = icmp eq i32 %wr, %rd
+  call void @test_post_headers()
   %post = call i32 @lml_http1_post_json(ptr @badurl, ptr null, i32 0, ptr null, ptr null, ptr %buf)
   %no_post = icmp eq i32 %post, 0
   %h = call i32 @lml_http1_header_end(ptr @hdr, i32 38)
@@ -326,5 +327,76 @@ entry:
   %flags = zext i1 %both to i32
   %ok = and i32 %flags, %last
   call void @lml_test_record(ptr @name_line_end, i32 %ok)
+  ret void
+}
+
+@post_name = private unnamed_addr constant [42 x i8] c"http1/interim and bodyless POST responses\00"
+@post_seq = private unnamed_addr constant [112 x i8] c"HTTP/1.1 100 Continue\0D\0A\0D\0AHTTP/1.1 103 Early Hints\0D\0ALink: </a>\0D\0A\0D\0AHTTP/1.1 200 OK\0D\0ATransfer-Encoding: chunked\0D\0A\0D\0A"
+@post_empty = private unnamed_addr constant [27 x i8] c"HTTP/1.1 204 No Content\0D\0A\0D\0A"
+@post_switch = private unnamed_addr constant [83 x i8] c"HTTP/1.1 101 Switching Protocols\0D\0A\0D\0AHTTP/1.1 200 OK\0D\0ATransfer-Encoding: chunked\0D\0A\0D\0A"
+@post_bad = private unnamed_addr constant [49 x i8] c"HTTP/1.1 100 Continue\0D\0A\0D\0AHTTP/1.1 404 Missing\0D\0A\0D\0A"
+
+declare hidden i32 @http1_decode_from(ptr, i32, ptr, i1, ptr) nounwind
+declare hidden i32 @http1_post_headers(ptr, i32, i32, ptr, ptr, ptr) nounwind
+
+define internal void @test_post_headers() nounwind {
+entry:
+  %cursor = alloca i32, align 4
+  %cl = alloca i32, align 4
+  %chunked = alloca i32, align 4
+  store i32 0, ptr %cursor, align 4
+  br label %byte
+byte:
+  ; Simulate one byte per read, including all splits of CRLF CRLF.
+  %old = phi i32 [ 0, %entry ], [ %n, %partial ]
+  %n = add i32 %old, 1
+  %end = call i32 @http1_post_headers(ptr @post_seq, i32 %n, i32 %old, ptr %cursor, ptr %cl, ptr %chunked)
+  %last = icmp eq i32 %n, 112
+  br i1 %last, label %check, label %partial
+partial:
+  %pending = icmp eq i32 %end, 0
+  br i1 %pending, label %byte, label %fail
+check:
+  %flag = load i32, ptr %chunked, align 4
+  %framed = icmp eq i32 %flag, 1
+  %offset = icmp eq i32 %end, 112
+  store i32 0, ptr %cursor, align 4
+  %all = call i32 @http1_post_headers(ptr @post_seq, i32 112, i32 0, ptr %cursor, ptr %cl, ptr %chunked)
+  %batch = icmp eq i32 %all, 112
+  store i32 0, ptr %cursor, align 4
+  %no_content = call i32 @http1_post_headers(ptr @post_empty, i32 27, i32 0, ptr %cursor, ptr %cl, ptr %chunked)
+  %size = load i32, ptr %cl, align 4
+  %empty = icmp eq i32 %size, 0
+  %done = icmp eq i32 %no_content, 27
+  store i32 0, ptr %cursor, align 4
+  %upgrade = call i32 @http1_post_headers(ptr @post_switch, i32 83, i32 0, ptr %cursor, ptr %cl, ptr %chunked)
+  %reject = icmp eq i32 %upgrade, -1
+  store i32 0, ptr %cursor, align 4
+  %bad = call i32 @http1_post_headers(ptr @post_bad, i32 49, i32 0, ptr %cursor, ptr %cl, ptr %chunked)
+  %status = icmp eq i32 %bad, -1
+  ; A split final chunk resumes after the validated data chunk.
+  store i32 0, ptr %cursor, align 4
+  %part = call i32 @http1_decode_from(ptr @chunk, i32 9, ptr null, i1 false, ptr %cursor)
+  %pos = load i32, ptr %cursor, align 4
+  %rest = call i32 @http1_decode_from(ptr @chunk, i32 12, ptr null, i1 false, ptr %cursor)
+  %resume = icmp eq i32 %pos, 7
+  %waiting = icmp eq i32 %part, 0
+  %complete = icmp eq i32 %rest, 1
+  %split = and i1 %resume, %waiting
+  %chunks = and i1 %split, %complete
+  %a = and i1 %framed, %offset
+  %b = and i1 %a, %batch
+  %c = and i1 %empty, %done
+  %d = and i1 %reject, %status
+  %e = and i1 %b, %c
+  %headers = and i1 %e, %d
+  %ok = and i1 %headers, %chunks
+  br label %record
+fail:
+  br label %record
+record:
+  %passed = phi i1 [ false, %fail ], [ %ok, %check ]
+  %result = zext i1 %passed to i32
+  call void @lml_test_record(ptr @post_name, i32 %result)
   ret void
 }

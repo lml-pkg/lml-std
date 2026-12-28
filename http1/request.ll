@@ -15,6 +15,7 @@ declare i32 @lml_str_len(ptr captures(address_is_null))
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg)
 declare i32 @lml_http1_header_end(ptr captures(none) %data, i32 %len) nounwind memory(argmem: read)
 declare i32 @lml_http1_parse_headers(ptr captures(none) %data, i32 %hdr_end, ptr captures(none) %out_status, ptr captures(none) %out_cl, ptr captures(none) %out_chunked) nounwind
+declare hidden i32 @http1_decode_from(ptr captures(none), i32, ptr captures(none), i1, ptr captures(none)) nounwind
 declare i32 @lml_http1_decode_chunked(ptr captures(none) %data, i32 %len, ptr captures(none) %out_buf, i1 %do_write) nounwind
 declare i64 @lml_tcp_connect_host(ptr captures(address_is_null) %host, i32 %port, i32 %timeout_ms) nounwind
 declare i32 @lml_tcp_recv(i64 %fd, ptr captures(none) %buf, i32 %cap, i32 %timeout_ms) nounwind
@@ -52,12 +53,67 @@ fail:
   ret i1 false
 }
 
+; Return the absolute body offset of a successful final response, zero if
+; another read is needed, or -1 on failure. Keep offsets across buffer moves.
+; The caller retains the full sequence for the aggregate response limit.
+define hidden i32 @http1_post_headers(ptr captures(none) %data, i32 %len, i32 %old_len, ptr captures(none) %cursor, ptr captures(none) %cl, ptr captures(none) %chunked) nounwind {
+entry:
+  %status = alloca i32, align 4
+  %first = load i32, ptr %cursor, align 4
+  ; A split CRLF CRLF needs at most three bytes of overlap.
+  %tail = sub i32 %old_len, 3
+  br label %scan
+scan:
+  %start = phi i32 [ %first, %entry ], [ %end, %interim ]
+  %after = icmp sgt i32 %tail, %start
+  %offset = select i1 %after, i32 %tail, i32 %start
+  %p = getelementptr i8, ptr %data, i32 %offset
+  %left = sub i32 %len, %offset
+  %found = call i32 @lml_http1_header_end(ptr %p, i32 %left)
+  %complete = icmp sge i32 %found, 0
+  br i1 %complete, label %parse, label %partial
+partial:
+  store i32 %start, ptr %cursor, align 4
+  ret i32 0
+parse:
+  %end = add i32 %offset, %found
+  %size = sub i32 %end, %start
+  %header = getelementptr i8, ptr %data, i32 %start
+  %ok = call i32 @lml_http1_parse_headers(ptr %header, i32 %size, ptr %status, ptr %cl, ptr %chunked)
+  %parsed = icmp ne i32 %ok, 0
+  br i1 %parsed, label %classify, label %fail
+classify:
+  %code = load i32, ptr %status, align 4
+  %class = udiv i32 %code, 100
+  switch i32 %class, label %fail [
+    i32 1, label %interim
+    i32 2, label %final
+  ]
+interim:
+  ; RFC 9110 section 15.2. The client cannot switch protocols.
+  %upgrade = icmp eq i32 %code, 101
+  br i1 %upgrade, label %fail, label %scan
+final:
+  %empty = icmp eq i32 %code, 204
+  br i1 %empty, label %no_content, label %done
+no_content:
+  ; RFC 9112 section 6.3. Finish at the empty line regardless of framing fields.
+  store i32 0, ptr %cl, align 4
+  store i32 0, ptr %chunked, align 4
+  br label %done
+done:
+  ret i32 %end
+fail:
+  ret i32 -1
+}
+
 define internal i32 @post_request(ptr captures(none) %url, ptr captures(address_is_null) %body, i32 %body_len, ptr captures(address_is_null) %hdr1, ptr captures(address_is_null) %hdr2, ptr captures(none) %out_body_buf) nounwind {
 entry:
   %host_buf = alloca [256 x i8], align 1
   %req = alloca %struct.LmlByteBuf, align 8
   %raw = alloca %struct.LmlByteBuf, align 8
-  %st_code = alloca i32, align 4
+  %header_pos = alloca i32, align 4
+  %chunk_pos = alloca i32, align 4
   %cl_val = alloca i32, align 4
   %is_ch = alloca i32, align 4
   ; url starts with "http://" (7 bytes)
@@ -246,7 +302,8 @@ recv_prep:
 
 recv_start:
   call void @lml_buf_init(ptr %raw)
-  store i32 0, ptr %st_code, align 4
+  store i32 0, ptr %header_pos, align 4
+  store i32 0, ptr %chunk_pos, align 4
   store i32 -1, ptr %cl_val, align 4
   store i32 0, ptr %is_ch, align 4
   %raw_dp = getelementptr %struct.LmlByteBuf, ptr %raw, i64 0, i32 0
@@ -254,7 +311,7 @@ recv_start:
   br label %recv_loop
 
 recv_loop:
-  %hdr_end = phi i32 [ -1, %recv_start ], [ %hdr_end_n, %recv_cont ]
+  %hdr_end = phi i32 [ 0, %recv_start ], [ %hdr_end_n, %recv_cont ]
   %rn = call i32 @lml_tcp_recv(i64 %fd, ptr %chunk, i32 4096, i32 30000)
   %rn_pos = icmp sgt i32 %rn, 0
   br i1 %rn_pos, label %recv_push, label %recv_eof_or_err
@@ -272,28 +329,19 @@ recv_push_do:
 chk_hdrs_yet:
   %r_data = load ptr, ptr %raw_dp, align 8
   %r_len = load i32, ptr %raw_lp, align 4
-  %have_hdr = icmp sge i32 %hdr_end, 0
+  %have_hdr = icmp sgt i32 %hdr_end, 0
   br i1 %have_hdr, label %chk_body_done, label %try_find_hdr
 
 try_find_hdr:
-  %he = call i32 @lml_http1_header_end(ptr %r_data, i32 %r_len)
-  %found_h = icmp sge i32 %he, 0
-  br i1 %found_h, label %parse_h, label %recv_cont_nohdr
-
-parse_h:
-  %ph_ok = call i32 @lml_http1_parse_headers(ptr %r_data, i32 %he, ptr %st_code, ptr %cl_val, ptr %is_ch)
-  %ph_good = icmp ne i32 %ph_ok, 0
-  br i1 %ph_good, label %chk_2xx_early, label %fail_recv
-
-chk_2xx_early:
-  %sc_e = load i32, ptr %st_code, align 4
-  %sc_ge = icmp sge i32 %sc_e, 200
-  %sc_lt = icmp slt i32 %sc_e, 300
-  %sc_ok = and i1 %sc_ge, %sc_lt
-  br i1 %sc_ok, label %chk_body_done, label %fail_recv
+  %he = call i32 @http1_post_headers(ptr %r_data, i32 %r_len, i32 %cur_len, ptr %header_pos, ptr %cl_val, ptr %is_ch)
+  %found_h = icmp sgt i32 %he, 0
+  br i1 %found_h, label %chk_body_done, label %check_partial
+check_partial:
+  %partial = icmp eq i32 %he, 0
+  br i1 %partial, label %recv_cont, label %fail_recv
 
 chk_body_done:
-  %he_cur = phi i32 [ %hdr_end, %chk_hdrs_yet ], [ %he, %chk_2xx_early ]
+  %he_cur = phi i32 [ %hdr_end, %chk_hdrs_yet ], [ %he, %try_find_hdr ]
   %avail = sub i32 %r_len, %he_cur
   %ch_flag = load i32, ptr %is_ch, align 4
   %is_chunked = icmp ne i32 %ch_flag, 0
@@ -302,7 +350,7 @@ chk_body_done:
 chk_chunked_done:
   %he64 = zext i32 %he_cur to i64
   %bptr = getelementptr i8, ptr %r_data, i64 %he64
-  %cd = call i32 @lml_http1_decode_chunked(ptr %bptr, i32 %avail, ptr %out_body_buf, i1 false)
+  %cd = call i32 @http1_decode_from(ptr %bptr, i32 %avail, ptr %out_body_buf, i1 false, ptr %chunk_pos)
   %cd_done = icmp eq i32 %cd, 1
   br i1 %cd_done, label %recv_done, label %chk_cd_bad
 chk_cd_bad:
@@ -317,11 +365,8 @@ chk_cl_len:
   %cl_full = icmp sge i32 %avail, %cl
   br i1 %cl_full, label %recv_done, label %recv_cont
 
-recv_cont_nohdr:
-  br label %recv_cont
-
 recv_cont:
-  %hdr_end_n = phi i32 [ -1, %recv_cont_nohdr ], [ %he_cur, %chk_cd_bad ], [ %he_cur, %chk_cl_done ], [ %he_cur, %chk_cl_len ]
+  %hdr_end_n = phi i32 [ 0, %check_partial ], [ %he_cur, %chk_cd_bad ], [ %he_cur, %chk_cl_done ], [ %he_cur, %chk_cl_len ]
   br label %recv_loop
 
 recv_eof_or_err:
@@ -332,15 +377,8 @@ recv_done:
   %he_final = phi i32 [ %he_cur, %chk_chunked_done ], [ %he_cur, %chk_cl_len ], [ %hdr_end, %recv_eof_or_err ]
   call i64 @lml_tcp_close(i64 %fd)
   call void @lml_free(ptr %chunk)
-  %has_final_h = icmp sge i32 %he_final, 0
-  br i1 %has_final_h, label %extract_body, label %fail_raw
-
-extract_body:
-  %sc_f = load i32, ptr %st_code, align 4
-  %s200 = icmp sge i32 %sc_f, 200
-  %s300 = icmp slt i32 %sc_f, 300
-  %s_ok = and i1 %s200, %s300
-  br i1 %s_ok, label %decode_body, label %fail_raw
+  %has_final_h = icmp sgt i32 %he_final, 0
+  br i1 %has_final_h, label %decode_body, label %fail_raw
 
 decode_body:
   %rd_f = load ptr, ptr %raw_dp, align 8
