@@ -7,6 +7,7 @@ declare i1 @llvm.is.fpclass.f64(double, i32 immarg)
 declare float @llvm.sqrt.f32(float)
 declare double @llvm.sqrt.f64(double)
 declare double @llvm.fabs.f64(double)
+declare double @llvm.copysign.f64(double, double)
 declare float @llvm.fmuladd.f32(float, float, float)
 declare i32 @llvm.ctlz.i32(i32, i1)
 declare float @lml_powf(float, float)
@@ -527,7 +528,7 @@ extrapolate:
   %error = extractvalue { double, double } %pair, 1
   %tq = fmul double %t, 0.25
   %aq = fmul double %a, 0.25
-  %scaled_pair = call { double, double } @product_sum(double %tq, double %d, double %aq, double 1.0)
+  %scaled_pair = call { double, double } @product_sum(double %tq, double %d, double %aq, double 1.0, i1 false)
   %base = extractvalue { double, double } %scaled_pair, 0
   %tail = extractvalue { double, double } %scaled_pair, 1
   %extra = fmul double %tq, %error
@@ -673,7 +674,7 @@ entry:
   ret { double, double } %r1
 }
 
-define internal { double, double } @product_sum(double %a, double %b, double %c, double %d) nounwind memory(none) alwaysinline {
+define internal { double, double } @product_sum(double %a, double %b, double %c, double %d, i1 %scaled) nounwind memory(none) alwaysinline {
 entry:
   %ab = call { double, double } @two_prod_f64(double %a, double %b)
   %ab_h = extractvalue { double, double } %ab, 0
@@ -685,7 +686,49 @@ entry:
   %sl = extractvalue { double, double } %s, 1
   %tl = fadd double %ab_l, %cd_l
   %err = fadd double %sl, %tl
-  %pair = insertvalue { double, double } %s, double %err, 1
+  ; A half-ulp residual is a nonzero power of two. Recover the
+  ; bits lost while combining the corrections to break such ties.
+  %bits = bitcast double %err to i64
+  %fraction = shl i64 %bits, 12
+  %power = icmp eq i64 %fraction, 0
+  %nonzero = fcmp one double %err, 0.0
+  %possible = and i1 %power, %nonzero
+  br i1 %possible, label %check, label %done
+check:
+  ; Rounding the residual to odd keeps its side of the midpoint.
+  ; The final addition must discard at least two bits to use this.
+  %hi = extractvalue { double, double } %s, 0
+  %hmag = call double @llvm.fabs.f64(double %hi)
+  %lmag = call double @llvm.fabs.f64(double %err)
+  %quarter = fmul double %hmag, 0.25
+  %narrow = fcmp olt double %lmag, %quarter
+  %t = call { double, double } @two_sum_f64(double %ab_l, double %cd_l)
+  %te = extractvalue { double, double } %t, 1
+  %r = call { double, double } @two_sum_f64(double %sl, double %tl)
+  %re = extractvalue { double, double } %r, 1
+  %tail = fadd double %te, %re
+  ; The scaled path has already excluded exact zero inputs. Even if
+  ; the smaller product underflowed entirely, its signed zero still
+  ; tells which way to round.
+  %za = fcmp oeq double %ab_h, 0.0
+  %zb = fcmp oeq double %cd_h, 0.0
+  %zero = or i1 %za, %zb
+  %u = select i1 %za, double %a, double %c
+  %v = select i1 %za, double %b, double %d
+  %nz_u = fcmp one double %u, 0.0
+  %nz_v = fcmp one double %v, 0.0
+  %nz = and i1 %nz_u, %nz_v
+  %present = or i1 %nz, %scaled
+  %underflow = and i1 %zero, %present
+  %small = select i1 %za, double %ab_h, double %cd_h
+  %side = call double @llvm.copysign.f64(double 1.0, double %small)
+  %sticky = select i1 %underflow, double %side, double %tail
+  %odd = call double @round_for_narrowing(double %err, double %sticky, i1 false)
+  %updated = select i1 %narrow, double %odd, double %err
+  br label %done
+done:
+  %low = phi double [ %err, %entry ], [ %updated, %check ]
+  %pair = insertvalue { double, double } %s, double %low, 1
   ret { double, double } %pair
 }
 
@@ -714,7 +757,7 @@ entry:
   %risk = or i1 %large, %tiny
   br i1 %risk, label %check, label %normal
 normal:
-  %pair = call { double, double } @product_sum(double %a, double %b, double %c, double %d)
+  %pair = call { double, double } @product_sum(double %a, double %b, double %c, double %d, i1 false)
   %hi = extractvalue { double, double } %pair, 0
   %lo = extractvalue { double, double } %pair, 1
   %result = fadd double %hi, %lo
@@ -755,7 +798,7 @@ scale:
   %bs = call double @lml_ldexp(double %b, i32 %nb)
   %cs = call double @lml_ldexp(double %c, i32 %nc)
   %ds = call double @lml_ldexp(double %d, i32 %nd)
-  %scaled = call { double, double } @product_sum(double %as, double %bs, double %cs, double %ds)
+  %scaled = call { double, double } @product_sum(double %as, double %bs, double %cs, double %ds, i1 true)
   %h = extractvalue { double, double } %scaled, 0
   %l = extractvalue { double, double } %scaled, 1
   %sum = call { double, double } @two_sum_f64(double %h, double %l)

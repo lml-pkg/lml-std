@@ -639,6 +639,7 @@ entry:
   %ok_lr1 = fcmp oeq double %lr1, 6.0
   %ok_lrm = fcmp oeq double %lrm, 2.0
   call void @test_fp64_range()
+  call void @test_product_midpoints()
   %ssq = call double @lml_safe_sqrt_f64(double -1.0)
   %sas = call double @lml_safe_asin_f64(double -2.0)
   %sac = call double @lml_safe_acos_f64(double 2.0)
@@ -1069,5 +1070,42 @@ entry:
   %total = and i1 %all_products9, %rounding
   %rc_products = zext i1 %total to i32
   call void @lml_test_record(ptr @scale_products, i32 %rc_products)
+  ret void
+}
+
+@product_midpoints = private constant [28 x i8] c"math/FP64 product midpoints\00"
+
+define internal void @test_product_midpoints() nounwind {
+entry:
+  ; (2^27 - 1) * (2^27 + 1) * 2^970 is the exact overflow midpoint.
+  ; Any negative correction, even below 2^-1074, makes DBL_MAX nearer.
+  %below = call double @lml_diff_of_products_f64(double f0x5FEFFFFFFC000000, double f0x5FF0000002000000, double 1.0, double 1.0)
+  %negative = call double @lml_sum_of_products_f64(double f0x0000000000000001, double f0x0000000000000001, double f0xDFEFFFFFFC000000, double f0x5FF0000002000000)
+  %tie = call double @lml_sum_of_products_f64(double f0x5FEFFFFFFC000000, double f0x5FF0000002000000, double -0.0, double 1.0)
+  %above = call double @lml_sum_of_products_f64(double f0x5FEFFFFFFC000000, double f0x5FF0000002000000, double 1.0, double 1.0)
+  ; The sum of the two rounded products can also be a midpoint.
+  ; The second product here is 2^970 - 2^866.
+  %split = call double @lml_sum_of_products_f64(double f0x7FEFFFFFFFFFFFFF, double 1.0, double f0x5E3FFFFFFFFFFFFE, double f0x5E40000000000001)
+  %a = fcmp oeq double %below, f0x7FEFFFFFFFFFFFFF
+  %b = fcmp oeq double %negative, f0xFFEFFFFFFFFFFFFF
+  %c = fcmp oeq double %tie, +inf
+  %d = fcmp oeq double %above, +inf
+  ; Move the same midpoint to immediately below 1 and also test one above.
+  %prev = call double @lml_diff_of_products_f64(double f0x3FEFFFFFFC000000, double f0x3FF0000002000000, double f0x37D0000000000000, double 1.0)
+  %next = call double @lml_sum_of_products_f64(double 3.0, double f0x3FD5555555555556, double f0x0000000000000001, double f0x0000000000000001)
+  %even = call double @lml_sum_of_products_f64(double 0.0, double 1.0, double 3.0, double f0x3FD5555555555556)
+  %e = fcmp oeq double %prev, f0x3FEFFFFFFFFFFFFF
+  %f = fcmp oeq double %next, f0x3FF0000000000001
+  %g = fcmp oeq double %even, 1.0
+  %h = fcmp oeq double %split, f0x7FEFFFFFFFFFFFFF
+  %ab = and i1 %a, %b
+  %cd = and i1 %c, %d
+  %ef = and i1 %e, %f
+  %abcd = and i1 %ab, %cd
+  %gh = and i1 %g, %h
+  %efgh = and i1 %ef, %gh
+  %ok = and i1 %abcd, %efgh
+  %rc = zext i1 %ok to i32
+  call void @lml_test_record(ptr @product_midpoints, i32 %rc)
   ret void
 }
