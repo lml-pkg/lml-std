@@ -206,21 +206,16 @@ entry:
   ret float %r
 }
 
-; TwoSum of two exact widened products. If the sum is inexact and
-; even, move one binary64 bit toward the exact result (round to odd).
-; This preserves which side of a binary32 midpoint the sum lies on.
-define internal float @round_products(double %a, double %b) nounwind memory(none) alwaysinline {
+; Round to odd before narrowing by two or more bits. When discarding
+; precisely one bit the odd values themselves are midpoints, so nudge
+; those instead. In both cases use the side given by the residual.
+define internal double @round_for_narrowing(double %s, double %err, i1 %single_bit) nounwind memory(none) alwaysinline {
 entry:
-  %s = fadd double %a, %b
-  %v = fsub double %s, %a
-  %u = fsub double %s, %v
-  %da = fsub double %a, %u
-  %db = fsub double %b, %v
-  %err = fadd double %da, %db
   %bits = bitcast double %s to i64
   %odd = trunc i64 %bits to i1
   %exact = fcmp ueq double %err, 0.0
-  %keep = or i1 %odd, %exact
+  %safe = xor i1 %odd, %single_bit
+  %keep = or i1 %safe, %exact
   %negative = icmp slt i64 %bits, 0
   %below = fcmp olt double %err, 0.0
   %down = xor i1 %negative, %below
@@ -228,6 +223,16 @@ entry:
   %next = add i64 %bits, %step
   %rounded = select i1 %keep, i64 %bits, i64 %next
   %d = bitcast i64 %rounded to double
+  ret double %d
+}
+
+; The two widened binary32 products are exact.
+define internal float @round_products(double %a, double %b) nounwind memory(none) alwaysinline {
+entry:
+  %pair = call { double, double } @two_sum_f64(double %a, double %b)
+  %sum = extractvalue { double, double } %pair, 0
+  %err = extractvalue { double, double } %pair, 1
+  %d = call double @round_for_narrowing(double %sum, double %err, i1 false)
   %r = fptrunc double %d to float
   ret float %r
 }
@@ -508,7 +513,33 @@ entry:
   %an = fcmp olt double %a, 0.0
   %bn = fcmp olt double %b, 0.0
   %cross = xor i1 %an, %bn
-  %v = select i1 %cross, double %weighted, double %linear
+  ; Outside [0,1] the step can overflow before cancellation with a.
+  ; Opposite signs already use the weighted form and cannot cancel there.
+  %inf = call i1 @llvm.is.fpclass.f64(double %step, i32 516)
+  %same = xor i1 %cross, true
+  %overflow = and i1 %inf, %same
+  br i1 %overflow, label %extrapolate, label %regular
+extrapolate:
+  ; Retain the subtraction error as well. Quarter scale leaves enough
+  ; room for a step up to twice the largest finite value.
+  %na = fneg double %a
+  %pair = call { double, double } @two_sum_f64(double %b, double %na)
+  %error = extractvalue { double, double } %pair, 1
+  %tq = fmul double %t, 0.25
+  %aq = fmul double %a, 0.25
+  %scaled_pair = call { double, double } @product_sum(double %tq, double %d, double %aq, double 1.0)
+  %base = extractvalue { double, double } %scaled_pair, 0
+  %tail = extractvalue { double, double } %scaled_pair, 1
+  %extra = fmul double %tq, %error
+  %correction = fadd double %tail, %extra
+  %adjusted = fadd double %base, %correction
+  %scaled = fmul double %adjusted, 4.0
+  %valid = fcmp ord double %scaled, %scaled
+  %result = select i1 %valid, double %scaled, double %linear
+  br label %regular
+regular:
+  %value = phi double [ %linear, %entry ], [ %result, %extrapolate ]
+  %v = select i1 %cross, double %weighted, double %value
   %a_or_v = select i1 %use_a, double %a, double %v
   %r = select i1 %one, double %b, double %a_or_v
   ret double %r
@@ -610,29 +641,7 @@ entry:
   ret { double, double } %r1
 }
 
-; API: FP64: Compute a*b - c*d with double-double error compensation against catastrophic cancellation.
-define dso_local double @lml_diff_of_products_f64(double %a, double %b, double %c, double %d) nounwind memory(none) {
-entry:
-  %ab = call { double, double } @two_prod_f64(double %a, double %b)
-  %ab_h = extractvalue { double, double } %ab, 0
-  %ab_l = extractvalue { double, double } %ab, 1
-  %nc = fneg double %c
-  %cd = call { double, double } @two_prod_f64(double %nc, double %d)
-  %cd_h = extractvalue { double, double } %cd, 0
-  %cd_l = extractvalue { double, double } %cd, 1
-  %s = call { double, double } @two_sum_f64(double %ab_h, double %cd_h)
-  %sh = extractvalue { double, double } %s, 0
-  %sl = extractvalue { double, double } %s, 1
-  %tl = fadd double %ab_l, %cd_l
-  %err = fadd double %sl, %tl
-  %err_nan = fcmp uno double %err, %err
-  %res0 = fadd double %sh, %err
-  %res = select i1 %err_nan, double %sh, double %res0
-  ret double %res
-}
-
-; API: FP64: Compute a*b + c*d with double-double error compensation against catastrophic cancellation.
-define dso_local double @lml_sum_of_products_f64(double %a, double %b, double %c, double %d) nounwind memory(none) {
+define internal { double, double } @product_sum(double %a, double %b, double %c, double %d) nounwind memory(none) alwaysinline {
 entry:
   %ab = call { double, double } @two_prod_f64(double %a, double %b)
   %ab_h = extractvalue { double, double } %ab, 0
@@ -641,14 +650,94 @@ entry:
   %cd_h = extractvalue { double, double } %cd, 0
   %cd_l = extractvalue { double, double } %cd, 1
   %s = call { double, double } @two_sum_f64(double %ab_h, double %cd_h)
-  %sh = extractvalue { double, double } %s, 0
   %sl = extractvalue { double, double } %s, 1
   %tl = fadd double %ab_l, %cd_l
   %err = fadd double %sl, %tl
-  %err_nan = fcmp uno double %err, %err
-  %res0 = fadd double %sh, %err
-  %res = select i1 %err_nan, double %sh, double %res0
-  ret double %res
+  %pair = insertvalue { double, double } %s, double %err, 1
+  ret { double, double } %pair
+}
+
+; API: FP64: Compute a*b - c*d with double-double error compensation against catastrophic cancellation.
+define dso_local double @lml_diff_of_products_f64(double %a, double %b, double %c, double %d) nounwind memory(none) {
+entry:
+  %nc = fneg double %c
+  %v = call double @lml_sum_of_products_f64(double %a, double %b, double %nc, double %d)
+  ret double %v
+}
+
+; API: FP64: Compute a*b + c*d with double-double error compensation against catastrophic cancellation.
+define dso_local double @lml_sum_of_products_f64(double %a, double %b, double %c, double %d) nounwind memory(none) {
+entry:
+  %ab = fmul double %a, %b
+  %cd = fmul double %c, %d
+  %x = call double @llvm.fabs.f64(double %ab)
+  %y = call double @llvm.fabs.f64(double %cd)
+  ; Allow room for one carry and for the low bits of a 106-bit product.
+  %large_x = fcmp uge double %x, f0x7FD0000000000000
+  %large_y = fcmp uge double %y, f0x7FD0000000000000
+  %large = or i1 %large_x, %large_y
+  %small_x = fcmp olt double %x, f0x07B0000000000000
+  %small_y = fcmp olt double %y, f0x07B0000000000000
+  %tiny = and i1 %small_x, %small_y
+  %risk = or i1 %large, %tiny
+  br i1 %risk, label %check, label %normal
+normal:
+  %pair = call { double, double } @product_sum(double %a, double %b, double %c, double %d)
+  %hi = extractvalue { double, double } %pair, 0
+  %lo = extractvalue { double, double } %pair, 1
+  %result = fadd double %hi, %lo
+  ret double %result
+check:
+  ; Retain IEEE special values. A zero term needs no compensation.
+  %sa = call i1 @llvm.is.fpclass.f64(double %a, i32 615)
+  %sb = call i1 @llvm.is.fpclass.f64(double %b, i32 615)
+  %sc = call i1 @llvm.is.fpclass.f64(double %c, i32 615)
+  %sd = call i1 @llvm.is.fpclass.f64(double %d, i32 615)
+  %sab = or i1 %sa, %sb
+  %scd = or i1 %sc, %sd
+  %special = or i1 %sab, %scd
+  br i1 %special, label %direct, label %scale
+direct:
+  %plain = fadd double %ab, %cd
+  ; Match the existing compensated sum's positive zero on cancellation.
+  %direct_result = fadd double %plain, 0.0
+  ret double %direct_result
+scale:
+  ; Scale both products by 2^-k. Normalize one factor of each pair
+  ; separately so factors of very different sizes never overflow.
+  %ea = call i32 @coeff_exponent(double %a)
+  %eb = call i32 @coeff_exponent(double %b)
+  %ec = call i32 @coeff_exponent(double %c)
+  %ed = call i32 @coeff_exponent(double %d)
+  %eab = add i32 %ea, %eb
+  %ecd = add i32 %ec, %ed
+  ; An extra 256 bits of headroom below the leading product preserve
+  ; even 2^-2148 as a tie breaker when a subnormal result is possible.
+  %largest = call i32 @llvm.smax.i32(i32 %eab, i32 %ecd)
+  %k = sub i32 %largest, 256
+  %na = sub i32 0, %ea
+  %nb = sub i32 %ea, %k
+  %nc = sub i32 0, %ec
+  %nd = sub i32 %ec, %k
+  %as = call double @lml_ldexp(double %a, i32 %na)
+  %bs = call double @lml_ldexp(double %b, i32 %nb)
+  %cs = call double @lml_ldexp(double %c, i32 %nc)
+  %ds = call double @lml_ldexp(double %d, i32 %nd)
+  %scaled = call { double, double } @product_sum(double %as, double %bs, double %cs, double %ds)
+  %h = extractvalue { double, double } %scaled, 0
+  %l = extractvalue { double, double } %scaled, 1
+  %sum = call { double, double } @two_sum_f64(double %h, double %l)
+  %v = extractvalue { double, double } %sum, 0
+  %err = extractvalue { double, double } %sum, 1
+  ; If the final rescaling rounds to a subnormal, avoid double rounding.
+  %e = call i32 @coeff_exponent(double %v)
+  %exponent = add i32 %e, %k
+  %sub = icmp slt i32 %exponent, -1022
+  %single = icmp eq i32 %exponent, -1023
+  %adjusted = call double @round_for_narrowing(double %v, double %err, i1 %single)
+  %mantissa = select i1 %sub, double %adjusted, double %v
+  %out = call double @lml_ldexp(double %mantissa, i32 %k)
+  ret double %out
 }
 
 declare double @lml_ldexp(double, i32) nounwind memory(none)

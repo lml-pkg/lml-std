@@ -638,7 +638,7 @@ entry:
   %ok_lr0 = fcmp oeq double %lr0, 2.0
   %ok_lr1 = fcmp oeq double %lr1, 6.0
   %ok_lrm = fcmp oeq double %lrm, 2.0
-
+  call void @test_fp64_range()
   %ssq = call double @lml_safe_sqrt_f64(double -1.0)
   %sas = call double @lml_safe_asin_f64(double -2.0)
   %sac = call double @lml_safe_acos_f64(double 2.0)
@@ -971,5 +971,77 @@ entry:
   %ok6 = and i1 %ok5, %roots6
   %result = zext i1 %ok6 to i32
   call void @lml_test_record(ptr @quad_scale, i32 %result)
+  ret void
+}
+
+@scale_lerp = private constant [31 x i8] c"math/FP64 finite extrapolation\00"
+
+@scale_products = private constant [46 x i8] c"math/FP64 product cancellation and subnormals\00"
+
+define internal void @test_fp64_range() nounwind {
+entry:
+  %lerp0 = call double @lml_lerp_f64(double 2.0, double f0x7FEFFFFFFFFFFFFF, double 0.0)
+  %ok_lerp0 = fcmp oeq double %lerp0, f0xFFEFFFFFFFFFFFFF
+  %lerp1 = call double @lml_lerp_f64(double 3.0, double f0x7FEFFFFFFFFFFFFF, double f0x7FDFFFFFFFFFFFFF)
+  %ok_lerp1 = fcmp oeq double %lerp1, f0xFFDFFFFFFFFFFFFF
+  %all_lerp1 = and i1 %ok_lerp0, %ok_lerp1
+  %lerp2 = call double @lml_lerp_f64(double 1.5, double f0xFFEFFFFFFFFFFFFF, double f0xFFCFFFFFFFFFFFFF)
+  %ok_lerp2 = fcmp oeq double %lerp2, f0x7FBFFFFFFFFFFFFF
+  %all_lerp2 = and i1 %all_lerp1, %ok_lerp2
+  %lerp3 = call double @lml_lerp_f64(double -2.0, double f0x7FDFFFFFFFFFFFFF, double f0x7FEFFFFFFFFFFFFF)
+  %ok_lerp3 = fcmp oeq double %lerp3, f0xFFDFFFFFFFFFFFFF
+  %all_lerp3 = and i1 %all_lerp2, %ok_lerp3
+  %lerp4 = call double @lml_lerp_f64(double 2.0, double f0xFFDFFFFFFFFFFFFF, double f0xFFEFFFFFFFFFFFFF)
+  %ok_lerp4 = fcmp oeq double %lerp4, -inf
+  %all_lerp4 = and i1 %all_lerp3, %ok_lerp4
+  %lerp5 = call double @lml_lerp_f64(double 0.0, double f0x7FEFFFFFFFFFFFFF, double 0.0)
+  %ok_lerp5 = fcmp oeq double %lerp5, f0x7FEFFFFFFFFFFFFF
+  %all_lerp5 = and i1 %all_lerp4, %ok_lerp5
+  %lerp6 = call double @lml_lerp_f64(double 0.5, double f0x7FEFFFFFFFFFFFFF, double f0xFFEFFFFFFFFFFFFF)
+  %ok_lerp6 = fcmp oeq double %lerp6, 0.0
+  %all_lerp6 = and i1 %all_lerp5, %ok_lerp6
+  %end = call double @lml_lerp_f64(double 1.0, double +inf, double 2.0)
+  %ok_end = fcmp oeq double %end, 2.0
+  %all_end = and i1 %all_lerp6, %ok_end
+  %rc_lerp = zext i1 %all_end to i32
+  call void @lml_test_record(ptr @scale_lerp, i32 %rc_lerp)
+  %products0 = call double @lml_diff_of_products_f64(double f0x7FEFFFFFFFFFFFFF, double 2.0, double f0x7FEFFFFFFFFFFFFF, double 2.0)
+  %ok_products0 = fcmp oeq double %products0, 0.0
+  %products1 = call double @lml_diff_of_products_f64(double f0x7FEFFFFFFFFFFFFF, double 2.0, double f0x7FEFFFFFFFFFFFFF, double 1.0)
+  %ok_products1 = fcmp oeq double %products1, f0x7FEFFFFFFFFFFFFF
+  %all_products1 = and i1 %ok_products0, %ok_products1
+  %products2 = call double @lml_diff_of_products_f64(double f0x7FEFFFFFFFFFFFFF, double f0x7FEFFFFFFFFFFFFF, double f0x7FEFFFFFFFFFFFFF, double f0x7FEFFFFFFFFFFFFF)
+  %ok_products2 = fcmp oeq double %products2, 0.0
+  %all_products2 = and i1 %all_products1, %ok_products2
+  %products3 = call double @lml_diff_of_products_f64(double f0x0000000000000001, double 1.5, double f0x0000000000000001, double 0.5)
+  %ok_products3 = fcmp oeq double %products3, f0x0000000000000001
+  %all_products3 = and i1 %all_products2, %ok_products3
+  %products4 = call double @lml_diff_of_products_f64(double f0x6020000000000000, double f0x5FD0000000000000, double f0x6010000000000000, double f0x5FE0000000000000)
+  %ok_products4 = fcmp oeq double %products4, 0.0
+  %all_products4 = and i1 %all_products3, %ok_products4
+  %products5 = call double @lml_sum_of_products_f64(double f0x7FEFFFFFFFFFFFFF, double 2.0, double f0xFFEFFFFFFFFFFFFF, double 2.0)
+  %ok_products5 = fcmp oeq double %products5, 0.0
+  %all_products5 = and i1 %all_products4, %ok_products5
+  %products6 = call double @lml_sum_of_products_f64(double f0x7FEFFFFFFFFFFFFF, double -2.0, double f0x7FEFFFFFFFFFFFFF, double 1.0)
+  %ok_products6 = fcmp oeq double %products6, f0xFFEFFFFFFFFFFFFF
+  %all_products6 = and i1 %all_products5, %ok_products6
+  %products7 = call double @lml_sum_of_products_f64(double f0x0000000000000001, double 0.5, double f0x0000000000000001, double 0.5)
+  %ok_products7 = fcmp oeq double %products7, f0x0000000000000001
+  %all_products7 = and i1 %all_products6, %ok_products7
+  %products8 = call double @lml_sum_of_products_f64(double f0x7FEFFFFFFFFFFFFF, double 2.0, double f0x7FEFFFFFFFFFFFFF, double 1.0)
+  %ok_products8 = fcmp oeq double %products8, +inf
+  %all_products8 = and i1 %all_products7, %ok_products8
+  %products9 = call double @lml_sum_of_products_f64(double f0x0000000000000001, double 0.5, double f0x0000000000000001, double f0x3C30000000000000)
+  %ok_products9 = fcmp oeq double %products9, f0x0000000000000001
+  %all_products9 = and i1 %all_products8, %ok_products9
+  ; The final scale discards exactly one bit just below DBL_MIN.
+  %near = call double @lml_sum_of_products_f64(double f0x0008000000000001, double 1.0, double f0x0000000000000001, double 0.25)
+  %ok_near = fcmp oeq double %near, f0x0008000000000001
+  %mid = call double @lml_sum_of_products_f64(double f0x0000000000000007, double 0.5, double f0x8000000000000001, double f0x0000000000000001)
+  %ok_mid = fcmp oeq double %mid, f0x0000000000000003
+  %rounding = and i1 %ok_near, %ok_mid
+  %total = and i1 %all_products9, %rounding
+  %rc_products = zext i1 %total to i32
+  call void @lml_test_record(ptr @scale_products, i32 %rc_products)
   ret void
 }
