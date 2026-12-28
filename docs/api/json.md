@@ -190,7 +190,7 @@ declare i32 @lml_json_peek_byte(ptr captures(none) %jc)
 Inspect the next byte without advancing or skipping whitespace. The end sentinel is not input data.
 
 - [Implementation](../../json/json.ll#L183): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L348)
+- [Direct test](../../tests/test_core_math.ll#L349)
 
 ## lml_json_peek_ws
 
@@ -223,7 +223,7 @@ declare void @lml_json_skip_ws(ptr captures(none) %jc)
 Advance over JSON whitespace only. Leaves the next non-whitespace byte unconsumed.
 
 - [Implementation](../../json/json.ll#L245): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_core_math.ll#L347)
+- [Direct test](../../tests/test_core_math.ll#L348)
 
 ## lml_json_slice_is_object
 
