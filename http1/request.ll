@@ -18,8 +18,8 @@ declare i32 @lml_http1_parse_headers(ptr captures(none) %data, i32 %hdr_end, ptr
 declare hidden i32 @http1_decode_from(ptr captures(none), i32, ptr captures(none), i1, ptr captures(none)) nounwind
 declare i32 @lml_http1_decode_chunked(ptr captures(none) %data, i32 %len, ptr captures(none) %out_buf, i1 %do_write) nounwind
 declare i64 @lml_tcp_connect_host(ptr captures(address_is_null) %host, i32 %port, i32 %timeout_ms) nounwind
-declare i32 @lml_tcp_recv(i64 %fd, ptr captures(none) %buf, i32 %cap, i32 %timeout_ms) nounwind
-declare i32 @lml_tcp_send_timeout(i64 %fd, ptr captures(none) %buf, i32 %len, i32 %timeout_ms) nounwind
+declare i32 @lml_tcp_recv(i64 %fd, ptr %buf, i32 %cap, i32 %timeout_ms) nounwind
+declare i32 @lml_tcp_send_timeout(i64 %fd, ptr %buf, i32 %len, i32 %timeout_ms) nounwind
 declare i64 @lml_tcp_close(i64 %fd) nounwind
 
 @s_http_pfx   = private unnamed_addr constant [8 x i8]  c"http://\00", align 1

@@ -246,6 +246,17 @@ jobs:
       - name: Check optimized memory primitives for recursive calls
         run: python3 tools/check-memory.py
 
+      - name: Check POSIX TCP deadlines with a simulated clock
+        run: |
+          set -euo pipefail
+          for os in linux macos; do
+            llvm-extract --func=lml_tcp_send_timeout --func=lml_tcp_recv \
+              "net/server_$os.ll" -o "$RUNNER_TEMP/tcp.bc"
+            clang -std=c23 -Wall -Wextra -Werror -Wno-override-module -O2 -fvisibility=hidden \
+              "$RUNNER_TEMP/tcp.bc" tools/check-tcp-timeouts.c -o "$RUNNER_TEMP/check-tcp"
+            "$RUNNER_TEMP/check-tcp"
+          done
+
       - name: Build, zero-libc check & run stdlib tests (Linux x86_64 & aarch64, -O0, -O1 and -O2)
         run: |
           set -euo pipefail

@@ -121,7 +121,7 @@ Return 1 after sending all bytes, 0 on failure even after partial progress. Sock
 ## lml_tcp_send_timeout
 
 ```llvm
-declare i32 @lml_tcp_send_timeout(i64 %fd, ptr captures(none) %buf, i32 %len, i32 %timeout_ms)
+declare i32 @lml_tcp_send_timeout(i64 %fd, ptr %buf, i32 %len, i32 %timeout_ms)
 ```
 
 Send all bytes with a millisecond timeout (default 50). Return 1 on success; failure can follow a partial write.

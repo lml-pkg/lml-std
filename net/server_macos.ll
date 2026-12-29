@@ -184,7 +184,7 @@ fail:
 }
 
 ; API: Read up to cap bytes. Zero timeout polls. Return count, 0 on EOF, -1 on timeout or -2 on failure.
-define dso_local i32 @lml_tcp_recv(i64 %fd, ptr captures(none) %buf, i32 %cap, i32 %timeout_ms) nounwind {
+define dso_local i32 @lml_tcp_recv(i64 %fd, ptr %buf, i32 %cap, i32 %timeout_ms) nounwind {
 entry:
   %pfd = alloca %struct.PollFd, align 4
   %bad_fd = icmp slt i64 %fd, 0
@@ -267,15 +267,15 @@ t_err:
   %ep2 = call ptr @__error()
   %ev2 = load i32, ptr %ep2, align 4
   %t_ei = icmp eq i32 %ev2, 4
-  br i1 %t_ei, label %do_recv, label %t_chk_ea
+  br i1 %t_ei, label %poll_retry, label %t_chk_ea
 t_chk_ea:
   %t_ea = icmp eq i32 %ev2, 35
   br i1 %t_ea, label %poll_retry, label %ret_err
 
 poll_retry:
   %now1 = call i64 @lml_time_monotonic_ns()
-  %expired = icmp sge i64 %now1, %deadline
   %rem_n = sub i64 %deadline, %now1
+  %expired = icmp sle i64 %rem_n, 0
   br i1 %expired, label %ret_wb, label %poll_loop
 
 ret_wb:
@@ -285,7 +285,7 @@ ret_err:
 }
 
 ; API: Send all bytes with a millisecond timeout (default 50). Return 1 on success; failure can follow a partial write.
-define dso_local i32 @lml_tcp_send_timeout(i64 %fd, ptr captures(none) %buf, i32 %len, i32 %timeout_ms) nounwind {
+define dso_local i32 @lml_tcp_send_timeout(i64 %fd, ptr %buf, i32 %len, i32 %timeout_ms) nounwind {
 entry:
   %is_zero = icmp eq i32 %len, 0
   br i1 %is_zero, label %ret1, label %chk_args
@@ -304,14 +304,10 @@ prep:
   %ms64 = zext i32 %eff_ms to i64
   %dur_ns = mul i64 %ms64, 1000000
   %deadline = add i64 %now0, %dur_ns
-  br label %loop
-
-loop:
-  %off = phi i32 [ 0, %prep ], [ %off_n, %adv ], [ %off, %retry_imm ], [ %off, %retry_sleep ]
-  %done = icmp sge i32 %off, %len
-  br i1 %done, label %ret1, label %step
+  br label %step
 
 step:
+  %off = phi i32 [ 0, %prep ], [ %next, %retry ]
   %off64 = zext i32 %off to i64
   %p = getelementptr i8, ptr %buf, i64 %off64
   %rem = sub i32 %len, %off
@@ -323,7 +319,8 @@ step:
 adv:
   %n32 = trunc i64 %n to i32
   %off_n = add i32 %off, %n32
-  br label %loop
+  %done = icmp eq i32 %off_n, %len
+  br i1 %done, label %ret1, label %retry
 
 chk_err:
   %neg = icmp slt i64 %n, 0
@@ -333,10 +330,7 @@ get_err:
   %ep = call ptr @__error()
   %ev = load i32, ptr %ep, align 4
   %is_ei = icmp eq i32 %ev, 4
-  br i1 %is_ei, label %retry_imm, label %chk_ea
-
-retry_imm:
-  br label %loop
+  br i1 %is_ei, label %retry, label %chk_ea
 
 chk_ea:
   %is_ea = icmp eq i32 %ev, 35
@@ -344,12 +338,23 @@ chk_ea:
 
 chk_deadline:
   %now1 = call i64 @lml_time_monotonic_ns()
-  %expired = icmp sge i64 %now1, %deadline
+  %left = sub i64 %deadline, %now1
+  %expired = icmp sle i64 %left, 0
   br i1 %expired, label %ret0, label %retry_sleep
 
 retry_sleep:
-  call void @lml_time_sleep_ns(i64 1000000)
-  br label %loop
+  %short = icmp ult i64 %left, 1000000
+  %delay = select i1 %short, i64 %left, i64 1000000
+  call void @lml_time_sleep_ns(i64 %delay)
+  br label %retry
+
+; All retries share one deadline, including short writes and EINTR.
+retry:
+  %next = phi i32 [ %off_n, %adv ], [ %off, %get_err ], [ %off, %retry_sleep ]
+  %now2 = call i64 @lml_time_monotonic_ns()
+  %remaining = sub i64 %deadline, %now2
+  %timed_out = icmp sle i64 %remaining, 0
+  br i1 %timed_out, label %ret0, label %step
 
 ret1:
   ret i32 1

@@ -169,7 +169,7 @@ fail:
 }
 
 ; API: Read up to cap bytes. Zero timeout polls. Return count, 0 on EOF, -1 on timeout or -2 on failure.
-define dso_local i32 @lml_tcp_recv(i64 %fd, ptr captures(none) %buf, i32 %cap, i32 %timeout_ms) nounwind {
+define dso_local i32 @lml_tcp_recv(i64 %fd, ptr %buf, i32 %cap, i32 %timeout_ms) nounwind {
 entry:
   %rfds = alloca %struct.WinFdSet, align 8
   %tv = alloca %struct.WinTimeVal, align 4
@@ -244,7 +244,7 @@ ret_err:
 }
 
 ; API: Send all bytes with a millisecond timeout (default 50). Return 1 on success; failure can follow a partial write.
-define dso_local i32 @lml_tcp_send_timeout(i64 %fd, ptr captures(none) %buf, i32 %len, i32 %timeout_ms) nounwind {
+define dso_local i32 @lml_tcp_send_timeout(i64 %fd, ptr %buf, i32 %len, i32 %timeout_ms) nounwind {
 entry:
   %ov = alloca [4 x i64], align 8 ; OVERLAPPED: 2 pointer-sized fields, offset, hEvent
   %wbuf = alloca { i32, ptr }, align 8

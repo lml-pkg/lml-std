@@ -20,10 +20,13 @@ Windows (`ws2_32.dll`), Linux (no libc, `x86_64` and `aarch64`), and macOS (`lib
 
 `lml_ipv4_parse_host` parses just the host. `lml_tcp_connect_host` accepts a host and port separately. `lml_tcp_listen_loopback` binds only to loopback, including ephemeral port 0. `lml_tcp_accept_nonblock` returns -1 when no connection is waiting, -2 on error. Close each successful descriptor exactly once. `lml_tcp_recv` distinguishes EOF (0), timeout (-1) and error (-2). `lml_tcp_send_timeout` returns 1 only for a complete send. See the [API contracts](../docs/api/net.md).
 
+Each timed receive and send uses a single deadline across retries, including
+interruptions and partial writes. A nonpositive send timeout selects 50 ms.
+After a failed send, close the socket because a prefix may have been sent.
+
 On Windows, both client APIs and the listener use non-inheritable sockets.
 `lml_tcp_connect_ipv4` returns a blocking socket; `lml_tcp_connect_host`
 returns a nonblocking one. A zero receive timeout polls either kind. Use
-one reader per socket. A timed send uses overlapped I/O and a single
-transfer deadline, without changing socket mode. Scheduling and draining
-canceled I/O can extend the wall-clock time. On failed sends, close the
-socket rather than retrying an unknown partial write.
+one reader per socket. A timed send uses overlapped I/O without changing
+socket mode. Scheduling and draining canceled I/O can extend the wall-clock
+time.
