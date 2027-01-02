@@ -2,9 +2,9 @@
 %struct.LmlCliOption = type { ptr, i32, i32 } ; spelling, positive ID, value mode
 %struct.LmlByteBuf = type { ptr, i32, i32 }
 
-declare i32 @lml_str_len(ptr captures(address_is_null)) nounwind memory(argmem: read)
-declare i32 @lml_str_eq(ptr captures(address_is_null), ptr captures(address_is_null)) nounwind memory(argmem: read)
-declare i32 @lml_str_starts_with(ptr captures(address_is_null), ptr captures(address_is_null)) nounwind memory(argmem: read)
+declare i32 @lml_str_len(ptr captures(address_is_null)) nounwind memory(read)
+declare i32 @lml_str_eq(ptr captures(address_is_null), ptr captures(address_is_null)) nounwind memory(read)
+declare i32 @lml_str_starts_with(ptr captures(address_is_null), ptr captures(address_is_null)) nounwind memory(read)
 declare void @lml_buf_init(ptr)
 declare void @lml_buf_clear(ptr)
 declare void @lml_buf_free(ptr)
@@ -16,7 +16,7 @@ declare i32 @lml_buf_push_bytes(ptr, ptr, i32)
 ; The first match wins. An empty word is a value, not a missing argument.
 ; Commit the index and borrowed value only on success. No argv sentinel needed.
 ; API: Match case-sensitive table spellings including dashes. Advance on a positive option ID only; 0=end, -1=unknown, -2=missing value, -3=invalid input.
-define dso_local i32 @lml_cli_next_option(i32 %argc, ptr captures(address_is_null) %argv, ptr captures(address_is_null) %index, ptr captures(address_is_null) %table, i32 %count, ptr captures(address_is_null) %value) nounwind memory(argmem: readwrite) {
+define dso_local i32 @lml_cli_next_option(i32 %argc, ptr captures(address_is_null) %argv, ptr captures(address_is_null) %index, ptr captures(address_is_null) %table, i32 %count, ptr captures(address_is_null) %value) nounwind memory(read, argmem: write) {
 entry:
   %no_index = icmp eq ptr %index, null
   %bad_count = icmp slt i32 %count, 0

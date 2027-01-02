@@ -123,7 +123,7 @@ declare i32 @lml_json_parse_f64(ptr %jc, ptr %out)
 
 Parse a JSON f64 into a required output slot. Return 1 or restore cursor and return 0; ignore output on failure.
 
-- [Implementation](../../json/object.ll#L174): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../json/object.ll#L178): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_collections.ll#L210)
 
 ## lml_json_parse_i64
@@ -178,7 +178,7 @@ declare i32 @lml_json_parse_u64(ptr %jc, ptr %out)
 
 Parse a JSON u64 into a required output slot. Return 1 or restore cursor and return 0; ignore output on failure.
 
-- [Implementation](../../json/object.ll#L181): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../json/object.ll#L185): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_collections.ll#L208)
 
 ## lml_json_peek_byte
@@ -239,7 +239,7 @@ Return 1 for a complete object, zero for other values or malformed input.
 ## lml_json_slice_parse_bool
 
 ```llvm
-declare i32 @lml_json_slice_parse_bool(ptr %s, i32 %len, ptr captures(none) %out_b)
+declare i32 @lml_json_slice_parse_bool(ptr %s, i32 %len, ptr captures(address_is_null) %out_b)
 ```
 
 Parse an entire boolean slice into i32. On failure return 0 and write zero.
@@ -261,7 +261,7 @@ Parse an entire finite JSON number. Return 1 on success; otherwise zero the outp
 ## lml_json_slice_parse_i64
 
 ```llvm
-declare i32 @lml_json_slice_parse_i64(ptr %s, i32 %len, ptr captures(none) %out_v)
+declare i32 @lml_json_slice_parse_i64(ptr %s, i32 %len, ptr captures(address_is_null) %out_v)
 ```
 
 Parse an entire integer slice into i64. On failure return 0 and write zero.
@@ -283,7 +283,7 @@ Parse an entire unsigned integer slice. On failure return 0 and leave output unt
 ## lml_json_slice_unquote
 
 ```llvm
-declare i32 @lml_json_slice_unquote(ptr %s, i32 %len, ptr captures(none) %out_buf)
+declare i32 @lml_json_slice_unquote(ptr %s, i32 %len, ptr captures(address_is_null) %out_buf)
 ```
 
 Clear the output and decode one complete JSON string to a byte buffer. Return 1 on success.
@@ -321,7 +321,7 @@ declare i32 @lml_json_write_bool(ptr %buf, i32 %v)
 
 Append boolean (nonzero is true). Return 1 or discard partial buffer on 0.
 
-- [Implementation](../../json/object.ll#L230): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../json/object.ll#L234): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_collections.ll#L218)
 
 ## lml_json_write_f64
@@ -332,7 +332,7 @@ declare i32 @lml_json_write_f64(ptr %buf, double %v)
 
 Append finite number (15 significant digits). Return 1 or discard partial buffer on 0.
 
-- [Implementation](../../json/object.ll#L323): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../json/object.ll#L327): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_collections.ll#L222)
 
 ## lml_json_write_f64_roundtrip
@@ -343,7 +343,7 @@ declare i32 @lml_json_write_f64_roundtrip(ptr captures(none) %buf, double %v)
 
 Append a finite JSON number that parses to the same double. Return 1 on success or 0 without appending.
 
-- [Implementation](../../json/object.ll#L363): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../json/object.ll#L367): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_values.ll#L161)
 
 ## lml_json_write_i32
@@ -354,7 +354,7 @@ declare i32 @lml_json_write_i32(ptr %buf, i32 %v)
 
 Append i32 decimal. Return 1 or discard partial buffer on 0.
 
-- [Implementation](../../json/object.ll#L252): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../json/object.ll#L256): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_collections.ll#L219)
 
 ## lml_json_write_i64
@@ -365,7 +365,7 @@ declare i32 @lml_json_write_i64(ptr %buf, i64 %v)
 
 Append i64 decimal. Return 1 or discard partial buffer on 0.
 
-- [Implementation](../../json/object.ll#L298): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../json/object.ll#L302): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_collections.ll#L220)
 
 ## lml_json_write_key
@@ -376,7 +376,7 @@ declare i32 @lml_json_write_key(ptr %buf, ptr %key, i32 %first)
 
 Append optional comma (first=0), quoted key and colon. Return 1 or discard partial buffer on 0.
 
-- [Implementation](../../json/object.ll#L188): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../json/object.ll#L192): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_collections.ll#L216)
 
 ## lml_json_write_kv_bool
@@ -387,7 +387,7 @@ declare i32 @lml_json_write_kv_bool(ptr %buf, ptr %key, i32 %v, i32 %first)
 
 Append optional comma (first=0), key, colon and boolean (nonzero is true). Return 1 or discard partial buffer on 0.
 
-- [Implementation](../../json/object.ll#L239): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../json/object.ll#L243): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_collections.ll#L226)
 
 ## lml_json_write_kv_f64
@@ -398,7 +398,7 @@ declare i32 @lml_json_write_kv_f64(ptr %buf, ptr %key, double %v, i32 %first)
 
 Append optional comma (first=0), key, colon and finite number (15 significant digits). Return 1 or discard partial buffer on 0.
 
-- [Implementation](../../json/object.ll#L350): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../json/object.ll#L354): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_collections.ll#L230)
 
 ## lml_json_write_kv_f64_roundtrip
@@ -409,7 +409,7 @@ declare i32 @lml_json_write_kv_f64_roundtrip(ptr %buf, ptr %key, double %v, i32 
 
 Append optional comma (first=0), a non-aliasing key and a round-tripping finite double. Return 1 or restore the original contents and return 0.
 
-- [Implementation](../../json/object.ll#L370): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../json/object.ll#L374): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_values.ll#L179)
 
 ## lml_json_write_kv_i32
@@ -420,7 +420,7 @@ declare i32 @lml_json_write_kv_i32(ptr %buf, ptr %key, i32 %v, i32 %first)
 
 Append optional comma (first=0), key, colon and i32 decimal. Return 1 or discard partial buffer on 0.
 
-- [Implementation](../../json/object.ll#L260): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../json/object.ll#L264): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_collections.ll#L227)
 
 ## lml_json_write_kv_i64
@@ -431,7 +431,7 @@ declare i32 @lml_json_write_kv_i64(ptr %buf, ptr %key, i64 %v, i32 %first)
 
 Append optional comma (first=0), key, colon and i64 decimal. Return 1 or discard partial buffer on 0.
 
-- [Implementation](../../json/object.ll#L310): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../json/object.ll#L314): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_collections.ll#L228)
 
 ## lml_json_write_kv_string
@@ -442,7 +442,7 @@ declare i32 @lml_json_write_kv_string(ptr %buf, ptr %key, ptr %v, i32 %first)
 
 Append optional comma (first=0), key, colon and escaped C string (null means empty). Return 1 or discard partial buffer on 0.
 
-- [Implementation](../../json/object.ll#L217): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../json/object.ll#L221): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_collections.ll#L225)
 
 ## lml_json_write_kv_u64
@@ -453,7 +453,7 @@ declare i32 @lml_json_write_kv_u64(ptr %buf, ptr %key, i64 %v, i32 %first)
 
 Append optional comma (first=0), key, colon and u64 decimal. Return 1 or discard partial buffer on 0.
 
-- [Implementation](../../json/object.ll#L285): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../json/object.ll#L289): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_collections.ll#L229)
 
 ## lml_json_write_string
@@ -464,7 +464,7 @@ declare i32 @lml_json_write_string(ptr %buf, ptr %v)
 
 Append escaped C string (null means empty). Return 1 or discard partial buffer on 0.
 
-- [Implementation](../../json/object.ll#L208): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../json/object.ll#L212): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_collections.ll#L217)
 
 ## lml_json_write_u64
@@ -475,5 +475,5 @@ declare i32 @lml_json_write_u64(ptr %buf, i64 %v)
 
 Append u64 decimal. Return 1 or discard partial buffer on 0.
 
-- [Implementation](../../json/object.ll#L273): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../json/object.ll#L277): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_collections.ll#L221)

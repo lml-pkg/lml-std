@@ -16,6 +16,7 @@ declare void @lml_free(ptr)
 
 ; Win32 imports
 declare dllimport i32 @GetLastError()
+declare dllimport i64 @GetTickCount64()
 declare dllimport i32 @SwitchToThread()
 declare dllimport ptr @WinHttpOpen(ptr, i32, ptr, ptr, i32)
 declare dllimport i32 @WinHttpSetTimeouts(ptr, i32, i32, i32, i32)
@@ -982,6 +983,9 @@ send_req:
   %sr_ok = icmp ne i32 %sr, 0
   br i1 %sr_ok, label %recv_resp, label %fail_req
 recv_resp:
+  %resp_start = call i64 @GetTickCount64()
+  %use_to64 = zext i32 %use_to to i64
+  %resp_deadline = add i64 %resp_start, %use_to64
   %rr = call i32 @WinHttpReceiveResponse(ptr %req, ptr null)
   %rr_ok = icmp ne i32 %rr, 0
   br i1 %rr_ok, label %query_st, label %fail_req
@@ -994,6 +998,19 @@ query_st:
   %qh_ok = icmp ne i32 %qh, 0
   br i1 %qh_ok, label %read_loop, label %fail_req
 read_loop:
+  ; Enforce an overall receive deadline across all body chunks (Slowloris protection).
+  %now_ms = call i64 @GetTickCount64()
+  %rem_ms = sub i64 %resp_deadline, %now_ms
+  %expired = icmp sle i64 %rem_ms, 0
+  br i1 %expired, label %fail_timeout, label %set_rem_to
+set_rem_to:
+  %rem_big = icmp ugt i64 %rem_ms, 2147483647
+  %rem_cl = select i1 %rem_big, i64 2147483647, i64 %rem_ms
+  %rem_to = trunc i64 %rem_cl to i32
+  %rto = call i32 @WinHttpSetTimeouts(ptr %req, i32 8000, i32 8000, i32 15000, i32 %rem_to)
+  %rto_ok = icmp ne i32 %rto, 0
+  br i1 %rto_ok, label %do_read, label %fail_req
+do_read:
   store i32 0, ptr %read_n, align 4
   %rd = call i32 @WinHttpReadData(ptr %req, ptr %chunk, i32 4096, ptr %read_n)
   %rd_ok = icmp ne i32 %rd, 0
@@ -1032,11 +1049,13 @@ fail_oom:
 st_oom:
   store i32 8, ptr %out_win_err, align 4 ; ERROR_NOT_ENOUGH_MEMORY
   br label %cl_fr
+fail_timeout:
+  br label %request_error
 fail_req:
   %req_err = call i32 @GetLastError()
   br label %request_error
 request_error:
-  %le_r = phi i32 [ %req_err, %fail_req ], [ %ua_err, %agent ]
+  %le_r = phi i32 [ %req_err, %fail_req ], [ %ua_err, %agent ], [ 12002, %fail_timeout ]
   br i1 %has_oe, label %st_er, label %cl_fr
 st_er:
   store i32 %le_r, ptr %out_win_err, align 4

@@ -7,7 +7,6 @@
 declare i64 @lml_tcp_connect_ipv4(i32, i32, i32)
 declare i64 @lml_tcp_close(i64)
 declare i64 @lml_time_monotonic_ns()
-declare void @lml_time_sleep_ns(i64)
 declare i64 @lml_linux_syscall3_by_id(i32, i64, i64, i64)
 declare i64 @lml_linux_syscall5_by_id(i32, i64, i64, i64, i64, i64)
 declare i64 @lml_linux_syscall6_by_id(i32, i64, i64, i64, i64, i64, i64)
@@ -271,6 +270,8 @@ ret_err:
 ; API: Send all bytes with a millisecond timeout (default 50). Return 1 on success; failure can follow a partial write.
 define dso_local i32 @lml_tcp_send_timeout(i64 %fd, ptr %buf, i32 %len, i32 %timeout_ms) nounwind {
 entry:
+  %pfd = alloca %struct.PollFd, align 4
+  %ts = alloca %struct.TimeSpec, align 8
   %is_zero = icmp eq i32 %len, 0
   br i1 %is_zero, label %ret1, label %chk_args
 
@@ -281,6 +282,14 @@ chk_args:
   br i1 %bad, label %ret0, label %prep
 
 prep:
+  %fd32 = trunc i64 %fd to i32
+  %pf0 = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 0
+  %pf1 = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 1
+  %pf2 = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 2
+  %ts0 = getelementptr %struct.TimeSpec, ptr %ts, i64 0, i32 0
+  %ts1 = getelementptr %struct.TimeSpec, ptr %ts, i64 0, i32 1
+  %pfd_i = ptrtoint ptr %pfd to i64
+  %ts_i = ptrtoint ptr %ts to i64
   %use_def = icmp sle i32 %timeout_ms, 0
   %eff_ms = select i1 %use_def, i32 50, i32 %timeout_ms
   %now0 = call i64 @lml_time_monotonic_ns()
@@ -319,17 +328,33 @@ chk_deadline:
   %now1 = call i64 @lml_time_monotonic_ns()
   %left = sub i64 %deadline, %now1
   %expired = icmp sle i64 %left, 0
-  br i1 %expired, label %ret0, label %retry_sleep
+  br i1 %expired, label %ret0, label %poll_wait
 
-retry_sleep:
-  %short = icmp ult i64 %left, 1000000
-  %delay = select i1 %short, i64 %left, i64 1000000
-  call void @lml_time_sleep_ns(i64 %delay)
-  br label %retry
+poll_wait:
+  store i32 %fd32, ptr %pf0, align 4
+  store i16 4, ptr %pf1, align 2 ; POLLOUT = 4
+  store i16 0, ptr %pf2, align 2
+  %sec = udiv i64 %left, 1000000000
+  %nsec = urem i64 %left, 1000000000
+  store i64 %sec, ptr %ts0, align 8
+  store i64 %nsec, ptr %ts1, align 8
+  %pr = call i64 @lml_linux_sys_ppoll(i64 %pfd_i, i64 1, i64 %ts_i, i64 0, i64 8)
+  %p_ei = icmp eq i64 %pr, -4
+  br i1 %p_ei, label %retry, label %poll_chk
 
-; All retries share one deadline, including short writes and EINTR.
+poll_chk:
+  %p_pos = icmp sgt i64 %pr, 0
+  br i1 %p_pos, label %poll_rev, label %ret0
+
+poll_rev:
+  %rev = load i16, ptr %pf2, align 2
+  %bad_rev = and i16 %rev, 56 ; POLLERR | POLLHUP | POLLNVAL
+  %has_bad = icmp ne i16 %bad_rev, 0
+  br i1 %has_bad, label %ret0, label %retry
+
+; All retries share one deadline, including short writes, EINTR, and poll wakeups.
 retry:
-  %next = phi i32 [ %off_n, %adv ], [ %off, %chk_err ], [ %off, %retry_sleep ]
+  %next = phi i32 [ %off_n, %adv ], [ %off, %chk_err ], [ %off, %poll_wait ], [ %off, %poll_rev ]
   %now2 = call i64 @lml_time_monotonic_ns()
   %remaining = sub i64 %deadline, %now2
   %timed_out = icmp sle i64 %remaining, 0

@@ -255,7 +255,7 @@ declare void @lml_vec_clear(ptr captures(none) %v)
 
 Reset length only. Caller releases any element resources first.
 
-- [Implementation](../../collections/vec.ll#L122): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../collections/vec.ll#L127): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_collections.ll#L111)
 
 ## lml_vec_free
@@ -266,7 +266,7 @@ declare void @lml_vec_free(ptr captures(none) %v)
 
 Release backing storage and zero the header. Caller releases any element resources first.
 
-- [Implementation](../../collections/vec.ll#L130): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../collections/vec.ll#L135): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_collections.ll#L112)
 
 ## lml_vec_insert

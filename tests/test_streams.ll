@@ -20,11 +20,11 @@ declare i32 @lml_json_arr_get_raw(ptr %arr, i32 %arr_len, i32 %target_idx, ptr c
 declare i32 @lml_json_array_len(ptr %s, i32 %len) nounwind
 declare i32 @lml_json_obj_get_raw(ptr %obj, i32 %obj_len, ptr captures(address_is_null) %key, ptr captures(none) %out_ptr, ptr captures(none) %out_len) nounwind
 declare i32 @lml_json_slice_is_object(ptr %s, i32 %len) nounwind
-declare i32 @lml_json_slice_parse_bool(ptr %s, i32 %len, ptr captures(none) %out_b) nounwind
+declare i32 @lml_json_slice_parse_bool(ptr %s, i32 %len, ptr captures(address_is_null) %out_b) nounwind
 declare i32 @lml_json_slice_parse_f64(ptr %s, i32 %len, ptr captures(none) %out_v) nounwind
-declare i32 @lml_json_slice_parse_i64(ptr %s, i32 %len, ptr captures(none) %out_v) nounwind
+declare i32 @lml_json_slice_parse_i64(ptr %s, i32 %len, ptr captures(address_is_null) %out_v) nounwind
 declare i32 @lml_json_slice_parse_u64(ptr %s, i32 %len, ptr captures(none) %out) nounwind
-declare i32 @lml_json_slice_unquote(ptr %s, i32 %len, ptr captures(none) %out_buf) nounwind
+declare i32 @lml_json_slice_unquote(ptr %s, i32 %len, ptr captures(address_is_null) %out_buf) nounwind
 declare i32 @lml_json_validate(ptr %s, i32 %len) nounwind
 declare i1 @lml_json_validate_object(ptr %s, i32 %len) nounwind
 declare i32 @lml_parse_u64_digits(ptr captures(address_is_null) %s, i32 %len, i32 %allow_plus, ptr captures(none) %out_val) nounwind memory(argmem: readwrite)
@@ -159,7 +159,10 @@ entry:
   %ql = load i32, ptr %n, align 4
   %text = call i32 @lml_json_slice_unquote(ptr %q, i32 %ql, ptr %buf)
   %eq = call i1 @lml_buf_eq_cstr(ptr %buf, ptr @ascii)
-  %name_stream0 = and i1 true, %trim
+  ; nkeys == 0 with null slices/keys must not pass null to memset.
+  %scan0 = call i32 @lml_json_obj_scan_keys(ptr @doc, i32 35, ptr null, ptr null, i32 0)
+  %scan0_ok = icmp eq i32 %scan0, 1
+  %name_stream0 = and i1 %scan0_ok, %trim
   %name_stream1 = and i1 %name_stream0, %utf
   %name_stream2 = and i1 %name_stream1, %all
   %name_stream3 = and i1 %name_stream2, %overflow

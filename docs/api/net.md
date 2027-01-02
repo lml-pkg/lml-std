@@ -35,8 +35,8 @@ declare i64 @lml_tcp_accept_nonblock(i64 %lfd)
 
 Accept one peer. Return an owned descriptor, -1 if not ready or -2 on failure.
 
-- [Implementation](../../net/server_linux.ll#L102): linux-aarch64, linux-x86_64
-- [Implementation](../../net/server_macos.ll#L104): macos-aarch64
+- [Implementation](../../net/server_linux.ll#L101): linux-aarch64, linux-x86_64
+- [Implementation](../../net/server_macos.ll#L103): macos-aarch64
 - [Implementation](../../net/server_win.ll#L112): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_linux.ll#L355)
 
@@ -61,10 +61,10 @@ declare i64 @lml_tcp_connect_host(ptr captures(address_is_null) %host, i32 %port
 
 Connect to localhost or dotted IPv4. The timeout hint is in milliseconds. Return an owned descriptor or -1.
 
-- [Implementation](../../net/server_linux.ll#L136): linux-aarch64, linux-x86_64
-- [Implementation](../../net/server_macos.ll#L148): macos-aarch64
+- [Implementation](../../net/server_linux.ll#L135): linux-aarch64, linux-x86_64
+- [Implementation](../../net/server_macos.ll#L147): macos-aarch64
 - [Implementation](../../net/server_win.ll#L157): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L314)
+- [Direct test](../../tests/test_streams.ll#L317)
 
 ## lml_tcp_connect_ipv4
 
@@ -87,8 +87,8 @@ declare i64 @lml_tcp_listen_loopback(i32 %port, ptr captures(address_is_null) %o
 
 Open a nonblocking IPv4 loopback listener. Port zero selects an ephemeral port. Return descriptor or -1; close once with lml_tcp_close.
 
-- [Implementation](../../net/server_linux.ll#L23): linux-aarch64, linux-x86_64
-- [Implementation](../../net/server_macos.ll#L24): macos-aarch64
+- [Implementation](../../net/server_linux.ll#L22): linux-aarch64, linux-x86_64
+- [Implementation](../../net/server_macos.ll#L23): macos-aarch64
 - [Implementation](../../net/server_win.ll#L31): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_macos.ll#L179)
 
@@ -100,8 +100,8 @@ declare i32 @lml_tcp_recv(i64 %fd, ptr %buf, i32 %cap, i32 %timeout_ms)
 
 Read up to cap bytes. Zero timeout polls. Return count, 0 on EOF, -1 on timeout or -2 on failure.
 
-- [Implementation](../../net/server_linux.ll#L175): linux-aarch64, linux-x86_64
-- [Implementation](../../net/server_macos.ll#L187): macos-aarch64
+- [Implementation](../../net/server_linux.ll#L174): linux-aarch64, linux-x86_64
+- [Implementation](../../net/server_macos.ll#L186): macos-aarch64
 - [Implementation](../../net/server_win.ll#L181): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_linux.ll#L356)
 
@@ -126,7 +126,7 @@ declare i32 @lml_tcp_send_timeout(i64 %fd, ptr %buf, i32 %len, i32 %timeout_ms)
 
 Send all bytes with a millisecond timeout (default 50). Return 1 on success; failure can follow a partial write.
 
-- [Implementation](../../net/server_linux.ll#L272): linux-aarch64, linux-x86_64
-- [Implementation](../../net/server_macos.ll#L288): macos-aarch64
+- [Implementation](../../net/server_linux.ll#L271): linux-aarch64, linux-x86_64
+- [Implementation](../../net/server_macos.ll#L287): macos-aarch64
 - [Implementation](../../net/server_win.ll#L256): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_linux.ll#L357)

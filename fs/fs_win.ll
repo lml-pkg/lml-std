@@ -63,11 +63,14 @@ entry:
 ; the failure code before any temporary buffer is released.
 define internal i32 @fs_expand_path(ptr %wide, i32 %units, ptr %out, i32 %cap, ptr captures(address_is_null) %out_err) nounwind {
 entry:
+  %nonempty = icmp sge i32 %units, 1
+  br i1 %nonempty, label %chk_prefix_len, label %invalid
+chk_prefix_len:
+  %literal = load i64, ptr @win_drive_prefix, align 2
   %enough = icmp sge i32 %units, 4
-  br i1 %enough, label %prefix, label %invalid
+  br i1 %enough, label %prefix, label %capacity
 prefix:
   %head = load i64, ptr %wide, align 2
-  %literal = load i64, ptr @win_drive_prefix, align 2
   %verbatim = icmp eq i64 %head, %literal
   %device_head = xor i64 %literal, 73014444032 ; '?' -> '.' at UTF-16 index 2
   %device = icmp eq i64 %head, %device_head
@@ -152,10 +155,49 @@ entry:
 measure:
   %n = call i32 @lml_wstr_len(ptr %wide)
   %long = icmp uge i32 %n, 240
-  br i1 %long, label %alloc, label %done
+  br i1 %long, label %alloc, label %chk_rel
+chk_rel:
+  ; Expand relative paths whose CWD + length can exceed MAX_PATH.
+  %first0 = load i16, ptr %wide, align 2
+  %is_empty0 = icmp eq i16 %first0, 0
+  br i1 %is_empty0, label %done, label %chk_abs0
+chk_abs0:
+  %slash0 = icmp eq i16 %first0, 92
+  %fslash0 = icmp eq i16 %first0, 47
+  %starts_sep = or i1 %slash0, %fslash0
+  %ge2 = icmp uge i32 %n, 2
+  br i1 %ge2, label %chk_abs1, label %chk_cwd_len
+chk_abs1:
+  %sec0 = getelementptr i16, ptr %wide, i64 1
+  %c1 = load i16, ptr %sec0, align 2
+  %sep1_bs = icmp eq i16 %c1, 92
+  %sep1_fs = icmp eq i16 %c1, 47
+  %sep1 = or i1 %sep1_bs, %sep1_fs
+  %is_unc0 = and i1 %starts_sep, %sep1
+  br i1 %is_unc0, label %done, label %chk_drv0
+chk_drv0:
+  %has_colon = icmp eq i16 %c1, 58
+  %ge3_0 = icmp uge i32 %n, 3
+  %chk_drv = and i1 %has_colon, %ge3_0
+  br i1 %chk_drv, label %chk_drv_sep, label %chk_cwd_len
+chk_drv_sep:
+  %third0 = getelementptr i16, ptr %wide, i64 2
+  %c2 = load i16, ptr %third0, align 2
+  %c2_bs = icmp eq i16 %c2, 92
+  %c2_fs = icmp eq i16 %c2, 47
+  %is_abs_drv = or i1 %c2_bs, %c2_fs
+  br i1 %is_abs_drv, label %done, label %chk_cwd_len
+chk_cwd_len:
+  %cwd_n = call i32 @GetCurrentDirectoryW(i32 0, ptr null)
+  %est_n = add i32 %cwd_n, %n
+  %rel_long = icmp uge i32 %est_n, 240
+  br i1 %rel_long, label %alloc, label %done
 alloc:
   ; The UTF-16 length bounds the normalized absolute drive/UNC form
   ; plus its prefix. Relative names can grow by the working directory.
+  %ge3 = icmp uge i32 %n, 3
+  br i1 %ge3, label %alloc_abs, label %alloc_cap
+alloc_abs:
   %first = load i16, ptr %wide, align 2
   %slash = icmp eq i16 %first, 92
   %second = getelementptr i16, ptr %wide, i64 1
@@ -164,7 +206,10 @@ alloc:
   %next = load i16, ptr %second, align 2
   %slash2 = icmp eq i16 %next, 92
   %unc = and i1 %slash, %slash2
-  %absolute = or i1 %drive, %unc
+  %abs_v = or i1 %drive, %unc
+  br label %alloc_cap
+alloc_cap:
+  %absolute = phi i1 [ false, %alloc ], [ %abs_v, %alloc_abs ]
   %bound = add i32 %n, 8
   %small = icmp ult i32 %bound, 32768
   %sized = and i1 %absolute, %small
@@ -318,7 +363,7 @@ entry:
   ret i32 %r
 }
 
-declare hidden i64 @lml_fs_path_root(ptr captures(none), i64) nounwind memory(argmem: read)
+declare hidden i64 @lml_fs_path_root(ptr captures(none), i64) nounwind memory(read)
 
 ; API: Create missing parent directories and the leaf. Returns 1 on success; mode interpretation depends on the OS.
 define dso_local i32 @lml_fs_mkdir_p(ptr %dir_u8, i32 %mode) nounwind {
@@ -735,26 +780,54 @@ declare dllimport i32 @WideCharToMultiByte(i32, i32, ptr, i32, ptr, i32, ptr, pt
 ; API: Copy the current working directory including NUL. Return the UTF-8 byte length excluding NUL, or 0 on failure.
 define dso_local i32 @lml_fs_get_cwd(ptr %out_u8, i32 %cap) nounwind {
 entry:
-  %cw = alloca [32768 x i16], align 2
+  %cw_stk = alloca [512 x i16], align 2
   %present = icmp ne ptr %out_u8, null
-  br i1 %present, label %query, label %ret0
-query:
-  %r = call i32 @GetCurrentDirectoryW(i32 32768, ptr %cw)
-  %ok1 = icmp ugt i32 %r, 0
-  %ok2 = icmp ult i32 %r, 32768
-  %ok = and i1 %ok1, %ok2
-  br i1 %ok, label %conv, label %fail
+  br i1 %present, label %query_stk, label %ret0
+query_stk:
+  %r0 = call i32 @GetCurrentDirectoryW(i32 512, ptr %cw_stk)
+  %ok0_gt = icmp ugt i32 %r0, 0
+  %ok0_lt = icmp ult i32 %r0, 512
+  %ok0 = and i1 %ok0_gt, %ok0_lt
+  br i1 %ok0, label %conv_stk, label %chk_grow
+conv_stk:
+  br label %conv
+chk_grow:
+  %need_grow = icmp uge i32 %r0, 512
+  %fit_max = icmp ule i32 %r0, 32768
+  %do_grow = and i1 %need_grow, %fit_max
+  br i1 %do_grow, label %alloc_heap, label %fail
+alloc_heap:
+  %r0_64 = zext i32 %r0 to i64
+  %hbytes = shl i64 %r0_64, 1
+  %cw_heap = call ptr @lml_alloc(i64 %hbytes)
+  %h_null = icmp eq ptr %cw_heap, null
+  br i1 %h_null, label %fail, label %query_heap
+query_heap:
+  %r1 = call i32 @GetCurrentDirectoryW(i32 %r0, ptr %cw_heap)
+  %ok1_gt = icmp ugt i32 %r1, 0
+  %ok1_lt = icmp ult i32 %r1, %r0
+  %ok1 = and i1 %ok1_gt, %ok1_lt
+  br i1 %ok1, label %conv, label %fail_free
 conv:
+  %cw_ptr = phi ptr [ %cw_stk, %conv_stk ], [ %cw_heap, %query_heap ]
+  %heap_p = phi ptr [ null, %conv_stk ], [ %cw_heap, %query_heap ]
   %room = icmp sgt i32 %cap, 0
-  br i1 %room, label %convert, label %fail
+  br i1 %room, label %convert, label %fail_free_c
 convert:
   ; Include the terminator in the conversion. Insufficient space is an error.
-  %bytes = call i32 @WideCharToMultiByte(i32 65001, i32 128, ptr %cw, i32 -1, ptr %out_u8, i32 %cap, ptr null, ptr null)
+  %bytes = call i32 @WideCharToMultiByte(i32 65001, i32 128, ptr %cw_ptr, i32 -1, ptr %out_u8, i32 %cap, ptr null, ptr null)
   %converted = icmp sgt i32 %bytes, 0
-  br i1 %converted, label %done, label %fail
+  br i1 %converted, label %done, label %fail_free_c
 done:
+  call void @lml_free(ptr %heap_p)
   %n = sub i32 %bytes, 1
   ret i32 %n
+fail_free:
+  call void @lml_free(ptr %cw_heap)
+  br label %fail
+fail_free_c:
+  call void @lml_free(ptr %heap_p)
+  br label %fail
 fail:
   %has_c = icmp sgt i32 %cap, 0
   br i1 %has_c, label %z0, label %ret0
@@ -1191,7 +1264,9 @@ check_sep:
   %lc = load i8, ptr %lp, align 1
   %ef = icmp eq i8 %lc, 47 ; '/'
   %eb = icmp eq i8 %lc, 92 ; '\'
-  %has_sep = or i1 %ef, %eb
+  %ec = icmp eq i8 %lc, 58 ; ':' (drive-relative e.g. "C:" -> "C:*")
+  %es = or i1 %ef, %eb
+  %has_sep = or i1 %es, %ec
   br i1 %has_sep, label %add_star, label %add_bsl
 add_bsl:
   %p2 = call i32 @lml_buf_push_u8(ptr %pat, i8 92)

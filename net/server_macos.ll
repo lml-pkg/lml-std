@@ -5,7 +5,6 @@
 
 declare i64 @lml_tcp_connect_ipv4(i32, i32, i32)
 declare i64 @lml_time_monotonic_ns()
-declare void @lml_time_sleep_ns(i64)
 declare i32 @socket(i32, i32, i32)
 declare i32 @bind(i32, ptr, i32)
 declare i32 @listen(i32, i32)
@@ -287,6 +286,7 @@ ret_err:
 ; API: Send all bytes with a millisecond timeout (default 50). Return 1 on success; failure can follow a partial write.
 define dso_local i32 @lml_tcp_send_timeout(i64 %fd, ptr %buf, i32 %len, i32 %timeout_ms) nounwind {
 entry:
+  %pfd = alloca %struct.PollFd, align 4
   %is_zero = icmp eq i32 %len, 0
   br i1 %is_zero, label %ret1, label %chk_args
 
@@ -298,6 +298,9 @@ chk_args:
 
 prep:
   %fd32 = trunc i64 %fd to i32
+  %pf0 = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 0
+  %pf1 = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 1
+  %pf2 = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 2
   %use_def = icmp sle i32 %timeout_ms, 0
   %eff_ms = select i1 %use_def, i32 50, i32 %timeout_ms
   %now0 = call i64 @lml_time_monotonic_ns()
@@ -340,17 +343,42 @@ chk_deadline:
   %now1 = call i64 @lml_time_monotonic_ns()
   %left = sub i64 %deadline, %now1
   %expired = icmp sle i64 %left, 0
-  br i1 %expired, label %ret0, label %retry_sleep
+  br i1 %expired, label %ret0, label %poll_wait
 
-retry_sleep:
-  %short = icmp ult i64 %left, 1000000
-  %delay = select i1 %short, i64 %left, i64 1000000
-  call void @lml_time_sleep_ns(i64 %delay)
-  br label %retry
+poll_wait:
+  store i32 %fd32, ptr %pf0, align 4
+  store i16 4, ptr %pf1, align 2 ; POLLOUT = 4
+  store i16 0, ptr %pf2, align 2
+  %rm0 = add i64 %left, 999999
+  %rm64 = udiv i64 %rm0, 1000000
+  %rm_big = icmp ugt i64 %rm64, 2147483647
+  %rm_cl = select i1 %rm_big, i64 2147483647, i64 %rm64
+  %rm32 = trunc i64 %rm_cl to i32
+  %rm_pos = icmp sgt i32 %rm32, 0
+  %poll_ms = select i1 %rm_pos, i32 %rm32, i32 1
+  %pr = call i32 @poll(ptr %pfd, i32 1, i32 %poll_ms)
+  %p_pos = icmp sgt i32 %pr, 0
+  br i1 %p_pos, label %poll_rev, label %poll_neg_chk
 
-; All retries share one deadline, including short writes and EINTR.
+poll_neg_chk:
+  %p_neg = icmp slt i32 %pr, 0
+  br i1 %p_neg, label %poll_err, label %ret0
+
+poll_err:
+  %ep_p = call ptr @__error()
+  %ev_p = load i32, ptr %ep_p, align 4
+  %p_ei = icmp eq i32 %ev_p, 4
+  br i1 %p_ei, label %retry, label %ret0
+
+poll_rev:
+  %rev = load i16, ptr %pf2, align 2
+  %bad_rev = and i16 %rev, 56 ; POLLERR | POLLHUP | POLLNVAL
+  %has_bad = icmp ne i16 %bad_rev, 0
+  br i1 %has_bad, label %ret0, label %retry
+
+; All retries share one deadline, including short writes, EINTR, and poll wakeups.
 retry:
-  %next = phi i32 [ %off_n, %adv ], [ %off, %get_err ], [ %off, %retry_sleep ]
+  %next = phi i32 [ %off_n, %adv ], [ %off, %get_err ], [ %off, %poll_err ], [ %off, %poll_rev ]
   %now2 = call i64 @lml_time_monotonic_ns()
   %remaining = sub i64 %deadline, %now2
   %timed_out = icmp sle i64 %remaining, 0

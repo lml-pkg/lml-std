@@ -83,7 +83,7 @@ fail:
 
 ; Generate into 22 bytes, skipping the destination itself even on a
 ; case-insensitive volume. Exclusive creation arbitrates actual collisions.
-define hidden void @lml_fs_temp_name(ptr captures(none) %out, ptr captures(none) %leaf) nounwind {
+define hidden void @lml_fs_temp_name(ptr captures(address_is_null) %out, ptr captures(address_is_null) %leaf) nounwind {
 entry:
   call void @llvm.memcpy.p0.p0.i64(ptr %out, ptr @prefix, i64 5, i1 false)
   %nul = getelementptr i8, ptr %out, i64 21

@@ -109,9 +109,14 @@ shift:
   %src = getelementptr i8, ptr %slot, i64 %s
   %new = sub i32 %len, 1
   %tail = sub i32 %new, %idx
+  %has_tail = icmp ne i32 %tail, 0
+  br i1 %has_tail, label %move_tail, label %commit
+move_tail:
   %n = zext i32 %tail to i64
   %bytes = mul i64 %n, %s
   call ptr @memmove(ptr %slot, ptr %src, i64 %bytes)
+  br label %commit
+commit:
   store i32 %new, ptr %lp
   ret i32 1
 fail:

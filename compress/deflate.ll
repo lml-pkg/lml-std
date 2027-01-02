@@ -5,6 +5,7 @@
 ;   - RFC 1950 zlib decompress & compress (LZ77 hash-chain + fixed Huffman / stored)
 ;   - RFC 1952 gzip decompress with strict incremental output-cap enforcement
 
+declare ptr @lml_alloc(i64)
 declare ptr @lml_alloc_zero(i64)
 declare ptr @lml_realloc(ptr, i64)
 declare void @lml_free(ptr)
@@ -2903,7 +2904,7 @@ do_presize:
   %pre_nz = icmp ugt i64 %pre_cap, 0
   br i1 %pre_nz, label %alloc_presize, label %do_gz_inf
 alloc_presize:
-  %pre_buf = call ptr @lml_alloc_zero(i64 %pre_cap)
+  %pre_buf = call ptr @lml_alloc(i64 %pre_cap)
   %pre_ok = icmp ne ptr %pre_buf, null
   br i1 %pre_ok, label %save_presize, label %do_gz_inf
 save_presize:

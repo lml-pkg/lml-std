@@ -268,7 +268,7 @@ declare void @lml_buf_drain_prefix(ptr captures(none) %buf, i32 %drop_n)
 Remove up to drop_n bytes in place, retaining capacity. Nonpositive counts do nothing.
 
 - [Implementation](../../core/slice.ll#L368): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L192)
+- [Direct test](../../tests/test_streams.ll#L195)
 
 ## lml_buf_eq_cstr
 
@@ -290,7 +290,7 @@ declare i32 @lml_buf_find_nl(ptr captures(none) %buf)
 Return the first LF byte offset or -1 if absent. Does not consume input.
 
 - [Implementation](../../core/slice.ll#L357): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L190)
+- [Direct test](../../tests/test_streams.ll#L193)
 
 ## lml_buf_free
 

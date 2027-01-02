@@ -62,10 +62,14 @@ entry:
   %bad = or i1 %bad_ptr, %neg
   br i1 %bad, label %ret_err, label %init
 init:
+  br i1 %nonzero, label %zero_out, label %chk_json
+zero_out:
   %n64 = sext i32 %nkeys to i64
   %ssz = ptrtoaddr ptr getelementptr (%struct.LmlJsonSlice, ptr null, i64 1) to i64
   %tot = mul i64 %n64, %ssz
   %z = call ptr @memset(ptr %slices, i32 0, i64 %tot)
+  br label %chk_json
+chk_json:
   %jn = icmp eq ptr %json, null
   %jl0 = icmp sle i32 %jlen, 0
   %bad_in = or i1 %jn, %jl0

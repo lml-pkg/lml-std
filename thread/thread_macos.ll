@@ -247,11 +247,17 @@ init_attr:
   br i1 %ar_ok, label %set_stack, label %fail_free
 set_stack:
   %sr = call i32 @pthread_attr_setstacksize(ptr %attr, i64 %req)
+  %sr_ok = icmp eq i32 %sr, 0
+  br i1 %sr_ok, label %do_create, label %fail_attr
+do_create:
   store ptr null, ptr %th_p, align 8
   %cr = call i32 @pthread_create(ptr %th_p, ptr %attr, ptr @mac_thread_trampoline, ptr %pair)
   %dr = call i32 @pthread_attr_destroy(ptr %attr)
   %cr_ok = icmp eq i32 %cr, 0
   br i1 %cr_ok, label %ok, label %fail_free
+fail_attr:
+  %dr_f = call i32 @pthread_attr_destroy(ptr %attr)
+  br label %fail_free
 ok:
   %th = load ptr, ptr %th_p, align 8
   store ptr %th, ptr %f0, align 8

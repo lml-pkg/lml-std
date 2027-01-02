@@ -13,7 +13,7 @@ declare i32 @lml_adler32(ptr captures(address_is_null) %data, i64 %len)
 
 Return the zlib Adler-32 checksum of len bytes, starting with A=1 and B=0.
 
-- [Implementation](../../compress/deflate.ll#L833): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../compress/deflate.ll#L834): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_math_compress.ll#L337)
 
 ## lml_crc32
@@ -24,7 +24,7 @@ declare i32 @lml_crc32(ptr captures(address_is_null) %data, i64 %len, i32 %init_
 
 Update CRC-32 over len bytes, passing 0 for the first chunk and the preceding result thereafter.
 
-- [Implementation](../../compress/deflate.ll#L687): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../compress/deflate.ll#L688): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_math_compress.ll#L336)
 
 ## lml_deflate_raw
@@ -35,7 +35,7 @@ declare i32 @lml_deflate_raw(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr
 
 Encode raw DEFLATE without a container. Use disjoint input, destination capacity and i64 length slot. Returns 1 on success, 0 on error or insufficient space.
 
-- [Implementation](../../compress/deflate.ll#L3492): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../compress/deflate.ll#L3493): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_math_compress.ll#L489)
 
 ## lml_gzip_decompress_alloc
@@ -46,7 +46,7 @@ declare i32 @lml_gzip_decompress_alloc(ptr %src, i64 %src_len, ptr %out_buf, ptr
 
 Decode concatenated gzip members with a 256 MiB ceiling. On 1, caller frees the resulting bytes with `lml_free`; 0 on failure.
 
-- [Implementation](../../compress/deflate.ll#L2712): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../compress/deflate.ll#L2713): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_math_compress.ll#L370)
 
 ## lml_gzip_decompress_capped_alloc
@@ -57,7 +57,7 @@ declare i32 @lml_gzip_decompress_capped_alloc(ptr %src, i64 %src_len, i64 %max_o
 
 Decode all gzip members up to max_out bytes (zero permits empty output only). On 1 free the allocation with `lml_free`; 0 on failure.
 
-- [Implementation](../../compress/deflate.ll#L2722): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../compress/deflate.ll#L2723): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_math_compress.ll#L389)
 
 ## lml_inflate_raw
@@ -68,7 +68,7 @@ declare i32 @lml_inflate_raw(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr
 
 Decode raw RFC 1951 DEFLATE. Use disjoint input, destination capacity and i64 length slot. Returns 1 on success, 0 on error or insufficient space.
 
-- [Implementation](../../compress/deflate.ll#L2559): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../compress/deflate.ll#L2560): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_math_compress.ll#L486)
 
 ## lml_zlib_compress
@@ -79,7 +79,7 @@ declare i32 @lml_zlib_compress(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap, p
 
 Encode zlib including the checksum. Use disjoint input, destination capacity and i64 length slot. Returns 1 on success, 0 on error or insufficient space.
 
-- [Implementation](../../compress/deflate.ll#L3560): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../compress/deflate.ll#L3561): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_math_compress.ll#L352)
 
 ## lml_zlib_decompress
@@ -90,5 +90,5 @@ declare i32 @lml_zlib_decompress(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap,
 
 Decode zlib and check the trailer. Use disjoint input, destination capacity and i64 length slot. Returns 1 on success, 0 on error or insufficient space.
 
-- [Implementation](../../compress/deflate.ll#L2608): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../compress/deflate.ll#L2609): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_math_compress.ll#L360)

@@ -1180,9 +1180,28 @@ entry:
   %infinite_ok = fcmp oeq float %infinite, +inf
   %rounded = call float @lml_lerpf(float f0x3F800001, float f0x4F63B973, float f0x43C8AC77)
   %rounded_ok = fcmp oeq float %rounded, f0xC25867D3
+  ; NaN in any operand must propagate instead of returning an endpoint shortcut.
+  %nf0 = call float @lml_lerpf(float 0.0, float 2.0, float f0x7FC00000)
+  %nf1 = call float @lml_lerpf(float 1.0, float f0x7FC00000, float 2.0)
+  %nf2 = call float @lml_lerpf(float f0x7FC00000, float 5.0, float 5.0)
+  %nd0 = call double @lml_lerp_f64(double 0.0, double 2.0, double f0x7FF8000000000000)
+  %nd1 = call double @lml_lerp_f64(double 1.0, double f0x7FF8000000000000, double 2.0)
+  %nd2 = call double @lml_lerp_f64(double f0x7FF8000000000000, double 5.0, double 5.0)
+  %ok_nf0 = fcmp uno float %nf0, %nf0
+  %ok_nf1 = fcmp uno float %nf1, %nf1
+  %ok_nf2 = fcmp uno float %nf2, %nf2
+  %ok_nd0 = fcmp uno double %nd0, %nd0
+  %ok_nd1 = fcmp uno double %nd1, %nd1
+  %ok_nd2 = fcmp uno double %nd2, %nd2
+  %ok_nf = and i1 %ok_nf0, %ok_nf1
+  %ok_nfa = and i1 %ok_nf, %ok_nf2
+  %ok_nd = and i1 %ok_nd0, %ok_nd1
+  %ok_nda = and i1 %ok_nd, %ok_nd2
+  %ok_nan = and i1 %ok_nfa, %ok_nda
   %narrow0 = and i1 %finite_ok, %infinite_ok
   %narrow1 = and i1 %narrow0, %rounded_ok
-  %narrow_rc = zext i1 %narrow1 to i32
+  %narrow2 = and i1 %narrow1, %ok_nan
+  %narrow_rc = zext i1 %narrow2 to i32
   call void @lml_test_record(ptr @lerp_narrow, i32 %narrow_rc)
   ret void
 }

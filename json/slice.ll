@@ -217,7 +217,7 @@ entry:
 }
 
 ; API: Clear the output and decode one complete JSON string to a byte buffer. Return 1 on success.
-define dso_local i32 @lml_json_slice_unquote(ptr %s, i32 %len, ptr captures(none) %out_buf) nounwind {
+define dso_local i32 @lml_json_slice_unquote(ptr %s, i32 %len, ptr captures(address_is_null) %out_buf) nounwind {
 entry:
   %jc = alloca %struct.LmlJsonCursor, align 8
   call void @lml_buf_clear(ptr %out_buf)
@@ -238,7 +238,7 @@ ret0:
 }
 
 ; API: Parse an entire boolean slice into i32. On failure return 0 and write zero.
-define dso_local i32 @lml_json_slice_parse_bool(ptr %s, i32 %len, ptr captures(none) %out_b) nounwind {
+define dso_local i32 @lml_json_slice_parse_bool(ptr %s, i32 %len, ptr captures(address_is_null) %out_b) nounwind {
 entry:
   %jc = alloca %struct.LmlJsonCursor, align 8
   store i32 0, ptr %out_b, align 4
@@ -259,7 +259,7 @@ ret0:
 }
 
 ; API: Parse an entire integer slice into i64. On failure return 0 and write zero.
-define dso_local i32 @lml_json_slice_parse_i64(ptr %s, i32 %len, ptr captures(none) %out_v) nounwind {
+define dso_local i32 @lml_json_slice_parse_i64(ptr %s, i32 %len, ptr captures(address_is_null) %out_v) nounwind {
 entry:
   %jc = alloca %struct.LmlJsonCursor, align 8
   store i64 0, ptr %out_v, align 8

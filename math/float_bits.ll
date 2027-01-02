@@ -183,10 +183,16 @@ nonfinite:
 ; API: Interpolate from a at t=0 to b at t=1. Values outside [0,1] extrapolate.
 define dso_local float @lml_lerpf(float %t, float %a, float %b) nounwind memory(none) {
 entry:
+  %nan_ab = fcmp uno float %a, %b
+  %nan_t = fcmp uno float %t, %t
+  %any_nan = or i1 %nan_ab, %nan_t
+  %not_nan = xor i1 %any_nan, true
   %zero = fcmp oeq float %t, 0.0
-  %one = fcmp oeq float %t, 1.0
+  %one0 = fcmp oeq float %t, 1.0
   %equal = fcmp oeq float %a, %b
-  %use_a = or i1 %zero, %equal
+  %use_a0 = or i1 %zero, %equal
+  %use_a = and i1 %use_a0, %not_nan
+  %one = and i1 %one0, %not_nan
   %td = fpext float %t to double
   %ad = fpext float %a to double
   %bd = fpext float %b to double
@@ -659,10 +665,16 @@ expand:
 ; API: FP64: Interpolate from a at t=0 to b at t=1. Values outside [0,1] extrapolate.
 define dso_local double @lml_lerp_f64(double %t, double %a, double %b) nounwind memory(none) {
 entry:
+  %nan_ab = fcmp uno double %a, %b
+  %nan_t = fcmp uno double %t, %t
+  %any_nan = or i1 %nan_ab, %nan_t
+  %not_nan = xor i1 %any_nan, true
   %zero = fcmp oeq double %t, 0.0
-  %one = fcmp oeq double %t, 1.0
+  %one0 = fcmp oeq double %t, 1.0
   %equal = fcmp oeq double %a, %b
-  %use_a = or i1 %zero, %equal
+  %use_a0 = or i1 %zero, %equal
+  %use_a = and i1 %use_a0, %not_nan
+  %one = and i1 %one0, %not_nan
   %d = fsub double %b, %a
   %step = fmul double %t, %d
   %linear = fadd double %a, %step

@@ -122,7 +122,7 @@ declare void @lml_thread_join(ptr %handle)
 Wait for a spawned thread and reclaim its stack. Join once, never from the target thread itself.
 
 - [Implementation](../../thread/thread_linux.ll#L223): linux-aarch64, linux-x86_64
-- [Implementation](../../thread/thread_macos.ll#L269): macos-aarch64
+- [Implementation](../../thread/thread_macos.ll#L275): macos-aarch64
 - [Implementation](../../thread/thread_win.ll#L308): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_thread_common.ll#L376)
 
@@ -163,7 +163,7 @@ Read the monotonic clock in nanoseconds, not a calendar or Unix timestamp.
 - [Implementation](../../thread/thread_linux.ll#L19): linux-aarch64, linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L36): macos-aarch64
 - [Implementation](../../thread/thread_win.ll#L51): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L257)
+- [Direct test](../../tests/test_streams.ll#L260)
 
 ## lml_time_monotonic_sec
 
@@ -189,7 +189,7 @@ Request a relative delay in nanoseconds. Scheduling can extend the elapsed time.
 - [Implementation](../../thread/thread_linux.ll#L46): linux-aarch64, linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L62): macos-aarch64
 - [Implementation](../../thread/thread_win.ll#L77): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L272)
+- [Direct test](../../tests/test_streams.ll#L275)
 
 ## lml_x64_gettid
 

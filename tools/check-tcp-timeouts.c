@@ -36,11 +36,44 @@ int64_t lml_linux_syscall6_by_id(int id, int64_t, int64_t buf, int64_t n,
 int64_t lml_linux_sys_recvfrom(int64_t, int64_t buf, int64_t n, int64_t, int64_t, int64_t) {
     return transfer((void *)buf, n);
 }
-int64_t lml_linux_sys_ppoll(int64_t, int64_t, int64_t, int64_t, int64_t) { return 1; }
+struct mock_pollfd {
+    int32_t fd;
+    int16_t events;
+    int16_t revents;
+};
 
-// Darwin reports -1 and sets errno. Both mock poll functions signal readiness.
+struct mock_timespec {
+    int64_t tv_sec;
+    int64_t tv_nsec;
+};
+
+int64_t lml_linux_sys_ppoll(int64_t pfd_i, int64_t nfds, int64_t ts_i, int64_t, int64_t) {
+    struct mock_pollfd *pfd = (struct mock_pollfd *)(uintptr_t)pfd_i;
+    const struct mock_timespec *ts = (const struct mock_timespec *)(uintptr_t)ts_i;
+    assert(nfds == 1 && pfd != NULL && ts != NULL);
+    int64_t wait_ns = ts->tv_sec * 1000000000LL + ts->tv_nsec;
+    if ((pfd->events & 4) && wait_ns <= 250000) {
+        delay += wait_ns;
+        now += wait_ns;
+        return 0;
+    }
+    pfd->revents = pfd->events;
+    return 1;
+}
+
+// Darwin reports -1 and sets errno. Mock poll verifies POLLOUT readiness/timeout.
 int *__error(void) { return &error; }
-int poll(void *, int, int) { return 1; }
+int poll(void *pfd_v, int nfds, int timeout_ms) {
+    struct mock_pollfd *pfd = (struct mock_pollfd *)pfd_v;
+    assert(nfds == 1 && pfd != NULL);
+    if ((pfd->events & 4) && timeout_ms <= 1) {
+        delay += 250000;
+        now += 250000;
+        return 0;
+    }
+    pfd->revents = pfd->events;
+    return 1;
+}
 int64_t send(int, const void *buf, int64_t n, int) {
     int64_t result = transfer(buf, n);
     if (result >= 0) return result;
