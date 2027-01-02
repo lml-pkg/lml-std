@@ -439,7 +439,14 @@ entry:
   %peek = load atomic i64, ptr %xf_ptr monotonic, align 8
   %peek_p = and i64 %peek, -32
   %has_xf = icmp ne i64 %peek_p, 0
-  br i1 %has_xf, label %do_xchg, label %ret_zero
+  br i1 %has_xf, label %do_xchg, label %chk_stale_bias
+chk_stale_bias:
+  ; Clear stale (0 | cnt) bias so 32-block remote batching is never permanently disabled.
+  %has_bias = icmp ne i64 %peek, 0
+  br i1 %has_bias, label %clear_bias, label %ret_zero
+clear_bias:
+  %clr = cmpxchg weak ptr %xf_ptr, i64 %peek, i64 0 monotonic monotonic, align 8
+  br label %ret_zero
 do_xchg:
   %w = atomicrmw xchg ptr %xf_ptr, i64 0 acq_rel, align 8
   %head_i = and i64 %w, -32
@@ -518,16 +525,15 @@ prep:
 cas_loop:
   %w = phi i64 [ %w0, %prep ], [ %fail_w, %cas_try ]
   %w_ptr = and i64 %w, -32
-  %w_cnt = and i64 %w, 31
   %has_ptr = icmp ne i64 %w_ptr, 0
-  %sum = add i64 %w_cnt, %bias
-  %ovf = icmp uge i64 %sum, 32
-  %should_drain = and i1 %ovf, %has_ptr
-  br i1 %should_drain, label %re_drain, label %cas_try
+  ; Caller holds shard_lock: always drain any queued remote frees before seeding bias
+  ; so a contended xf_cas reset (cnt=0) cannot strand a 0-live page.
+  br i1 %has_ptr, label %re_drain, label %chk_same
+chk_same:
+  %already = icmp eq i64 %w, %bias
+  br i1 %already, label %done, label %cas_try
 cas_try:
-  %new_cnt = select i1 %has_ptr, i64 %sum, i64 %bias
-  %new_w = or i64 %w_ptr, %new_cnt
-  %r = cmpxchg weak ptr %xf_ptr, i64 %w, i64 %new_w monotonic monotonic, align 8
+  %r = cmpxchg weak ptr %xf_ptr, i64 %w, i64 %bias monotonic monotonic, align 8
   %fail_w = extractvalue { i64, i1 } %r, 0
   %ok = extractvalue { i64, i1 } %r, 1
   br i1 %ok, label %done, label %cas_loop
@@ -631,11 +637,12 @@ start_full:
 
 sweep_full:
   %fcur = phi ptr [ %f0, %start_full ], [ %fnxt, %sweep_next ]
+  %flast = phi ptr [ null, %start_full ], [ %fcur, %sweep_next ]
   %sc = phi i32 [ 0, %start_full ], [ %sc1, %sweep_next ]
   %has_fc = icmp ne ptr %fcur, null
   %under_lim = icmp ult i32 %sc, 16
   %keep_sw = and i1 %has_fc, %under_lim
-  br i1 %keep_sw, label %check_full_page, label %alloc_new_page
+  br i1 %keep_sw, label %check_full_page, label %sweep_done
 
 check_full_page:
   %fnxt_p = getelementptr %struct.MiPage, ptr %fcur, i64 0, i32 7
@@ -648,6 +655,29 @@ check_full_page:
 sweep_next:
   %sc1 = add i32 %sc, 1
   br label %sweep_full
+
+sweep_done:
+  ; If full[bin] has pages past depth 16, rotate the scanned prefix [f0..flast]
+  ; to the back so deeper full pages are visited round-robin and never stranded.
+  br i1 %has_fc, label %rot_find_tail, label %alloc_new_page
+
+rot_find_tail:
+  %rt_cur = phi ptr [ %fcur, %sweep_done ], [ %rt_nxt, %rot_find_tail ]
+  %rt_np = getelementptr %struct.MiPage, ptr %rt_cur, i64 0, i32 7
+  %rt_nxt = load ptr, ptr %rt_np, align 8
+  %rt_done = icmp eq ptr %rt_nxt, null
+  br i1 %rt_done, label %rot_splice, label %rot_find_tail
+
+rot_splice:
+  %fcur_pp = getelementptr %struct.MiPage, ptr %fcur, i64 0, i32 6
+  %f0_pp = getelementptr %struct.MiPage, ptr %f0, i64 0, i32 6
+  %flast_np = getelementptr %struct.MiPage, ptr %flast, i64 0, i32 7
+  store ptr %fcur, ptr %full_slot, align 8
+  store ptr null, ptr %fcur_pp, align 8
+  store ptr %f0, ptr %rt_np, align 8
+  store ptr %rt_cur, ptr %f0_pp, align 8
+  store ptr null, ptr %flast_np, align 8
+  br label %alloc_new_page
 
 revive_full:
   call void @list_unlink(ptr %full_slot, ptr %fcur)
@@ -971,25 +1001,42 @@ free_local:
   %u1 = sub i32 %u0, 1
   store i32 %u1, ptr %used_p, align 4
   %is_empty = icmp eq i32 %u1, 0
-  br i1 %is_empty, label %local_empty, label %local_chk_xf
+  br i1 %is_empty, label %local_empty, label %local_chk_full
 
-local_chk_xf:
-  ; If remaining used count is small, check whether pending remote frees emptied the page.
+local_chk_full:
+  %inf_pf = getelementptr %struct.MiPage, ptr %page, i64 0, i32 5
+  %inf_f = load i32, ptr %inf_pf, align 4
+  %was_full = icmp ne i32 %inf_f, 0
+  br i1 %was_full, label %local_unfull, label %local_chk_bias
+
+local_unfull:
+  %pages_sl2 = getelementptr %struct.MiShard, ptr %shard, i64 0, i32 2, i64 %bin64
+  %full_sl2 = getelementptr %struct.MiShard, ptr %shard, i64 0, i32 3, i64 %bin64
+  call void @list_unlink(ptr %full_sl2, ptr %page)
+  store i32 0, ptr %inf_pf, align 4
+  ; Move local_free to free if free is empty so the next fast-path alloc hits immediately.
+  %cur_fr = load ptr, ptr %page, align 8
+  %fr_null = icmp eq ptr %cur_fr, null
+  br i1 %fr_null, label %unfull_swap, label %unfull_push
+unfull_swap:
+  %cur_lf = load ptr, ptr %lf_p, align 8
+  store ptr %cur_lf, ptr %page, align 8
+  store ptr null, ptr %lf_p, align 8
+  br label %unfull_push
+unfull_push:
+  call void @list_push(ptr %pages_sl2, ptr %page)
+  br label %local_chk_bias
+
+local_chk_bias:
+  ; If remaining used count is in 1..31, seed xthread_free bias (and drain any queued
+  ; remote frees) so freeing the remaining blocks remotely reliably reclaims this page.
   %u_small = icmp slt i32 %u1, 32
-  br i1 %u_small, label %local_peek_xf, label %local_chk_full
+  br i1 %u_small, label %local_seed_bias, label %local_unlock
 
-local_peek_xf:
-  %lxf_p = getelementptr %struct.MiPage, ptr %page, i64 0, i32 15
-  %lxf_w = load atomic i64, ptr %lxf_p monotonic, align 8
-  %lxf_ptr = and i64 %lxf_w, -32
-  %lxf_any = icmp ne i64 %lxf_ptr, 0
-  br i1 %lxf_any, label %local_drain_xf, label %local_chk_full
-
-local_drain_xf:
-  %ldc = call i32 @page_drain_xthread(ptr %page)
-  %u2 = load i32, ptr %used_p, align 4
-  %now_empty = icmp eq i32 %u2, 0
-  br i1 %now_empty, label %local_empty, label %local_chk_full
+local_seed_bias:
+  %u_fin = call i32 @page_seed_bias(ptr %page, i32 %u1)
+  %now_empty = icmp eq i32 %u_fin, 0
+  br i1 %now_empty, label %local_empty, label %local_unlock
 
 local_empty:
   %inf_pe = getelementptr %struct.MiPage, ptr %page, i64 0, i32 5
@@ -1013,30 +1060,6 @@ local_purge:
   call void @lock_release(ptr %shard)
   call void @purge_64k_page(ptr %page)
   ret void
-
-local_chk_full:
-  %inf_pf = getelementptr %struct.MiPage, ptr %page, i64 0, i32 5
-  %inf_f = load i32, ptr %inf_pf, align 4
-  %was_full = icmp ne i32 %inf_f, 0
-  br i1 %was_full, label %local_unfull, label %local_unlock
-
-local_unfull:
-  %pages_sl2 = getelementptr %struct.MiShard, ptr %shard, i64 0, i32 2, i64 %bin64
-  %full_sl2 = getelementptr %struct.MiShard, ptr %shard, i64 0, i32 3, i64 %bin64
-  call void @list_unlink(ptr %full_sl2, ptr %page)
-  store i32 0, ptr %inf_pf, align 4
-  ; Move local_free to free if free is empty so the next fast-path alloc hits immediately.
-  %cur_fr = load ptr, ptr %page, align 8
-  %fr_null = icmp eq ptr %cur_fr, null
-  br i1 %fr_null, label %unfull_swap, label %unfull_push
-unfull_swap:
-  %cur_lf = load ptr, ptr %lf_p, align 8
-  store ptr %cur_lf, ptr %page, align 8
-  store ptr null, ptr %lf_p, align 8
-  br label %unfull_push
-unfull_push:
-  call void @list_push(ptr %pages_sl2, ptr %page)
-  br label %local_unlock
 
 local_unlock:
   call void @lock_release(ptr %shard)

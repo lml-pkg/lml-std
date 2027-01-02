@@ -16,6 +16,7 @@ declare void @lml_buf_init(ptr)
 declare void @lml_buf_free(ptr)
 declare i32 @lml_buf_push_u32_dec(ptr, i32)
 declare i32 @lml_buf_push_cstr(ptr, ptr)
+declare ptr @lml_alloc_zero(i64)
 declare void @lml_free(ptr)
 declare i32 @lml_str_eq(ptr, ptr)
 declare i32 @lml_str_find(ptr, ptr)
@@ -86,6 +87,10 @@ declare i64 @ERR_peek_error()
 @t_http_std2_in = private unnamed_addr constant [28 x i8] c"http/std2_smug_host_port0\00\00\00", align 1
 @t_http_std2_io = private unnamed_addr constant [29 x i8] c"http/std2_framing_ka_drip_cl\00", align 1
 @t_http_std2_v6 = private unnamed_addr constant [28 x i8] c"http/std2_ipv6_host_tls_min\00", align 1
+@t_http_send_ae = private unnamed_addr constant [29 x i8] c"http/send_timeout_accept_enc\00", align 1
+@s2_hdr_ae1     = private unnamed_addr constant [24 x i8] c"Accept-Encoding: gzip\0D\0A\00", align 1
+@s2_hdr_ae2     = private unnamed_addr constant [22 x i8] c"accept-encoding: br\0D\0A\00", align 1
+@r_send_ok      = private unnamed_addr constant [40 x i8] c"HTTP/1.1 200 OK\0D\0AContent-Length: 2\0D\0A\0D\0AOK", align 1
 
 ; Compress test vectors
 @gz64 = private constant [24 x i8] c"\1F\8B\08\00\00\00\00\00\00\FFst\A4\0C\00\00<bLA@\00\00\00"
@@ -1562,8 +1567,174 @@ entry:
   call void @test_tcp_loopback()
   call void @test_http_regress()
   call void @test_http_std2_regress()
+  call void @test_http_send_and_ae()
   %rc = call i32 @lml_test_finish()
   ret i32 %rc
+}
+
+; Verify caller-supplied Accept-Encoding is rejected and http_write_all uses its
+; dedicated 15s upload deadline instead of sharing a short recv_timeout_ms.
+define internal void @test_http_send_and_ae() nounwind {
+entry:
+  %buf = alloca %struct.LmlByteBuf, align 8
+  %st = alloca i32, align 4
+  %err = alloca i32, align 4
+  %addr = alloca [16 x i8], align 4
+  %alen = alloca i32, align 4
+  %one = alloca i32, align 4
+  %rcvsz = alloca i32, align 4
+  %drain = alloca [8192 x i8], align 1
+
+  ; 1. Reject caller-supplied Accept-Encoding (case-insensitive) with ERROR_INVALID_PARAMETER (87).
+  call void @lml_buf_init(ptr %buf)
+  %r_ae1 = call i32 @lml_http_request_u8(ptr null, ptr @s_ua_ok, ptr @s_get, ptr @s_127, i16 80, i32 0, ptr @s_p_ok, ptr @s2_hdr_ae1, ptr null, i32 0, i32 1000, ptr %buf, ptr %st, ptr %err)
+  %e_ae1 = load i32, ptr %err, align 4
+  %r_ae2 = call i32 @lml_http_request_u8(ptr null, ptr @s_ua_ok, ptr @s_get, ptr @s_127, i16 80, i32 0, ptr @s_p_ok, ptr @s2_hdr_ae2, ptr null, i32 0, i32 1000, ptr %buf, ptr %st, ptr %err)
+  %e_ae2 = load i32, ptr %err, align 4
+  call void @lml_buf_free(ptr %buf)
+  %ae_r = or i32 %r_ae1, %r_ae2
+  %ae_r0 = icmp eq i32 %ae_r, 0
+  %ae_e1 = icmp eq i32 %e_ae1, 87
+  %ae_e2 = icmp eq i32 %e_ae2, 87
+  %ae_ea = and i1 %ae_e1, %ae_e2
+  %ae_ok = and i1 %ae_r0, %ae_ea
+
+  ; 2. Dedicated 15s upload deadline: server sets small SO_RCVBUF and delays 200ms
+  ; before draining a 2 MiB POST while client recv_timeout_ms is only 120ms.
+  %srv = call i32 @socket(i32 2, i32 2049, i32 0)
+  %srv_ok = icmp sge i32 %srv, 0
+  br i1 %srv_ok, label %do_bind, label %fail_early
+do_bind:
+  store i32 1, ptr %one, align 4
+  %so1 = call i32 @setsockopt(i32 %srv, i32 1, i32 2, ptr %one, i32 4)
+  store i32 4096, ptr %rcvsz, align 4
+  %so2 = call i32 @setsockopt(i32 %srv, i32 1, i32 8, ptr %rcvsz, i32 4) ; SO_RCVBUF
+  %za = call ptr @memset(ptr %addr, i32 0, i64 16)
+  store i16 2, ptr %addr, align 2
+  %ap4 = getelementptr [16 x i8], ptr %addr, i64 0, i64 4
+  store i32 16777343, ptr %ap4, align 4
+  %brc = call i32 @bind(i32 %srv, ptr %addr, i32 16)
+  %bok = icmp eq i32 %brc, 0
+  br i1 %bok, label %do_listen, label %fail_srv
+do_listen:
+  store i32 16, ptr %alen, align 4
+  %gn = call i32 @getsockname(i32 %srv, ptr %addr, ptr %alen)
+  %lrc = call i32 @listen(i32 %srv, i32 4)
+  %bl = or i32 %gn, %lrc
+  %lok = icmp eq i32 %bl, 0
+  br i1 %lok, label %do_fork, label %fail_srv
+do_fork:
+  %ph_p = getelementptr [16 x i8], ptr %addr, i64 0, i64 2
+  %pl_p = getelementptr [16 x i8], ptr %addr, i64 0, i64 3
+  %ph8 = load i8, ptr %ph_p, align 1
+  %pl8 = load i8, ptr %pl_p, align 1
+  %ph16 = zext i8 %ph8 to i16
+  %pl16 = zext i8 %pl8 to i16
+  %psh = shl i16 %ph16, 8
+  %port = or i16 %psh, %pl16
+  %pid = call i32 @fork()
+  %is_ch = icmp eq i32 %pid, 0
+  br i1 %is_ch, label %child, label %parent
+child:
+  %tm = call i32 @alarm(i32 15)
+  call void @mock_poll(i32 %srv, i16 1)
+  %cfd = call i32 @accept(i32 %srv, ptr null, ptr null)
+  %cok = icmp sge i32 %cfd, 0
+  br i1 %cok, label %ch_delay, label %ch_bad
+ch_delay:
+  ; Hold off reading for 200ms (> 120ms recv_timeout_ms) so client send blocks past recv_timeout_ms.
+  %slp = call i32 @usleep(i32 200000)
+  ; Read first chunk containing the HTTP request headers to compute exact total request length.
+  call void @mock_poll(i32 %cfd, i16 1)
+  %nr0 = call i64 @recv(i32 %cfd, ptr %drain, i64 8192, i32 64)
+  %nr0_ok = icmp sgt i64 %nr0, 4
+  br i1 %nr0_ok, label %ch_find_hdr, label %ch_bad
+ch_find_hdr:
+  %hi = phi i64 [ 0, %ch_delay ], [ %hi1, %ch_fh_next ]
+  %hlim = sub i64 %nr0, 3
+  %hdn = icmp sge i64 %hi, %hlim
+  br i1 %hdn, label %ch_bad, label %ch_fh_chk
+ch_fh_chk:
+  %hp0 = getelementptr [8192 x i8], ptr %drain, i64 0, i64 %hi
+  %hp1 = getelementptr i8, ptr %hp0, i64 1
+  %hp2 = getelementptr i8, ptr %hp0, i64 2
+  %hp3 = getelementptr i8, ptr %hp0, i64 3
+  %hc0 = load i8, ptr %hp0, align 1
+  %hc1 = load i8, ptr %hp1, align 1
+  %hc2 = load i8, ptr %hp2, align 1
+  %hc3 = load i8, ptr %hp3, align 1
+  %hm0 = icmp eq i8 %hc0, 13
+  %hm1 = icmp eq i8 %hc1, 10
+  %hm2 = icmp eq i8 %hc2, 13
+  %hm3 = icmp eq i8 %hc3, 10
+  %hm01 = and i1 %hm0, %hm1
+  %hm23 = and i1 %hm2, %hm3
+  %hm = and i1 %hm01, %hm23
+  br i1 %hm, label %ch_got_hdr, label %ch_fh_next
+ch_fh_next:
+  %hi1 = add i64 %hi, 1
+  br label %ch_find_hdr
+ch_got_hdr:
+  %hdr_n = add i64 %hi, 4
+  %target = add i64 %hdr_n, 4194304
+  br label %ch_drain
+ch_drain:
+  %tot = phi i64 [ %nr0, %ch_got_hdr ], [ %tot1, %ch_adv ]
+  %done_d = icmp sge i64 %tot, %target
+  br i1 %done_d, label %ch_reply, label %ch_read
+ch_read:
+  call void @mock_poll(i32 %cfd, i16 1)
+  %nr = call i64 @recv(i32 %cfd, ptr %drain, i64 8192, i32 64)
+  %nr_pos = icmp sgt i64 %nr, 0
+  br i1 %nr_pos, label %ch_adv, label %ch_bad
+ch_adv:
+  %tot1 = add i64 %tot, %nr
+  br label %ch_drain
+ch_reply:
+  call void @mock_send_all(i32 %cfd, ptr @r_send_ok, i64 40)
+  %cl_c = call i32 @close(i32 %cfd)
+  %cl_s = call i32 @close(i32 %srv)
+  call void @_exit(i32 0)
+  unreachable
+ch_bad:
+  call void @_exit(i32 6)
+  unreachable
+parent:
+  %cl_p = call i32 @close(i32 %srv)
+  %fok = icmp sgt i32 %pid, 0
+  br i1 %fok, label %run_post, label %fail_early
+run_post:
+  %payload = call ptr @lml_alloc_zero(i64 4194304)
+  %p_nn = icmp ne ptr %payload, null
+  br i1 %p_nn, label %do_post, label %fail_wait
+do_post:
+  call void @lml_buf_init(ptr %buf)
+  %rc = call i32 @lml_http_request_u8(ptr null, ptr @s_ua_ok, ptr @s_post, ptr @s_127, i16 %port, i32 0, ptr @s_p_ok, ptr null, ptr %payload, i32 4194304, i32 120, ptr %buf, ptr %st, ptr %err)
+  call void @lml_free(ptr %payload)
+  %stv = load i32, ptr %st, align 4
+  %dp = load ptr, ptr %buf, align 8
+  %eq = call i32 @lml_str_eq(ptr %dp, ptr @s_exp_ok)
+  call void @lml_buf_free(ptr %buf)
+  %ch_ok = call i1 @child_ok(i32 %pid)
+  %p0 = icmp eq i32 %rc, 1
+  %p1 = icmp eq i32 %stv, 200
+  %p2 = icmp ne i32 %eq, 0
+  %pa = and i1 %p0, %p1
+  %pb = and i1 %p2, %ch_ok
+  %post_ok = and i1 %pa, %pb
+  %all = and i1 %ae_ok, %post_ok
+  %res = zext i1 %all to i32
+  call void @lml_test_record(ptr @t_http_send_ae, i32 %res)
+  ret void
+fail_wait:
+  %ig_ch = call i1 @child_ok(i32 %pid)
+  br label %fail_early
+fail_srv:
+  %cl_f = call i32 @close(i32 %srv)
+  br label %fail_early
+fail_early:
+  call void @lml_test_record(ptr @t_http_send_ae, i32 0)
+  ret void
 }
 
 @t_raw_tcp = private unnamed_addr constant [17 x i8] c"net/tcp_loopback\00", align 1

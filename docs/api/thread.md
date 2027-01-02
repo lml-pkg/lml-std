@@ -107,7 +107,7 @@ declare i64 @lml_thread_current_id()
 
 Return the calling thread's OS thread identifier as an i64, not a pool worker index.
 
-- [Implementation](../../thread/thread_linux_arm64.ll#L32): linux-aarch64
+- [Implementation](../../thread/thread_linux_arm64.ll#L33): linux-aarch64
 - [Implementation](../../thread/thread_linux_x64.ll#L50): linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L116): macos-aarch64
 - [Implementation](../../thread/thread_win.ll#L145): windows-aarch64, windows-x86_64
@@ -122,7 +122,7 @@ declare void @lml_thread_join(ptr %handle)
 Wait for a spawned thread and reclaim its stack. Join once, never from the target thread itself.
 
 - [Implementation](../../thread/thread_linux.ll#L223): linux-aarch64, linux-x86_64
-- [Implementation](../../thread/thread_macos.ll#L275): macos-aarch64
+- [Implementation](../../thread/thread_macos.ll#L278): macos-aarch64
 - [Implementation](../../thread/thread_win.ll#L308): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_thread_common.ll#L376)
 
@@ -135,7 +135,7 @@ declare i32 @lml_thread_spawn(ptr %out_thread, ptr %fn_ptr, ptr %arg_ptr, i64 %s
 Start a callback on a separate stack. Keep the output handle and argument alive through join; stack size is bytes.
 
 - [Implementation](../../thread/thread_linux.ll#L163): linux-aarch64, linux-x86_64
-- [Implementation](../../thread/thread_macos.ll#L211): macos-aarch64
+- [Implementation](../../thread/thread_macos.ll#L214): macos-aarch64
 - [Implementation](../../thread/thread_win.ll#L259): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_thread_common.ll#L356)
 
@@ -163,7 +163,7 @@ Read the monotonic clock in nanoseconds, not a calendar or Unix timestamp.
 - [Implementation](../../thread/thread_linux.ll#L19): linux-aarch64, linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L36): macos-aarch64
 - [Implementation](../../thread/thread_win.ll#L51): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L260)
+- [Direct test](../../tests/test_streams.ll#L263)
 
 ## lml_time_monotonic_sec
 
@@ -189,7 +189,7 @@ Request a relative delay in nanoseconds. Scheduling can extend the elapsed time.
 - [Implementation](../../thread/thread_linux.ll#L46): linux-aarch64, linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L62): macos-aarch64
 - [Implementation](../../thread/thread_win.ll#L77): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L275)
+- [Direct test](../../tests/test_streams.ll#L278)
 
 ## lml_x64_gettid
 
@@ -200,4 +200,4 @@ declare i32 @lml_x64_gettid()
 Return the kernel thread ID, not a process handle or worker index.
 
 - [Implementation](../../thread/thread_linux_x64.ll#L35): linux-x86_64
-- [Direct test](../../tests/test_thread_x64.ll#L344)
+- [Direct test](../../tests/test_thread_x64.ll#L334)

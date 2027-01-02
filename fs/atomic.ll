@@ -4,7 +4,7 @@
 @prefix = private unnamed_addr constant [5 x i8] c".lml-", align 1
 
 declare i32 @lml_os_pid() nounwind
-declare i32 @lml_str_len(ptr captures(address_is_null)) nounwind memory(read)
+declare i32 @lml_str_len(ptr captures(address_is_null)) nounwind memory(argmem: read)
 declare i32 @lml_str_eq_ascii_icase(ptr captures(address_is_null), ptr captures(address_is_null)) nounwind memory(read)
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg)
 declare hidden i32 @lml_fs_publish(ptr, ptr, i32, i32, i1) nounwind

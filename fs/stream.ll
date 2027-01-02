@@ -166,7 +166,11 @@ oom:
 ; API: Replace a ByteBuf with up to limit bytes including delim. Return 1 for a delimiter, 0 at EOF, 2 for an unterminated final record or negative errno. At the limit without a delimiter return -75 immediately. Continue with the same reader.
 define dso_local i32 @lml_fs_read_until(ptr %reader, i8 %delim, i32 %limit, ptr %buf) nounwind {
 entry:
-  %bad = icmp sle i32 %limit, 0
+  %bad_lim = icmp sle i32 %limit, 0
+  %no_reader = icmp eq ptr %reader, null
+  %no_buf = icmp eq ptr %buf, null
+  %no_ptr = or i1 %no_reader, %no_buf
+  %bad = or i1 %bad_lim, %no_ptr
   br i1 %bad, label %reject, label %read
 reject:
   ret i32 -22

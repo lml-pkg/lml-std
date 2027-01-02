@@ -47,7 +47,8 @@
     },
     "linux": {
       "testSources": [
-        "tests/test_linux.ll"
+        "tests/test_linux.ll",
+        "tests/test_thread_linux.ll"
       ]
     },
     "linux-x86_64": {

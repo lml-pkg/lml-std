@@ -1,13 +1,13 @@
 ; lml/fs -- bounded, host-native lexical path resolution. Not a symlink check.
 
-declare i32 @lml_str_len(ptr captures(address_is_null)) nounwind memory(read)
+declare i32 @lml_str_len(ptr captures(address_is_null)) nounwind memory(argmem: read)
 declare i32 @lml_str_copy(ptr, i32, ptr)
 declare hidden i32 @lml_fs_append_component(ptr captures(none), i32, i32, ptr captures(none), i32, i8) nounwind memory(argmem: readwrite)
 declare dllimport i32 @GetFullPathNameW(ptr, i32, ptr, ptr)
 declare dllimport i32 @MultiByteToWideChar(i32, i32, ptr, i32, ptr, i32)
 declare dllimport i32 @WideCharToMultiByte(i32, i32, ptr, i32, ptr, i32, ptr, ptr)
 
-declare hidden i64 @lml_fs_path_root(ptr captures(none), i64) nounwind memory(read)
+declare hidden i64 @lml_fs_path_root(ptr captures(none), i64) nounwind memory(argmem: read)
 
 ; API: Rewrite separators in writable UTF-8 storage according to the target OS, not the filesystem contents.
 define dso_local void @lml_path_normalize_separators_inplace(ptr captures(none) %p) nounwind memory(argmem: readwrite) {

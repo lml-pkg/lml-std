@@ -106,5 +106,10 @@ int main(void) {
     failures += check(1,  -4, 5,  2, 2);
     failures += check(0, -11, 0,  1, 2); // default 50 ms
     failures += check(0,   2, 1,  1, 1); // full send consumes its whole budget
+    // Validate fd bounds even when len == 0.
+    calls = 0;
+    if (lml_tcp_send_timeout(-1, bytes, 0, 10) != 0 || calls != 0) failures++;
+    if (lml_tcp_send_timeout(4294967297LL, bytes, 0, 10) != 0 || calls != 0) failures++;
+    if (lml_tcp_send_timeout(7, bytes, 0, 10) != 1 || calls != 0) failures++;
     return failures != 0;
 }

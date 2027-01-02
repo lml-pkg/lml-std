@@ -6,6 +6,7 @@
 ; Linux aarch64 clone syscall: x8=220, x0=flags, x1=child_stack, x2=ptid, x3=tls(0), x4=ctid.
 module asm ".text"
 module asm ".globl lml_linux_clone_thread"
+module asm ".hidden lml_linux_clone_thread"
 module asm ".type lml_linux_clone_thread, @function"
 module asm ".p2align 2"
 module asm "lml_linux_clone_thread:"

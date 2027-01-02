@@ -41,9 +41,14 @@ entry:
 }
 
 ; API: Clear an initialized non-aliasing ByteBuf and decode the next string. Length excludes trailing NUL. Return 1 on success; discard contents on 0.
-define dso_local i32 @lml_json_parse_string_clear(ptr captures(none) %jc, ptr captures(none) %buf) nounwind {
+define dso_local i32 @lml_json_parse_string_clear(ptr captures(none) %jc, ptr captures(address_is_null) %buf) nounwind {
 entry:
+  %has_buf = icmp ne ptr %buf, null
+  br i1 %has_buf, label %clear, label %parse
+clear:
   call void @lml_buf_clear(ptr %buf)
+  br label %parse
+parse:
   %ok = call i32 @lml_json_parse_string_append_to_buf(ptr %jc, ptr %buf)
   ret i32 %ok
 }
@@ -152,18 +157,29 @@ ret_err:
   ret i32 0
 }
 
-define internal i32 @parse_number(ptr %jc, ptr %out, ptr %parse) nounwind {
+define internal i32 @parse_number(ptr %jc, ptr %out, ptr %parse, i1 %allow_minus) nounwind {
 entry:
   %pp = getelementptr %struct.LmlJsonCursor, ptr %jc, i64 0, i32 2
   %start = load i32, ptr %pp
+  ; Reject non-numeric leading tokens in O(1) before invoking lml_json_skip_value.
+  %b = call i32 @lml_json_peek_ws(ptr %jc)
+  %ge0 = icmp sge i32 %b, 48
+  %le9 = icmp sle i32 %b, 57
+  %is_dig = and i1 %ge0, %le9
+  %is_neg = icmp eq i32 %b, 45
+  %ok_neg = and i1 %allow_minus, %is_neg
+  %num_ok = or i1 %is_dig, %ok_neg
+  br i1 %num_ok, label %skip, label %fail
+skip:
+  %num_start = load i32, ptr %pp
   %valid = call i32 @lml_json_skip_value(ptr %jc, i32 0)
   %ok = icmp ne i32 %valid, 0
   br i1 %ok, label %convert, label %fail
 convert:
   %end = load i32, ptr %pp
-  %n = sub i32 %end, %start
+  %n = sub i32 %end, %num_start
   %data = load ptr, ptr %jc
-  %p = getelementptr i8, ptr %data, i32 %start
+  %p = getelementptr i8, ptr %data, i32 %num_start
   %v = call i32 %parse(ptr %p, i32 %n, ptr %out)
   %good = icmp ne i32 %v, 0
   br i1 %good, label %done, label %fail
@@ -177,14 +193,14 @@ done:
 ; API: Parse a JSON f64 into a required output slot. Return 1 or restore cursor and return 0; ignore output on failure.
 define dso_local i32 @lml_json_parse_f64(ptr %jc, ptr %out) nounwind {
 entry:
-  %ok = call i32 @parse_number(ptr %jc, ptr %out, ptr @lml_json_slice_parse_f64)
+  %ok = call i32 @parse_number(ptr %jc, ptr %out, ptr @lml_json_slice_parse_f64, i1 true)
   ret i32 %ok
 }
 
 ; API: Parse a JSON u64 into a required output slot. Return 1 or restore cursor and return 0; ignore output on failure.
 define dso_local i32 @lml_json_parse_u64(ptr %jc, ptr %out) nounwind {
 entry:
-  %ok = call i32 @parse_number(ptr %jc, ptr %out, ptr @lml_json_slice_parse_u64)
+  %ok = call i32 @parse_number(ptr %jc, ptr %out, ptr @lml_json_slice_parse_u64, i1 false)
   ret i32 %ok
 }
 

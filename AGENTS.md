@@ -31,6 +31,7 @@ This repository holds the cross-platform Zero-CRT / zero-libc LLVM IR standard l
 ## Intentional Design Invariants (Do Not Revert Without Approval)
 
 - **`thread/thread_macos.ll` `lml_futex_wake` uses `pthread_cond_broadcast`**: macOS futex emulation maps wait addresses onto a 64-entry shared hash bucket table (`@g_mac_futex`). Because distinct wait addresses can collide in the same bucket, replacing `pthread_cond_broadcast` with `pthread_cond_signal` can wake the wrong address and cause lost wakeups/deadlocks.
+- **`core/core_linux.ll` allocator eager purge & bounded cache tradeoffs**: eager `MADV_DONTNEED` on empty 64 KiB pages, a 64-slot purged VA cache (overflow `munmap`ped), and a bounded medium size-class cache (512 KiB per class) are intentional simplicity/RSS tradeoffs for Zero-CRT static binaries documented in `core/README.md` rather than unbounded retention pools.
 
 ## Verification Before Finishing
 

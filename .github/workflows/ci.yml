@@ -11,7 +11,7 @@ permissions:
 
 # Bootstrap with this compiler's own lml.lock, never the library under test.
 env:
-  LML_BOOTSTRAP: fbed41dfa13309359067a767d07cacf8f20babd8
+  LML_BOOTSTRAP: ebcb01a70da99417a4c07ff8f614cb084f880911
 
 jobs:
   windows:
@@ -23,6 +23,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # LLVM 23.1.8 has no official Windows x64 host archive.
       - name: Cache LLVM 23.1.7 (Windows x64)
@@ -171,6 +173,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Checkout lml CLI for lint & manifest tests
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -178,6 +182,7 @@ jobs:
           repository: lml-pkg/lml
           ref: ${{ env.LML_BOOTSTRAP }}
           path: _lml
+          persist-credentials: false
 
       - name: Cache LLVM 23.1.8 (Linux x64)
         id: cache-llvm-linux
@@ -241,7 +246,7 @@ jobs:
       - name: Verify all LLVM IR modules with opt -passes=verify
         run: |
           set -euo pipefail
-          for f in core/*.ll math/*.ll net/*.ll compress/*.ll json/*.ll fs/*.ll cli/*.ll http1/*.ll process/*.ll http/*.ll thread/*.ll test/*.ll tests/*.ll; do
+          for f in collections/*.ll core/*.ll math/*.ll net/*.ll compress/*.ll json/*.ll fs/*.ll cli/*.ll http1/*.ll process/*.ll http/*.ll thread/*.ll test/*.ll tests/*.ll; do
             opt -passes=verify -disable-output "$f"
           done
 
@@ -249,7 +254,7 @@ jobs:
         run: |
           set -euo pipefail
           sh _lml/bootstrap.sh
-          for dir in collections core math net compress json fs cli http thread test tests; do
+          for dir in collections core math net compress json fs cli http1 process http thread test tests; do
             ./_lml/build/lml lint "$dir"
           done
           ./_lml/build/lml test
@@ -311,8 +316,8 @@ jobs:
           }
 
           for opt in -O0 -O1 -O2; do
-            run_target x86_64  x86_64-unknown-linux-gnu  core/core_linux_x64.ll   tests/test_linux_x64.ll   ""             "$opt" "thread/thread_linux_x64.ll thread/thread_linux.ll thread/thread_pool.ll tests/test_thread_common.ll tests/test_thread_x64.ll"
-            run_target aarch64 aarch64-unknown-linux-gnu core/core_linux_arm64.ll tests/test_linux_arm64.ll "qemu-aarch64" "$opt" "thread/thread_linux_arm64.ll thread/thread_linux.ll thread/thread_pool.ll tests/test_thread_common.ll"
+            run_target x86_64  x86_64-unknown-linux-gnu  core/core_linux_x64.ll   tests/test_linux_x64.ll   ""             "$opt" "thread/thread_linux_x64.ll thread/thread_linux.ll thread/thread_pool.ll tests/test_thread_common.ll tests/test_thread_linux.ll tests/test_thread_x64.ll"
+            run_target aarch64 aarch64-unknown-linux-gnu core/core_linux_arm64.ll tests/test_linux_arm64.ll "qemu-aarch64" "$opt" "thread/thread_linux_arm64.ll thread/thread_linux.ll thread/thread_pool.ll tests/test_thread_common.ll tests/test_thread_linux.ll"
           done
 
       - name: Cross-compile & link Linux dynamic HTTP backend (x86_64 & aarch64)
@@ -341,6 +346,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Homebrew LLVM 23
         run: |

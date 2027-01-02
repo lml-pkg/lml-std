@@ -191,7 +191,9 @@ entry:
   %arr = load ptr, ptr %src, align 8
   %lp = getelementptr %struct.LmlStrList, ptr %src, i64 0, i32 1
   %len = load i32, ptr %lp, align 4
-  br label %loop
+  %reserved = call i32 @lml_vec_reserve(ptr %dst, i32 8, i32 %len)
+  %ok_res = icmp ne i32 %reserved, 0
+  br i1 %ok_res, label %loop, label %fail
 loop:
   %i = phi i32 [ 0, %entry ], [ %ni, %next ]
   %lt = icmp slt i32 %i, %len

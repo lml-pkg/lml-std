@@ -168,7 +168,11 @@ server:
   %nonempty = icmp ugt i64 %end, %start
   %more = icmp ult i64 %end, %len
   %valid = and i1 %nonempty, %more
-  br i1 %valid, label %share, label %single
+  br i1 %valid, label %share, label %incomplete
+incomplete:
+  ; Preserve incomplete extended UNC prefixes ("\\?\UNC\", "\\?\UNC\server").
+  %fallback = select i1 %ext, i64 %end, i64 1
+  ret i64 %fallback
 share:
   %next = add i64 %end, 1
   %limit = call i64 @path_component_end(ptr %p, i64 %next)
@@ -407,5 +411,5 @@ done:
   ret void
 }
 
-attributes #0 = { nounwind memory(read) "no-builtins" }
+attributes #0 = { nounwind memory(argmem: read) "no-builtins" }
 attributes #1 = { nounwind "no-builtins" }

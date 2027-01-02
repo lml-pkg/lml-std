@@ -11,7 +11,7 @@ declare void @lml_json_advance_byte(ptr captures(none) %jc) nounwind memory(argm
 declare void @lml_json_init(ptr captures(none) %jc, ptr %data, i32 %len) nounwind memory(argmem: write)
 declare i32 @lml_json_obj_scan_keys(ptr %json, i32 %jlen, ptr %slices, ptr %keys, i32 %nkeys) nounwind
 declare i32 @lml_json_parse_f64(ptr %jc, ptr %out) nounwind
-declare i32 @lml_json_parse_string_clear(ptr captures(none) %jc, ptr captures(none) %buf) nounwind
+declare i32 @lml_json_parse_string_clear(ptr captures(none) %jc, ptr captures(address_is_null) %buf) nounwind
 declare i32 @lml_json_parse_u64(ptr %jc, ptr %out) nounwind
 declare i32 @lml_json_peek_ws(ptr captures(none) %jc) nounwind
 declare i32 @lml_json_write_bool(ptr %buf, i32 %v) nounwind
@@ -85,6 +85,12 @@ declare i32 @lml_vec_reserve(ptr captures(none) %v, i32 %stride, i32 %additional
 @copy_name = private constant [21 x i8] c"map/owned_order_copy\00"
 @map_order = private constant [22 x i8] c"map/sorted_boundaries\00"
 @json_edge = private constant [19 x i8] c"json/finite_limits\00"
+@json_fast_rej = private constant [27 x i8] c"json/number_fast_reject_ws\00"
+@j_obj = private unnamed_addr constant [10 x i8] c" {\22a\22:1}\00\00"
+@j_arr = private unnamed_addr constant [7 x i8] c" [1,2]\00"
+@j_str = private unnamed_addr constant [5 x i8] c" \22x\22\00"
+@j_neg = private unnamed_addr constant [6 x i8] c" -0.5\00"
+@j_ws = private unnamed_addr constant [4 x i8] c"   \00"
 
 define dso_local void @test_collections() nounwind {
 entry:
@@ -136,11 +142,18 @@ entry:
 
   call void @lml_str_list_init(ptr %v)
   call i32 @lml_str_list_push_dup(ptr %v, ptr @b)
+  call i32 @lml_str_list_push_dup(ptr %v, ptr @letter)
+  call i32 @lml_str_list_push_dup(ptr %v, ptr @c)
+  call i32 @lml_str_list_push_dup(ptr %v, ptr @d)
+  call i32 @lml_str_list_push_dup(ptr %v, ptr @e)
   call i32 @lml_str_list_copy(ptr %copy, ptr %v)
   call void @lml_str_list_clear(ptr %v)
   %has = call i32 @lml_str_list_contains(ptr %copy, ptr @b)
+  %has_e = call i32 @lml_str_list_contains(ptr %copy, ptr @e)
   call void @lml_str_list_remove_at(ptr %copy, i32 0)
   call void @lml_str_list_free(ptr %v)
+  call void @lml_str_list_free(ptr %copy)
+  %copy_emp = call i32 @lml_str_list_copy(ptr %copy, ptr %v)
   call void @lml_str_list_free(ptr %copy)
   call void @lml_pair_list_init(ptr %v)
   %pair = call i32 @lml_pair_list_push_dup(ptr %v, ptr @letter, ptr null)
@@ -157,7 +170,9 @@ entry:
   %ib = icmp eq i32 %num, 3
   %both = and i1 %ia, %ib
   %m1 = zext i1 %both to i32
-  %m2 = and i32 %has, %pair
+  %m2a = and i32 %has, %has_e
+  %m2b = and i32 %m2a, %copy_emp
+  %m2 = and i32 %m2b, %pair
   %m3 = and i32 %m1, %m2
   call void @lml_test_record(ptr @mapname, i32 %m3)
   call i32 @lml_str_i32_map_set(ptr %copy, ptr null, i32 5)
@@ -240,7 +255,69 @@ entry:
   %neg = call i32 @json_limit(ptr %v, double f0xFFEFFFFFFFFFFFFF, double -1.79769313486231e308)
   %limits = and i32 %pos, %neg
   call void @lml_test_record(ptr @json_edge, i32 %limits)
+  call void @test_json_fast_reject()
   call void @lml_buf_free(ptr %v)
+  ret void
+}
+
+define internal void @test_json_fast_reject() nounwind {
+entry:
+  %jc = alloca { ptr, i32, i32 }, align 8
+  %out = alloca i64, align 8
+  %posp = getelementptr { ptr, i32, i32 }, ptr %jc, i64 0, i32 2
+  ; Reject object/array/string/empty without advancing cursor past initial pos 0.
+  call void @lml_json_init(ptr %jc, ptr @j_obj, i32 8)
+  %f_obj = call i32 @lml_json_parse_f64(ptr %jc, ptr %out)
+  %p_obj = load i32, ptr %posp, align 4
+  %u_obj = call i32 @lml_json_parse_u64(ptr %jc, ptr %out)
+  %p_obj2 = load i32, ptr %posp, align 4
+
+  call void @lml_json_init(ptr %jc, ptr @j_arr, i32 6)
+  %f_arr = call i32 @lml_json_parse_f64(ptr %jc, ptr %out)
+  %p_arr = load i32, ptr %posp, align 4
+
+  call void @lml_json_init(ptr %jc, ptr @j_str, i32 4)
+  %u_str = call i32 @lml_json_parse_u64(ptr %jc, ptr %out)
+  %p_str = load i32, ptr %posp, align 4
+  ; Null buffer skips string cleanly via captures(address_is_null).
+  %skip_null = call i32 @lml_json_parse_string_clear(ptr %jc, ptr null)
+  %p_after_s = load i32, ptr %posp, align 4
+
+  call void @lml_json_init(ptr %jc, ptr @j_neg, i32 5)
+  %u_neg = call i32 @lml_json_parse_u64(ptr %jc, ptr %out)
+  %p_neg = load i32, ptr %posp, align 4
+  %f_neg = call i32 @lml_json_parse_f64(ptr %jc, ptr %out)
+  %dv = load double, ptr %out, align 8
+  %dv_ok = fcmp oeq double %dv, -0.5
+
+  call void @lml_json_init(ptr %jc, ptr @j_ws, i32 3)
+  %f_ws = call i32 @lml_json_parse_f64(ptr %jc, ptr %out)
+  %p_ws = load i32, ptr %posp, align 4
+
+  %r0 = or i32 %f_obj, %u_obj
+  %r1 = or i32 %f_arr, %u_str
+  %r2 = or i32 %u_neg, %f_ws
+  %r3 = or i32 %r0, %r1
+  %r4 = or i32 %r3, %r2
+  %all_rej = icmp eq i32 %r4, 0
+
+  %pr0 = or i32 %p_obj, %p_obj2
+  %pr1 = or i32 %p_arr, %p_str
+  %pr2 = or i32 %p_neg, %p_ws
+  %pr3 = or i32 %pr0, %pr1
+  %pr4 = or i32 %pr3, %pr2
+  %all_pos0 = icmp eq i32 %pr4, 0
+
+  %sk_ok = icmp eq i32 %skip_null, 1
+  %sk_pos = icmp eq i32 %p_after_s, 4
+  %fn_ok = icmp eq i32 %f_neg, 1
+  %a0 = and i1 %all_rej, %all_pos0
+  %a1 = and i1 %sk_ok, %sk_pos
+  %a2 = and i1 %fn_ok, %dv_ok
+  %b0 = and i1 %a0, %a1
+  %all = and i1 %b0, %a2
+  %res = zext i1 %all to i32
+  call void @lml_test_record(ptr @json_fast_rej, i32 %res)
   ret void
 }
 

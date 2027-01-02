@@ -1180,7 +1180,7 @@ declare double @lml_tan(double %x)
 FP64: Tangent of an angle in radians. Near odd multiples of π/2 small changes in input can dominate.
 
 - [Implementation](../../math/libm_f64.ll#L990): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_netmath_regress.ll#L374)
+- [Direct test](../../tests/test_netmath_regress.ll#L379)
 
 ## lml_tanf
 
@@ -1191,7 +1191,7 @@ declare float @lml_tanf(float %x)
 FP32: Tangent of an angle in radians. Near odd multiples of π/2 small changes in input can dominate.
 
 - [Implementation](../../math/libm_f32.ll#L304): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_netmath_regress.ll#L382)
+- [Direct test](../../tests/test_netmath_regress.ll#L387)
 
 ## lml_tanh
 

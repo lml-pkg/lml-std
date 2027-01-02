@@ -14,7 +14,7 @@ declare i32 @lml_test_failed_count()
 Return the number of failures since reset. Does not reset the counters.
 
 - [Implementation](../../test/test.ll#L47): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1787)
+- [Direct test](../../tests/test_std.ll#L1807)
 
 ## lml_test_finish
 
@@ -25,7 +25,7 @@ declare i32 @lml_test_finish()
 Print the summary and return an exit status, 0 for no failures. Does not terminate the process.
 
 - [Implementation](../../test/test.ll#L117): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_netmath_regress.ll#L1565)
+- [Direct test](../../tests/test_netmath_regress.ll#L1571)
 
 ## lml_test_passed_count
 
@@ -36,7 +36,7 @@ declare i32 @lml_test_passed_count()
 Return the number of successes since reset, not a boolean success flag.
 
 - [Implementation](../../test/test.ll#L41): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1786)
+- [Direct test](../../tests/test_std.ll#L1806)
 
 ## lml_test_print
 
@@ -58,7 +58,7 @@ declare void @lml_test_record(ptr %name, i32 %ok)
 Print a named verdict and update global counters. Nonzero means success. Serialize reporting.
 
 - [Implementation](../../test/test.ll#L53): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L110)
+- [Direct test](../../tests/test_collections.ll#L116)
 
 ## lml_test_reset
 
@@ -69,4 +69,4 @@ declare void @lml_test_reset()
 Clear global test counters. Call before recording tests, not while workers report.
 
 - [Implementation](../../test/test.ll#L34): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_netmath_regress.ll#L1559)
+- [Direct test](../../tests/test_netmath_regress.ll#L1564)

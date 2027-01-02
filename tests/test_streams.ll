@@ -13,7 +13,7 @@ declare i32 @lml_cli_stdin_read_line(ptr %ctx, ptr captures(none) %line_buf) nou
 declare i32 @lml_http1_decode_chunked(ptr captures(address) %data, i32 %len, ptr captures(none) %out_buf, i1 %do_write) nounwind
 declare i32 @lml_http1_header_end(ptr captures(none) %data, i32 %len) nounwind memory(argmem: read)
 declare i32 @lml_http1_parse_headers(ptr captures(none) %data, i32 %hdr_end, ptr captures(none) %out_status, ptr captures(none) %out_cl, ptr captures(none) %out_chunked) nounwind
-declare i32 @lml_http1_post_json(ptr captures(address) %url, ptr captures(address) %body, i32 %body_len, ptr captures(address) %hdr1, ptr captures(address) %hdr2, ptr captures(none) %out_body_buf) nounwind
+declare i32 @lml_http1_post_json(ptr captures(address) %url, ptr captures(address) %body, i32 %body_len, ptr captures(address) %hdr1, ptr captures(address) %hdr2, ptr captures(address_is_null) %out_body_buf) nounwind
 declare i32 @lml_ipv4_parse_host(ptr captures(address_is_null) %host, ptr captures(address_is_null) %out_ip_be) nounwind memory(argmem: readwrite)
 declare i32 @lml_ipv4_parse_endpoint(ptr, ptr, ptr) nounwind
 declare i32 @lml_json_arr_get_raw(ptr %arr, i32 %arr_len, i32 %target_idx, ptr captures(none) %out_ptr, ptr captures(none) %out_len) nounwind
@@ -211,9 +211,11 @@ entry:
   %post_sp = call i32 @lml_http1_post_json(ptr @badurl_sp, ptr null, i32 0, ptr null, ptr null, ptr %buf)
   %post_del = call i32 @lml_http1_post_json(ptr @badurl_del, ptr null, i32 0, ptr null, ptr null, ptr %buf)
   %post_hdel = call i32 @lml_http1_post_json(ptr @okurl_ref, ptr null, i32 0, ptr @badhdr_del, ptr null, ptr %buf)
+  %post_null = call i32 @lml_http1_post_json(ptr @okurl_ref, ptr null, i32 0, ptr null, ptr null, ptr null)
   %post_bad0 = or i32 %post, %post_sp
   %post_bad1 = or i32 %post_del, %post_hdel
-  %post_bad = or i32 %post_bad0, %post_bad1
+  %post_bad2 = or i32 %post_bad0, %post_bad1
+  %post_bad = or i32 %post_bad2, %post_null
   %no_post = icmp eq i32 %post_bad, 0
   %h = call i32 @lml_http1_header_end(ptr @hdr, i32 38)
   %parse = call i32 @lml_http1_parse_headers(ptr @hdr, i32 %h, ptr %i, ptr %j, ptr %n)
@@ -242,6 +244,7 @@ entry:
   call void @lml_buf_free(ptr %buf)
   call void @test_tcp_loopback()
   call void @test_json_containers()
+  call void @test_http1_rfc9112()
   ret void
 }
 
@@ -502,5 +505,146 @@ record:
   %passed = phi i1 [ false, %fail ], [ %ok, %check ]
   %result = zext i1 %passed to i32
   call void @lml_test_record(ptr @post_name, i32 %result)
+  ret void
+}
+
+@rfc9112_name = private unnamed_addr constant [28 x i8] c"http1/rfc9112_parser_harden\00"
+; Valid headers
+@h_ok_10 = private unnamed_addr constant [42 x i8] c"HTTP/1.0 200 OK\0D\0AContent-Length:  42 \09\0D\0A\0D\0A"
+@h_ok_204 = private unnamed_addr constant [16 x i8] c"HTTP/1.1 204\0D\0A\0D\0A"
+@h_ok_599 = private unnamed_addr constant [46 x i8] c"HTTP/1.1 599 Hi\0D\0AContent-Length: 134217728\0D\0A\0D\0A"
+@h_ok_te = private unnamed_addr constant [50 x i8] c"HTTP/1.1 200 OK\0D\0ATransfer-Encoding: \09 ChUnKeD \0D\0A\0D\0A"
+; Rejected status lines
+@h_bad_v2 = private unnamed_addr constant [19 x i8] c"HTTP/2.0 200 OK\0D\0A\0D\0A"
+@h_bad_2000 = private unnamed_addr constant [17 x i8] c"HTTP/1.1 2000\0D\0A\0D\0A"
+@h_bad_000 = private unnamed_addr constant [19 x i8] c"HTTP/1.1 000 OK\0D\0A\0D\0A"
+@h_bad_999 = private unnamed_addr constant [19 x i8] c"HTTP/1.1 999 OK\0D\0A\0D\0A"
+@h_bad_sp2 = private unnamed_addr constant [20 x i8] c"HTTP/1.1  200 OK\0D\0A\0D\0A"
+; Rejected Content-Length & smuggling
+@h_bad_cl_abc = private unnamed_addr constant [41 x i8] c"HTTP/1.1 200 OK\0D\0AContent-Length: 5abc\0D\0A\0D\0A"
+@h_bad_cl_emp = private unnamed_addr constant [37 x i8] c"HTTP/1.1 200 OK\0D\0AContent-Length: \0D\0A\0D\0A"
+@h_bad_cl_big = private unnamed_addr constant [46 x i8] c"HTTP/1.1 200 OK\0D\0AContent-Length: 134217729\0D\0A\0D\0A"
+@h_bad_cl_ovf = private unnamed_addr constant [58 x i8] c"HTTP/1.1 200 OK\0D\0AContent-Length: 999999999999999999999\0D\0A\0D\0A"
+@h_bad_cl_dup = private unnamed_addr constant [57 x i8] c"HTTP/1.1 200 OK\0D\0AContent-Length: 5\0D\0AContent-Length: 5\0D\0A\0D\0A"
+@h_bad_te_cl1 = private unnamed_addr constant [66 x i8] c"HTTP/1.1 200 OK\0D\0ATransfer-Encoding: chunked\0D\0AContent-Length: 5\0D\0A\0D\0A"
+@h_bad_te_cl2 = private unnamed_addr constant [66 x i8] c"HTTP/1.1 200 OK\0D\0AContent-Length: 5\0D\0ATransfer-Encoding: chunked\0D\0A\0D\0A"
+; Rejected Transfer-Encoding
+@h_bad_te_un = private unnamed_addr constant [49 x i8] c"HTTP/1.1 200 OK\0D\0ATransfer-Encoding: unchunked\0D\0A\0D\0A"
+@h_bad_te_gz = private unnamed_addr constant [53 x i8] c"HTTP/1.1 200 OK\0D\0ATransfer-Encoding: gzip, chunked\0D\0A\0D\0A"
+@h_bad_te_dup = private unnamed_addr constant [75 x i8] c"HTTP/1.1 200 OK\0D\0ATransfer-Encoding: chunked\0D\0ATransfer-Encoding: chunked\0D\0A\0D\0A"
+; Chunk-ext cases
+@ch_ext_ok1 = private unnamed_addr constant [18 x i8] c"2;ext=1\0D\0Aok\0D\0A0\0D\0A\0D\0A"
+@ch_ext_ok2 = private unnamed_addr constant [22 x i8] c"2 \09;foo=bar\0D\0Aok\0D\0A0\0D\0A\0D\0A"
+@ch_ext_bad1 = private unnamed_addr constant [15 x i8] c"2xyz\0D\0Aok\0D\0A0\0D\0A\0D\0A"
+@ch_ext_bad2 = private unnamed_addr constant [13 x i8] c"2 \0D\0Aok\0D\0A0\0D\0A\0D\0A"
+@ch_ext_bad3 = private unnamed_addr constant [11 x i8] c"2\0Aok\0D\0A0\0D\0A\0D\0A"
+@ch_ext_bad4 = private unnamed_addr constant [16 x i8] c"2;a\0Ab\0D\0Aok\0D\0A0\0D\0A\0D\0A"
+@ch_ext_bad5 = private unnamed_addr constant [16 x i8] c"2;a\00b\0D\0Aok\0D\0A0\0D\0A\0D\0A"
+
+define internal void @test_http1_rfc9112() nounwind {
+entry:
+  %st = alloca i32, align 4
+  %cl = alloca i32, align 4
+  %ch = alloca i32, align 4
+  %buf = alloca %struct.LmlByteBuf, align 8
+  call void @lml_buf_init(ptr %buf)
+
+  ; Valid status/CL/TE forms
+  %v0 = call i32 @lml_http1_parse_headers(ptr @h_ok_10, i32 42, ptr %st, ptr %cl, ptr %ch)
+  %s0 = load i32, ptr %st, align 4
+  %c0 = load i32, ptr %cl, align 4
+  %v1 = call i32 @lml_http1_parse_headers(ptr @h_ok_204, i32 16, ptr %st, ptr %cl, ptr %ch)
+  %s1 = load i32, ptr %st, align 4
+  %v2 = call i32 @lml_http1_parse_headers(ptr @h_ok_599, i32 46, ptr %st, ptr %cl, ptr %ch)
+  %s2 = load i32, ptr %st, align 4
+  %c2 = load i32, ptr %cl, align 4
+  %v3 = call i32 @lml_http1_parse_headers(ptr @h_ok_te, i32 50, ptr %st, ptr %cl, ptr %ch)
+  %k3 = load i32, ptr %ch, align 4
+
+  ; Rejected status lines
+  %b0 = call i32 @lml_http1_parse_headers(ptr @h_bad_v2, i32 19, ptr %st, ptr %cl, ptr %ch)
+  %b1 = call i32 @lml_http1_parse_headers(ptr @h_bad_2000, i32 17, ptr %st, ptr %cl, ptr %ch)
+  %b2 = call i32 @lml_http1_parse_headers(ptr @h_bad_000, i32 19, ptr %st, ptr %cl, ptr %ch)
+  %b3 = call i32 @lml_http1_parse_headers(ptr @h_bad_999, i32 19, ptr %st, ptr %cl, ptr %ch)
+  %b4 = call i32 @lml_http1_parse_headers(ptr @h_bad_sp2, i32 20, ptr %st, ptr %cl, ptr %ch)
+
+  ; Rejected CL / overflow / duplicate / TE+CL / invalid TE
+  %b5 = call i32 @lml_http1_parse_headers(ptr @h_bad_cl_abc, i32 41, ptr %st, ptr %cl, ptr %ch)
+  %b6 = call i32 @lml_http1_parse_headers(ptr @h_bad_cl_emp, i32 37, ptr %st, ptr %cl, ptr %ch)
+  %b7 = call i32 @lml_http1_parse_headers(ptr @h_bad_cl_big, i32 46, ptr %st, ptr %cl, ptr %ch)
+  %b8 = call i32 @lml_http1_parse_headers(ptr @h_bad_cl_ovf, i32 58, ptr %st, ptr %cl, ptr %ch)
+  %b9 = call i32 @lml_http1_parse_headers(ptr @h_bad_cl_dup, i32 57, ptr %st, ptr %cl, ptr %ch)
+  %b10 = call i32 @lml_http1_parse_headers(ptr @h_bad_te_cl1, i32 66, ptr %st, ptr %cl, ptr %ch)
+  %b11 = call i32 @lml_http1_parse_headers(ptr @h_bad_te_cl2, i32 66, ptr %st, ptr %cl, ptr %ch)
+  %b12 = call i32 @lml_http1_parse_headers(ptr @h_bad_te_un, i32 49, ptr %st, ptr %cl, ptr %ch)
+  %b13 = call i32 @lml_http1_parse_headers(ptr @h_bad_te_gz, i32 53, ptr %st, ptr %cl, ptr %ch)
+  %b14 = call i32 @lml_http1_parse_headers(ptr @h_bad_te_dup, i32 75, ptr %st, ptr %cl, ptr %ch)
+
+  ; Valid & invalid chunk-ext decoding
+  %e0 = call i32 @lml_http1_decode_chunked(ptr @ch_ext_ok1, i32 18, ptr %buf, i1 true)
+  %e0_eq = call i1 @lml_buf_eq_cstr(ptr %buf, ptr @ascii)
+  call void @lml_buf_drain_prefix(ptr %buf, i32 2)
+  %e1 = call i32 @lml_http1_decode_chunked(ptr @ch_ext_ok2, i32 22, ptr %buf, i1 true)
+  %e1_eq = call i1 @lml_buf_eq_cstr(ptr %buf, ptr @ascii)
+  %eb1 = call i32 @lml_http1_decode_chunked(ptr @ch_ext_bad1, i32 15, ptr %buf, i1 false)
+  %eb2 = call i32 @lml_http1_decode_chunked(ptr @ch_ext_bad2, i32 13, ptr %buf, i1 false)
+  %eb3 = call i32 @lml_http1_decode_chunked(ptr @ch_ext_bad3, i32 11, ptr %buf, i1 false)
+  %eb4 = call i32 @lml_http1_decode_chunked(ptr @ch_ext_bad4, i32 16, ptr %buf, i1 false)
+  %eb5 = call i32 @lml_http1_decode_chunked(ptr @ch_ext_bad5, i32 16, ptr %buf, i1 false)
+  call void @lml_buf_free(ptr %buf)
+
+  %va0 = and i32 %v0, %v1
+  %va1 = and i32 %v2, %v3
+  %va = and i32 %va0, %va1
+  %val_ok = icmp eq i32 %va, 1
+  %sv0 = icmp eq i32 %s0, 200
+  %cv0 = icmp eq i32 %c0, 42
+  %sv1 = icmp eq i32 %s1, 204
+  %sv2 = icmp eq i32 %s2, 599
+  %cv2 = icmp eq i32 %c2, 134217728
+  %kv3 = icmp eq i32 %k3, 1
+  %f01 = and i1 %sv0, %cv0
+  %f23 = and i1 %sv1, %sv2
+  %f45 = and i1 %cv2, %kv3
+  %f03 = and i1 %f01, %f23
+  %f05 = and i1 %f03, %f45
+  %valid_hdrs = and i1 %val_ok, %f05
+
+  %o0 = or i32 %b0, %b1
+  %o1 = or i32 %b2, %b3
+  %o2 = or i32 %b4, %b5
+  %o3 = or i32 %b6, %b7
+  %o4 = or i32 %b8, %b9
+  %o5 = or i32 %b10, %b11
+  %o6 = or i32 %b12, %b13
+  %o7 = or i32 %o0, %o1
+  %o8 = or i32 %o2, %o3
+  %o9 = or i32 %o4, %o5
+  %o10 = or i32 %o6, %b14
+  %o11 = or i32 %o7, %o8
+  %o12 = or i32 %o9, %o10
+  %o13 = or i32 %o11, %o12
+  %rej_hdrs = icmp eq i32 %o13, 0
+
+  %ce0 = icmp eq i32 %e0, 1
+  %ce1 = icmp eq i32 %e1, 1
+  %cb1 = icmp eq i32 %eb1, -1
+  %cb2 = icmp eq i32 %eb2, -1
+  %cb3 = icmp eq i32 %eb3, -1
+  %cb4 = icmp eq i32 %eb4, -1
+  %cb5 = icmp eq i32 %eb5, -1
+  %c_ok0 = and i1 %ce0, %e0_eq
+  %c_ok1 = and i1 %ce1, %e1_eq
+  %c_b0 = and i1 %cb1, %cb2
+  %c_b1 = and i1 %cb3, %cb4
+  %c_b2 = and i1 %c_b0, %c_b1
+  %c_b3 = and i1 %c_b2, %cb5
+  %c_ok = and i1 %c_ok0, %c_ok1
+  %chunks_ok = and i1 %c_ok, %c_b3
+
+  %all0 = and i1 %valid_hdrs, %rej_hdrs
+  %all = and i1 %all0, %chunks_ok
+  %res = zext i1 %all to i32
+  call void @lml_test_record(ptr @rfc9112_name, i32 %res)
   ret void
 }

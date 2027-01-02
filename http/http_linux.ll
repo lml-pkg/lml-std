@@ -400,6 +400,7 @@ ret0:
 @field_agent = private constant [11 x i8] c"user-agent\00"
 @field_upgrade = private constant [8 x i8] c"upgrade\00"
 @field_te = private constant [3 x i8] c"te\00"
+@field_accept_enc = private constant [16 x i8] c"accept-encoding\00"
 
 define internal i1 @method_is(ptr captures(none) %s, ptr captures(none) %method) nounwind memory(read) {
 entry:
@@ -612,7 +613,7 @@ ret0:
 
 ; Validates optional CRLF-delimited custom request headers ("Name: Value\r\n...").
 ; Rejects empty lines (\r\n\r\n), bare \r or \n, control bytes, non-tchar/empty header names,
-; and caller-supplied framing, connection, upgrade and User-Agent fields.
+; and caller-supplied framing, connection, upgrade, Accept-Encoding and User-Agent fields.
 ; Returns validated byte count or -1, with a 64 KiB limit.
 define internal i64 @http_validate_headers(ptr captures(address_is_null) %hdrs) nounwind memory(read) {
 entry:
@@ -658,9 +659,11 @@ chk_forbidden:
   %m_agent = call i32 @http_slice_eq_icase(ptr %p0, i32 %nlen32, ptr @field_agent)
   %m_upgrade = call i32 @http_slice_eq_icase(ptr %p0, i32 %nlen32, ptr @field_upgrade)
   %m_short_te = call i32 @http_slice_eq_icase(ptr %p0, i32 %nlen32, ptr @field_te)
+  %m_accept_enc = call i32 @http_slice_eq_icase(ptr %p0, i32 %nlen32, ptr @field_accept_enc)
   %reserved = or i32 %f01, %f23
   %hop = or i32 %m_upgrade, %m_short_te
-  %extra = or i32 %hop, %m_agent
+  %extra0 = or i32 %hop, %m_agent
+  %extra = or i32 %extra0, %m_accept_enc
   %forb = or i32 %reserved, %extra
   %is_forb = icmp ne i32 %forb, 0
   br i1 %is_forb, label %ret0, label %scan_val_init
@@ -1737,7 +1740,8 @@ define internal i32 @http_write_all(ptr %ssl, i32 %fd, ptr %data, i32 %len, i64 
 entry:
   %tv_send = alloca %struct.TimeVal, align 8
   %last_tv_ms = alloca i64, align 8
-  store i64 9223372036854775807, ptr %last_tv_ms, align 8
+  ; Plain TCP initializes SO_SNDTIMEO to 15s in http_tcp_connect.
+  store i64 15000, ptr %last_tv_ms, align 8
   br label %loop
 loop:
   %off = phi i32 [ 0, %entry ], [ %off_n, %step ]
@@ -2168,11 +2172,21 @@ fail_req_oom:
   br label %fail_conn_open
 
 send_req:
+  ; Dedicated 15-second upload deadline (matching Windows WinHttpSetTimeouts and SO_SNDTIMEO).
+  %t_send0 = call i64 @http_now_ms()
+  %send_clk_bad = icmp slt i64 %t_send0, 0
+  br i1 %send_clk_bad, label %fail_send_clock, label %send_req_do
+fail_send_clock:
+  call void @lml_buf_free(ptr %req_buf)
+  store i32 12004, ptr %local_err, align 4
+  br label %fail_conn_open
+send_req_do:
+  %send_deadline = add i64 %t_send0, 15000
   %rdp = getelementptr %struct.LmlByteBuf, ptr %req_buf, i64 0, i32 0
   %rlp = getelementptr %struct.LmlByteBuf, ptr %req_buf, i64 0, i32 1
   %rdata = load ptr, ptr %rdp, align 8
   %rlen = load i32, ptr %rlp, align 4
-  %w_ok = call i32 @http_write_all(ptr %ssl, i32 %fd, ptr %rdata, i32 %rlen, i64 %deadline, ptr %local_err)
+  %w_ok = call i32 @http_write_all(ptr %ssl, i32 %fd, ptr %rdata, i32 %rlen, i64 %send_deadline, ptr %local_err)
   call void @lml_buf_free(ptr %req_buf)
   %wb = icmp ne i32 %w_ok, 0
   br i1 %wb, label %recv_init, label %fail_conn_open
@@ -2190,10 +2204,9 @@ recv_init:
   store i32 0, ptr %hdr_chunked, align 4
   store i32 0, ptr %hdr_has_cl, align 4
   store i32 0, ptr %hdr_cl, align 4
-  ; Plain TCP starts its receive budget after send. TLS shares one deadline.
+  ; Start the receive timeout budget after upload completes (matching WinHTTP).
   %t_recv0 = call i64 @http_now_ms()
-  %plain_deadline = add i64 %t_recv0, %rt_ms64
-  %recv_deadline = select i1 %is_sec, i64 %deadline, i64 %plain_deadline
+  %recv_deadline = add i64 %t_recv0, %rt_ms64
   store i64 %rt_ms64, ptr %last_tv_ms, align 8
   %is_head = call i1 @method_is(ptr %verb_u8, ptr @s_http_head)
   %recv_clock_bad = icmp slt i64 %t_recv0, 0
@@ -2232,7 +2245,7 @@ record_tv:
   br label %rd_tcp
 
 rd_ssl:
-  %ns = call i32 @http_tls_io(ptr %ssl, i32 %fd, i32 2, ptr %chunk, i32 4096, i64 %deadline, ptr %local_err)
+  %ns = call i32 @http_tls_io(ptr %ssl, i32 %fd, i32 2, ptr %chunk, i32 4096, i64 %recv_deadline, ptr %local_err)
   %ns_pos = icmp sgt i32 %ns, 0
   br i1 %ns_pos, label %push_raw, label %chk_ssl_end
 chk_ssl_end:

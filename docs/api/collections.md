@@ -13,8 +13,8 @@ declare void @lml_pair_list_free(ptr captures(none) %pl)
 
 Free all owned strings and backing storage and reset the header.
 
-- [Implementation](../../collections/collections.ll#L459): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L147)
+- [Implementation](../../collections/collections.ll#L461): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_collections.ll#L160)
 
 ## lml_pair_list_init
 
@@ -24,8 +24,8 @@ declare void @lml_pair_list_init(ptr captures(none) %pl)
 
 Initialize an unowned header to empty.
 
-- [Implementation](../../collections/collections.ll#L452): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L145)
+- [Implementation](../../collections/collections.ll#L454): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_collections.ll#L158)
 
 ## lml_pair_list_push_dup
 
@@ -35,8 +35,8 @@ declare i32 @lml_pair_list_push_dup(ptr captures(none) %pl, ptr %a, ptr %b)
 
 Append a deep copy (null means empty); return 1 on success, 0 on allocation failure.
 
-- [Implementation](../../collections/collections.ll#L491): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L146)
+- [Implementation](../../collections/collections.ll#L493): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_collections.ll#L159)
 
 ## lml_str_i32_map_add
 
@@ -46,8 +46,8 @@ declare i32 @lml_str_i32_map_add(ptr captures(none) %m, ptr %key, i32 %delta)
 
 Add with wrapping arithmetic, starting at zero for absent keys. Return 1 or 0 on allocation failure.
 
-- [Implementation](../../collections/collections.ll#L363): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L151)
+- [Implementation](../../collections/collections.ll#L365): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_collections.ll#L164)
 
 ## lml_str_i32_map_copy
 
@@ -57,8 +57,8 @@ declare i32 @lml_str_i32_map_copy(ptr captures(none) %dst, ptr captures(none) %s
 
 Deep-copy into a distinct unowned header. Return 1 or reset the destination and return 0 on failure.
 
-- [Implementation](../../collections/collections.ll#L408): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L153)
+- [Implementation](../../collections/collections.ll#L410): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_collections.ll#L166)
 
 ## lml_str_i32_map_find
 
@@ -68,8 +68,8 @@ declare i32 @lml_str_i32_map_find(ptr captures(none) %m, ptr captures(address_is
 
 Return sorted index or -1 if absent; null means empty.
 
-- [Implementation](../../collections/collections.ll#L293): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L152)
+- [Implementation](../../collections/collections.ll#L295): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_collections.ll#L165)
 
 ## lml_str_i32_map_free
 
@@ -79,8 +79,8 @@ declare void @lml_str_i32_map_free(ptr captures(none) %m)
 
 Free all owned strings and backing storage and reset the header.
 
-- [Implementation](../../collections/collections.ll#L224): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L183)
+- [Implementation](../../collections/collections.ll#L226): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_collections.ll#L198)
 
 ## lml_str_i32_map_get
 
@@ -90,8 +90,8 @@ declare i32 @lml_str_i32_map_get(ptr captures(none) %m, ptr captures(address_is_
 
 Return value or zero if absent; null means empty.
 
-- [Implementation](../../collections/collections.ll#L304): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L155)
+- [Implementation](../../collections/collections.ll#L306): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_collections.ll#L168)
 
 ## lml_str_i32_map_init
 
@@ -101,8 +101,8 @@ declare void @lml_str_i32_map_init(ptr captures(none) %m)
 
 Initialize an unowned header to empty.
 
-- [Implementation](../../collections/collections.ll#L217): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L149)
+- [Implementation](../../collections/collections.ll#L219): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_collections.ll#L162)
 
 ## lml_str_i32_map_remove
 
@@ -112,8 +112,8 @@ declare void @lml_str_i32_map_remove(ptr captures(none) %m, ptr captures(address
 
 Remove and release the matching entry if present, preserving order.
 
-- [Implementation](../../collections/collections.ll#L370): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L154)
+- [Implementation](../../collections/collections.ll#L372): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_collections.ll#L167)
 
 ## lml_str_i32_map_set
 
@@ -123,8 +123,8 @@ declare i32 @lml_str_i32_map_set(ptr captures(none) %m, ptr %key, i32 %val)
 
 Insert in bytewise key order or replace value. Null means empty. Return 1 or 0 on allocation failure.
 
-- [Implementation](../../collections/collections.ll#L356): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L150)
+- [Implementation](../../collections/collections.ll#L358): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_collections.ll#L163)
 
 ## lml_str_list_clear
 
@@ -135,7 +135,7 @@ declare void @lml_str_list_clear(ptr captures(none) %list)
 Release all owned entries and reset length.
 
 - [Implementation](../../collections/collections.ll#L181): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L140)
+- [Direct test](../../tests/test_collections.ll#L150)
 
 ## lml_str_list_contains
 
@@ -146,7 +146,7 @@ declare i32 @lml_str_list_contains(ptr captures(none) %list, ptr captures(addres
 Return 1 if a matching string exists, otherwise 0. Null means empty.
 
 - [Implementation](../../collections/collections.ll#L97): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L141)
+- [Direct test](../../tests/test_collections.ll#L151)
 
 ## lml_str_list_copy
 
@@ -157,7 +157,7 @@ declare i32 @lml_str_list_copy(ptr captures(none) %dst, ptr captures(none) %src)
 Deep-copy into a distinct unowned header. Return 1 or reset the destination and return 0 on failure.
 
 - [Implementation](../../collections/collections.ll#L188): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L139)
+- [Direct test](../../tests/test_collections.ll#L149)
 
 ## lml_str_list_free
 
@@ -167,8 +167,8 @@ declare void @lml_str_list_free(ptr captures(none) %list)
 
 Free all owned strings and backing storage and reset the header.
 
-- [Implementation](../../collections/collections.ll#L532): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L143)
+- [Implementation](../../collections/collections.ll#L534): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_collections.ll#L154)
 
 ## lml_str_list_get
 
@@ -200,8 +200,8 @@ declare void @lml_str_list_init(ptr captures(none) %list)
 
 Initialize an unowned header to empty.
 
-- [Implementation](../../collections/collections.ll#L520): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L137)
+- [Implementation](../../collections/collections.ll#L522): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_collections.ll#L143)
 
 ## lml_str_list_push_dup
 
@@ -212,7 +212,7 @@ declare i32 @lml_str_list_push_dup(ptr captures(none) %list, ptr %s)
 Append a deep copy (null means empty); return 1 on success, 0 on allocation failure.
 
 - [Implementation](../../collections/collections.ll#L24): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L138)
+- [Direct test](../../tests/test_collections.ll#L144)
 
 ## lml_str_list_push_unique
 
@@ -234,7 +234,7 @@ declare void @lml_str_list_remove_at(ptr captures(none) %list, i32 %idx)
 Remove and release the matching entry if present, preserving order.
 
 - [Implementation](../../collections/collections.ll#L143): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L142)
+- [Direct test](../../tests/test_collections.ll#L153)
 
 ## lml_str_list_truncate
 
@@ -256,7 +256,7 @@ declare void @lml_vec_clear(ptr captures(none) %v)
 Reset length only. Caller releases any element resources first.
 
 - [Implementation](../../collections/vec.ll#L127): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L111)
+- [Direct test](../../tests/test_collections.ll#L117)
 
 ## lml_vec_free
 
@@ -267,7 +267,7 @@ declare void @lml_vec_free(ptr captures(none) %v)
 Release backing storage and zero the header. Caller releases any element resources first.
 
 - [Implementation](../../collections/vec.ll#L135): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L112)
+- [Direct test](../../tests/test_collections.ll#L118)
 
 ## lml_vec_insert
 
@@ -278,7 +278,7 @@ declare ptr @lml_vec_insert(ptr captures(none) %v, i32 %stride, i32 %idx)
 Open one uninitialized slot at idx in [0,len], preserving order. Return its pointer or null on failure. Growth invalidates old pointers.
 
 - [Implementation](../../collections/vec.ll#L52): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L100)
+- [Direct test](../../tests/test_collections.ll#L106)
 
 ## lml_vec_push
 
@@ -289,7 +289,7 @@ declare ptr @lml_vec_push(ptr captures(none) %v, i32 %stride)
 Append an uninitialized slot, returning its pointer or null on failure. Growth invalidates old pointers.
 
 - [Implementation](../../collections/vec.ll#L86): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L98)
+- [Direct test](../../tests/test_collections.ll#L104)
 
 ## lml_vec_remove
 
@@ -300,7 +300,7 @@ declare i32 @lml_vec_remove(ptr captures(none) %v, i32 %stride, i32 %idx)
 Remove an in-range slot preserving order, without destructors. Return 1 on success, 0 for invalid index or nonpositive stride.
 
 - [Implementation](../../collections/vec.ll#L95): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L102)
+- [Direct test](../../tests/test_collections.ll#L108)
 
 ## lml_vec_reserve
 
@@ -311,4 +311,4 @@ declare i32 @lml_vec_reserve(ptr captures(none) %v, i32 %stride, i32 %additional
 Reserve additional slots of a fixed positive stride in bytes. Return 1 or 0 without changing the vector on failure. Start with a zero header.
 
 - [Implementation](../../collections/vec.ll#L9): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L103)
+- [Direct test](../../tests/test_collections.ll#L109)

@@ -10,7 +10,8 @@ declare void @lml_exit(i32)
 declare i32 @lml_fs_close(i64)
 declare i64 @lml_fs_read(i64, ptr, i64) nounwind
 declare i32 @lml_fs_write_all(i64, ptr, i64, ptr captures(address_is_null))
-declare i32 @lml_fs_write_pipe_all(i64, ptr, i64, ptr captures(address_is_null)) nounwind
+declare hidden i32 @lml_pipe_sigpipe_enter(ptr captures(none), ptr captures(none)) nounwind
+declare hidden i32 @lml_pipe_sigpipe_leave(ptr captures(none), i32, i1) nounwind
 declare i32 @lml_fs_read_exact(i64, ptr, i64, ptr captures(address_is_null))
 declare i32 @lml_buf_push_bytes(ptr captures(none), ptr captures(address), i32) nounwind
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg)
@@ -264,11 +265,16 @@ save:
 ; Duplex stdin/stdout pipe transfer without changing O_NONBLOCK on the pipe's
 ; open file description (which is shared with the child). Writing <= PIPE_BUF
 ; bytes on POLLOUT and reading on POLLIN avoids blocking either direction.
-; Always closes %wr before returning; caller closes %rd.
+; Hoists SIGPIPE masking once around the poll loop so chunked writes do not
+; pay 3 signal syscalls per PIPE_BUF chunk. Always closes %wr before returning;
+; caller closes %rd.
 define hidden i32 @lml_proc_filter_io(i64 %wr, i64 %rd, ptr %body, i64 %body_len, ptr %out_buf, i32 %max_bytes) nounwind {
 entry:
   %chunk = alloca [8192 x i8], align 16
   %pfds = alloca [2 x { i32, i16, i16 }], align 4
+  %sig_old = alloca i64, align 8
+  %sig_fresh = alloca i32, align 4
+  store i32 0, ptr %sig_fresh, align 4
   %pipe_chunk = call i64 @lml_proc_pipe_chunk()
   %rd32 = trunc i64 %rd to i32
   %wr32 = trunc i64 %wr to i32
@@ -281,16 +287,24 @@ entry:
   store i16 1, ptr %rd_evp, align 2
   store i16 4, ptr %wr_evp, align 2
   %empty = icmp sle i64 %body_len, 0
-  br i1 %empty, label %close_empty_wr, label %loop
+  br i1 %empty, label %close_empty_wr, label %enter_sigpipe
 close_empty_wr:
   %cw0 = call i32 @lml_fs_close(i64 %wr)
   %cw0_ok = icmp eq i32 %cw0, 0
-  br i1 %cw0_ok, label %loop, label %ret_err
+  br i1 %cw0_ok, label %loop, label %ret_err_unmasked
+enter_sigpipe:
+  %sig_rc = call i32 @lml_pipe_sigpipe_enter(ptr %sig_old, ptr %sig_fresh)
+  %sig_ok = icmp eq i32 %sig_rc, 0
+  br i1 %sig_ok, label %loop, label %enter_sig_fail
+enter_sig_fail:
+  %cw_sig = call i32 @lml_fs_close(i64 %wr)
+  br label %ret_err_unmasked
 loop:
-  %off = phi i64 [ 0, %entry ], [ 0, %close_empty_wr ], [ %off_next, %loop_next ]
-  %wr_open = phi i1 [ true, %entry ], [ false, %close_empty_wr ], [ %wr_open_next, %loop_next ]
-  %rd_done = phi i1 [ false, %entry ], [ false, %close_empty_wr ], [ %rd_done_next, %loop_next ]
-  %room = phi i32 [ %max_bytes, %entry ], [ %max_bytes, %close_empty_wr ], [ %room_next, %loop_next ]
+  %off = phi i64 [ 0, %enter_sigpipe ], [ 0, %close_empty_wr ], [ %off_next, %loop_next ]
+  %wr_open = phi i1 [ true, %enter_sigpipe ], [ false, %close_empty_wr ], [ %wr_open_next, %loop_next ]
+  %rd_done = phi i1 [ false, %enter_sigpipe ], [ false, %close_empty_wr ], [ %rd_done_next, %loop_next ]
+  %room = phi i32 [ %max_bytes, %enter_sigpipe ], [ %max_bytes, %close_empty_wr ], [ %room_next, %loop_next ]
+  %sig_masked = phi i1 [ true, %enter_sigpipe ], [ false, %close_empty_wr ], [ %sig_masked, %loop_next ]
   %wr_done = xor i1 %wr_open, true
   %all_done = and i1 %wr_done, %rd_done
   br i1 %all_done, label %done, label %do_poll
@@ -349,9 +363,13 @@ do_write:
   %gt_chunk = icmp ugt i64 %rem, %pipe_chunk
   %to_write = select i1 %gt_chunk, i64 %pipe_chunk, i64 %rem
   %src_p = getelementptr i8, ptr %body, i64 %off
-  %written = call i32 @lml_fs_write_pipe_all(i64 %wr, ptr %src_p, i64 %to_write, ptr null)
+  ; SIGPIPE is already masked on this thread for the duration of the loop.
+  %written = call i32 @lml_fs_write_all(i64 %wr, ptr %src_p, i64 %to_write, ptr null)
   %sent = icmp eq i32 %written, 1
-  br i1 %sent, label %wr_advance, label %fail_close_wr
+  br i1 %sent, label %wr_advance, label %wr_fail
+wr_fail:
+  %is_epipe = icmp eq i32 %written, -32
+  br label %fail_close_wr
 wr_advance:
   %off_adv = add i64 %off, %to_write
   %wr_fin = icmp eq i64 %off_adv, %body_len
@@ -359,25 +377,46 @@ wr_advance:
 wr_close:
   %cw = call i32 @lml_fs_close(i64 %wr)
   %cw_ok = icmp eq i32 %cw, 0
-  br i1 %cw_ok, label %loop_next, label %ret_err
+  br i1 %cw_ok, label %loop_next, label %leave_err
 loop_next:
   %off_next = phi i64 [ %off, %chk_wr ], [ %off, %wr_chk_ready ], [ %off_adv, %wr_advance ], [ %off_adv, %wr_close ]
   %wr_open_next = phi i1 [ false, %chk_wr ], [ true, %wr_chk_ready ], [ true, %wr_advance ], [ false, %wr_close ]
   br label %loop
 done:
+  br i1 %sig_masked, label %done_leave, label %ret_ok
+done_leave:
+  %fv_ok = load i32, ptr %sig_fresh, align 4
+  %lv_ok = call i32 @lml_pipe_sigpipe_leave(ptr %sig_old, i32 %fv_ok, i1 false)
+  %lv_good = icmp eq i32 %lv_ok, 0
+  br i1 %lv_good, label %ret_ok, label %ret_err_unmasked
+ret_ok:
   ret i32 1
 limit_close_wr:
-  br i1 %wr_open, label %limit_do_close, label %ret_limit
+  br i1 %wr_open, label %limit_do_close, label %limit_leave_chk
 limit_do_close:
   %cl_lim = call i32 @lml_fs_close(i64 %wr)
+  br label %limit_leave_chk
+limit_leave_chk:
+  br i1 %sig_masked, label %limit_leave, label %ret_limit
+limit_leave:
+  %fv_lim = load i32, ptr %sig_fresh, align 4
+  %lv_lim = call i32 @lml_pipe_sigpipe_leave(ptr %sig_old, i32 %fv_lim, i1 false)
   br label %ret_limit
 ret_limit:
   ret i32 -3
 fail_close_wr:
-  br i1 %wr_open, label %fail_do_close, label %ret_err
+  %saw_epipe = phi i1 [ false, %do_poll ], [ false, %rd_inspect ], [ false, %rd_append ], [ false, %rd_end ], [ false, %wr_inspect ], [ %is_epipe, %wr_fail ]
+  br i1 %wr_open, label %fail_do_close, label %leave_err
 fail_do_close:
   %cl_err = call i32 @lml_fs_close(i64 %wr)
-  br label %ret_err
-ret_err:
+  br label %leave_err
+leave_err:
+  %epipe_fin = phi i1 [ %saw_epipe, %fail_close_wr ], [ %saw_epipe, %fail_do_close ], [ false, %wr_close ]
+  br i1 %sig_masked, label %fail_leave, label %ret_err_unmasked
+fail_leave:
+  %fv_err = load i32, ptr %sig_fresh, align 4
+  %lv_err = call i32 @lml_pipe_sigpipe_leave(ptr %sig_old, i32 %fv_err, i1 %epipe_fin)
+  br label %ret_err_unmasked
+ret_err_unmasked:
   ret i32 -1
 }

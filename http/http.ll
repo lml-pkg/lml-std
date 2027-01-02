@@ -858,6 +858,7 @@ entry:
   %redir_pol = alloca i32, align 4
   %h_slot = alloca ptr, align 8
   %tot_read = alloca i32, align 4
+  %last_to = alloca i32, align 4
   %chunk = alloca [4096 x i8], align 1
   %has_os = icmp ne ptr %out_status, null
   br i1 %has_os, label %z_st, label %chk_oe
@@ -993,6 +994,7 @@ query_st:
   store i32 0, ptr %st, align 4
   store i32 4, ptr %st_sz, align 4
   store i32 0, ptr %tot_read, align 4
+  store i32 %use_to, ptr %last_to, align 4
   ; WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER = 0x20000013 (536870931)
   %qh = call i32 @WinHttpQueryHeaders(ptr %req, i32 536870931, ptr null, ptr %st, ptr %st_sz, ptr null)
   %qh_ok = icmp ne i32 %qh, 0
@@ -1007,9 +1009,22 @@ set_rem_to:
   %rem_big = icmp ugt i64 %rem_ms, 2147483647
   %rem_cl = select i1 %rem_big, i64 2147483647, i64 %rem_ms
   %rem_to = trunc i64 %rem_cl to i32
+  ; Only update WinHttpSetTimeouts when remaining budget drops by >= 100 ms (or any ms near expiry).
+  %prev_to = load i32, ptr %last_to, align 4
+  %to_diff = sub i32 %prev_to, %rem_to
+  %changed_enough = icmp sge i32 %to_diff, 100
+  %near_end = icmp sle i32 %rem_to, 100
+  %changed_any = icmp slt i32 %rem_to, %prev_to
+  %want_near = and i1 %near_end, %changed_any
+  %need_set_to = or i1 %changed_enough, %want_near
+  br i1 %need_set_to, label %apply_rem_to, label %do_read
+apply_rem_to:
   %rto = call i32 @WinHttpSetTimeouts(ptr %req, i32 8000, i32 8000, i32 15000, i32 %rem_to)
   %rto_ok = icmp ne i32 %rto, 0
-  br i1 %rto_ok, label %do_read, label %fail_req
+  br i1 %rto_ok, label %save_rem_to, label %fail_req
+save_rem_to:
+  store i32 %rem_to, ptr %last_to, align 4
+  br label %do_read
 do_read:
   store i32 0, ptr %read_n, align 4
   %rd = call i32 @WinHttpReadData(ptr %req, ptr %chunk, i32 4096, ptr %read_n)

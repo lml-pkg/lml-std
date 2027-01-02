@@ -2,7 +2,7 @@
 %struct.LmlCliOption = type { ptr, i32, i32 } ; spelling, positive ID, value mode
 %struct.LmlByteBuf = type { ptr, i32, i32 }
 
-declare i32 @lml_str_len(ptr captures(address_is_null)) nounwind memory(read)
+declare i32 @lml_str_len(ptr captures(address_is_null)) nounwind memory(argmem: read)
 declare i32 @lml_str_eq(ptr captures(address_is_null), ptr captures(address_is_null)) nounwind memory(read)
 declare i32 @lml_str_starts_with(ptr captures(address_is_null), ptr captures(address_is_null)) nounwind memory(read)
 declare void @lml_buf_init(ptr)

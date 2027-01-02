@@ -38,36 +38,6 @@ ret0:
   ret i32 0
 }
 
-define internal i32 @ascii_contains_icase(ptr captures(none) %hay, i32 %hlen, ptr captures(none) %needle, i32 %nlen) nounwind memory(read) {
-entry:
-  %bad = icmp sle i32 %nlen, 0
-  br i1 %bad, label %ret1, label %chk_len
-chk_len:
-  %short = icmp slt i32 %hlen, %nlen
-  br i1 %short, label %ret0, label %prep
-prep:
-  %max_i = sub i32 %hlen, %nlen
-  br label %loop
-loop:
-  %i = phi i32 [ 0, %prep ], [ %i1, %next ]
-  %over = icmp sgt i32 %i, %max_i
-  br i1 %over, label %ret0, label %try_at
-try_at:
-  %i64 = zext i32 %i to i64
-  %hp = getelementptr i8, ptr %hay, i64 %i64
-  %rem = sub i32 %hlen, %i
-  %m = call i32 @http1_ascii_starts_with_icase(ptr %hp, i32 %rem, ptr %needle, i32 %nlen)
-  %ok = icmp ne i32 %m, 0
-  br i1 %ok, label %ret1, label %next
-next:
-  %i1 = add i32 %i, 1
-  br label %loop
-ret1:
-  ret i32 1
-ret0:
-  ret i32 0
-}
-
 ; API: Locate CRLF CRLF in a byte slice. Return offset after the marker or -1 if incomplete.
 define dso_local i32 @lml_http1_header_end(ptr captures(none) %data, i32 %len) nounwind memory(argmem: read) {
 entry:
@@ -115,76 +85,59 @@ entry:
   store i32 0, ptr %out_status, align 4
   store i32 -1, ptr %out_cl, align 4
   store i32 0, ptr %out_chunked, align 4
-  %short = icmp slt i32 %hdr_end, 12
+  ; Minimum status line + CRLF: "HTTP/1.x NNN\r\n" (14 bytes).
+  %short = icmp slt i32 %hdr_end, 14
   br i1 %short, label %fail, label %chk_http
 
 chk_http:
-  ; Verify "HTTP/"
+  ; Require exact "HTTP/1." + ('0' | '1') + ' ' (RFC 9112 section 4).
   %h0 = load i8, ptr %data, align 1
   %p1 = getelementptr i8, ptr %data, i64 1
   %p2 = getelementptr i8, ptr %data, i64 2
   %p3 = getelementptr i8, ptr %data, i64 3
   %p4 = getelementptr i8, ptr %data, i64 4
+  %p5 = getelementptr i8, ptr %data, i64 5
+  %p6 = getelementptr i8, ptr %data, i64 6
+  %p7 = getelementptr i8, ptr %data, i64 7
+  %p8 = getelementptr i8, ptr %data, i64 8
   %h1 = load i8, ptr %p1, align 1
   %h2 = load i8, ptr %p2, align 1
   %h3 = load i8, ptr %p3, align 1
   %h4 = load i8, ptr %p4, align 1
+  %h5 = load i8, ptr %p5, align 1
+  %h6 = load i8, ptr %p6, align 1
+  %h7 = load i8, ptr %p7, align 1
+  %h8 = load i8, ptr %p8, align 1
   %ok0 = icmp eq i8 %h0, 72
   %ok1 = icmp eq i8 %h1, 84
   %ok2 = icmp eq i8 %h2, 84
   %ok3 = icmp eq i8 %h3, 80
   %ok4 = icmp eq i8 %h4, 47
+  %ok5 = icmp eq i8 %h5, 49
+  %ok6 = icmp eq i8 %h6, 46
+  %min0 = icmp eq i8 %h7, 48
+  %min1 = icmp eq i8 %h7, 49
+  %ok7 = or i1 %min0, %min1
+  %ok8 = icmp eq i8 %h8, 32
   %a01 = and i1 %ok0, %ok1
   %a23 = and i1 %ok2, %ok3
-  %a03 = and i1 %a01, %a23
-  %aall = and i1 %a03, %ok4
-  br i1 %aall, label %find_sp, label %fail
+  %a45 = and i1 %ok4, %ok5
+  %a67 = and i1 %ok6, %ok7
+  %b03 = and i1 %a01, %a23
+  %b47 = and i1 %a45, %a67
+  %b07 = and i1 %b03, %b47
+  %aall = and i1 %b07, %ok8
+  br i1 %aall, label %read_digits, label %fail
 
-find_sp:
-  %si = phi i32 [ 5, %chk_http ], [ %si1, %find_sp_next ]
-  %soob = icmp sge i32 %si, %hdr_end
-  br i1 %soob, label %fail, label %find_sp_chk
-find_sp_chk:
-  %si64 = zext i32 %si to i64
-  %sp = getelementptr i8, ptr %data, i64 %si64
-  %sc = load i8, ptr %sp, align 1
-  %is_cr = icmp eq i8 %sc, 13
-  %is_lf = icmp eq i8 %sc, 10
-  %is_nl = or i1 %is_cr, %is_lf
-  br i1 %is_nl, label %fail, label %find_sp_c2
-find_sp_c2:
-  %is_sp = icmp eq i8 %sc, 32
-  br i1 %is_sp, label %skip_sp, label %find_sp_next
-find_sp_next:
-  %si1 = add i32 %si, 1
-  br label %find_sp
-
-skip_sp:
-  %ki = phi i32 [ %si, %find_sp_c2 ], [ %ki1, %skip_sp_next ]
-  %koob = icmp sge i32 %ki, %hdr_end
-  br i1 %koob, label %fail, label %skip_sp_chk
-skip_sp_chk:
-  %ki64 = zext i32 %ki to i64
-  %kp = getelementptr i8, ptr %data, i64 %ki64
-  %kc = load i8, ptr %kp, align 1
-  %ks = icmp eq i8 %kc, 32
-  br i1 %ks, label %skip_sp_next, label %parse_code
-skip_sp_next:
-  %ki1 = add i32 %ki, 1
-  br label %skip_sp
-
-parse_code:
-  %c_end = add i32 %ki, 3
-  %c_oob = icmp ugt i32 %c_end, %hdr_end
-  br i1 %c_oob, label %fail, label %read_digits
 read_digits:
-  %k0 = zext i32 %ki to i64
-  %dp0 = getelementptr i8, ptr %data, i64 %k0
-  %dp1 = getelementptr i8, ptr %dp0, i64 1
-  %dp2 = getelementptr i8, ptr %dp0, i64 2
+  %dp0 = getelementptr i8, ptr %data, i64 9
+  %dp1 = getelementptr i8, ptr %data, i64 10
+  %dp2 = getelementptr i8, ptr %data, i64 11
+  %dp3 = getelementptr i8, ptr %data, i64 12
   %dc0 = load i8, ptr %dp0, align 1
   %dc1 = load i8, ptr %dp1, align 1
   %dc2 = load i8, ptr %dp2, align 1
+  %dc3 = load i8, ptr %dp3, align 1
   %d0a = icmp uge i8 %dc0, 48
   %d0b = icmp ule i8 %dc0, 57
   %d1a = icmp uge i8 %dc1, 48
@@ -194,11 +147,15 @@ read_digits:
   %d0ok = and i1 %d0a, %d0b
   %d1ok = and i1 %d1a, %d1b
   %d2ok = and i1 %d2a, %d2b
+  %d3_sp = icmp eq i8 %dc3, 32
+  %d3_cr = icmp eq i8 %dc3, 13
+  %d3ok = or i1 %d3_sp, %d3_cr
   %d01 = and i1 %d0ok, %d1ok
-  %dall = and i1 %d01, %d2ok
-  br i1 %dall, label %store_status, label %fail
+  %d23 = and i1 %d2ok, %d3ok
+  %dall = and i1 %d01, %d23
+  br i1 %dall, label %check_status, label %fail
 
-store_status:
+check_status:
   %v0 = sub i8 %dc0, 48
   %v1 = sub i8 %dc1, 48
   %v2 = sub i8 %dc2, 48
@@ -209,29 +166,59 @@ store_status:
   %m1 = mul i32 %v1i, 10
   %s01 = add i32 %m0, %m1
   %status = add i32 %s01, %v2i
+  %st_lo = icmp uge i32 %status, 100
+  %st_hi = icmp ule i32 %status, 599
+  %st_ok = and i1 %st_lo, %st_hi
+  br i1 %st_ok, label %store_status, label %fail
+
+store_status:
   store i32 %status, ptr %out_status, align 4
-  br label %find_first_eol
+  br i1 %d3_cr, label %chk_no_reason_lf, label %find_first_eol
+
+chk_no_reason_lf:
+  %dp4 = getelementptr i8, ptr %data, i64 13
+  %dc4 = load i8, ptr %dp4, align 1
+  %nr_lf = icmp eq i8 %dc4, 10
+  br i1 %nr_lf, label %hdr_lines_start, label %fail
 
 find_first_eol:
-  %fi = phi i32 [ %c_end, %store_status ], [ %fi1, %find_first_eol_next ]
+  %fi = phi i32 [ 13, %store_status ], [ %fi1, %find_first_eol_next ]
   %foob = icmp sge i32 %fi, %hdr_end
-  br i1 %foob, label %done, label %find_first_eol_chk
+  br i1 %foob, label %fail, label %find_first_eol_chk
 find_first_eol_chk:
   %fi64 = zext i32 %fi to i64
   %fp = getelementptr i8, ptr %data, i64 %fi64
   %fc = load i8, ptr %fp, align 1
-  %is_flf = icmp eq i8 %fc, 10
-  br i1 %is_flf, label %hdr_lines_start, label %find_first_eol_next
+  %is_fcr = icmp eq i8 %fc, 13
+  br i1 %is_fcr, label %first_eol_cr, label %find_first_eol_bad
+first_eol_cr:
+  %flfi = add i32 %fi, 1
+  %flfoob = icmp sge i32 %flfi, %hdr_end
+  br i1 %flfoob, label %fail, label %first_eol_lf
+first_eol_lf:
+  %flf64 = zext i32 %flfi to i64
+  %flfp = getelementptr i8, ptr %data, i64 %flf64
+  %flfc = load i8, ptr %flfp, align 1
+  %is_flf = icmp eq i8 %flfc, 10
+  %eol_next = add i32 %fi, 2
+  br i1 %is_flf, label %hdr_lines_start, label %fail
+find_first_eol_bad:
+  %is_bare_lf = icmp eq i8 %fc, 10
+  %is_nul = icmp eq i8 %fc, 0
+  %bad_rc = or i1 %is_bare_lf, %is_nul
+  br i1 %bad_rc, label %fail, label %find_first_eol_next
 find_first_eol_next:
   %fi1 = add i32 %fi, 1
   br label %find_first_eol
 
 hdr_lines_start:
-  %hstart = add i32 %fi, 1
+  %hstart = phi i32 [ 14, %chk_no_reason_lf ], [ %eol_next, %first_eol_lf ]
   br label %hdr_line
 
 hdr_line:
   %pos = phi i32 [ %hstart, %hdr_lines_start ], [ %next_pos, %hdr_line_next ]
+  %seen_cl = phi i1 [ false, %hdr_lines_start ], [ %seen_cl_n, %hdr_line_next ]
+  %seen_te = phi i1 [ false, %hdr_lines_start ], [ %seen_te_n, %hdr_line_next ]
   %hlim = sub i32 %hdr_end, 2
   %hdone = icmp sge i32 %pos, %hlim
   br i1 %hdone, label %done, label %find_line_end
@@ -239,32 +226,52 @@ hdr_line:
 find_line_end:
   %ei = phi i32 [ %pos, %hdr_line ], [ %ei1, %find_line_end_next ]
   %eoob = icmp sge i32 %ei, %hdr_end
-  br i1 %eoob, label %done, label %find_line_end_chk
+  br i1 %eoob, label %fail, label %find_line_end_chk
 find_line_end_chk:
   %ei64 = zext i32 %ei to i64
   %ep = getelementptr i8, ptr %data, i64 %ei64
   %ec = load i8, ptr %ep, align 1
   %is_ecr = icmp eq i8 %ec, 13
+  br i1 %is_ecr, label %chk_line_lf, label %chk_line_bare_lf
+chk_line_lf:
+  %elf_i = add i32 %ei, 1
+  %elf_oob = icmp sge i32 %elf_i, %hdr_end
+  br i1 %elf_oob, label %fail, label %chk_line_lf_c
+chk_line_lf_c:
+  %elf_64 = zext i32 %elf_i to i64
+  %elf_p = getelementptr i8, ptr %data, i64 %elf_64
+  %elf_c = load i8, ptr %elf_p, align 1
+  %elf_ok = icmp eq i8 %elf_c, 10
+  br i1 %elf_ok, label %got_line, label %fail
+chk_line_bare_lf:
   %is_elf = icmp eq i8 %ec, 10
-  %is_end = or i1 %is_ecr, %is_elf
-  br i1 %is_end, label %got_line, label %find_line_end_next
+  br i1 %is_elf, label %fail, label %find_line_end_next
 find_line_end_next:
   %ei1 = add i32 %ei, 1
   br label %find_line_end
 
 got_line:
   %llen = sub i32 %ei, %pos
+  %empty_line = icmp eq i32 %llen, 0
+  br i1 %empty_line, label %done, label %chk_cl_hdr
+
+chk_cl_hdr:
   %pos64 = zext i32 %pos to i64
   %lptr = getelementptr i8, ptr %data, i64 %pos64
   ; Check "content-length:" (15 bytes)
   %is_cl = call i32 @http1_ascii_starts_with_icase(ptr %lptr, i32 %llen, ptr @s_hdr_cl, i32 15)
   %cl_hit = icmp ne i32 %is_cl, 0
-  br i1 %cl_hit, label %parse_cl, label %chk_te
+  br i1 %cl_hit, label %chk_cl_conflict, label %chk_te
+
+chk_cl_conflict:
+  ; Reject duplicate Content-Length and Transfer-Encoding + Content-Length smuggling (RFC 9112 section 6.3).
+  %cl_bad_dup = or i1 %seen_cl, %seen_te
+  br i1 %cl_bad_dup, label %fail, label %parse_cl
 
 parse_cl:
-  %ci = phi i32 [ 15, %got_line ], [ %ci1, %parse_cl_ws ]
+  %ci = phi i32 [ 15, %chk_cl_conflict ], [ %ci1, %parse_cl_ws ]
   %coob = icmp sge i32 %ci, %llen
-  br i1 %coob, label %hdr_line_adv, label %parse_cl_c
+  br i1 %coob, label %fail, label %parse_cl_c
 parse_cl_c:
   %ci64 = zext i32 %ci to i64
   %cp = getelementptr i8, ptr %lptr, i64 %ci64
@@ -282,7 +289,7 @@ parse_cl_num:
   %clv = phi i64 [ 0, %parse_cl_c ], [ %clv1, %parse_cl_d ]
   %ncnt = phi i32 [ 0, %parse_cl_c ], [ %ncnt1, %parse_cl_d ]
   %noob = icmp sge i32 %ni, %llen
-  br i1 %noob, label %parse_cl_done, label %parse_cl_chk
+  br i1 %noob, label %parse_cl_tail_chk, label %parse_cl_chk
 parse_cl_chk:
   %ni64 = zext i32 %ni to i64
   %np = getelementptr i8, ptr %lptr, i64 %ni64
@@ -290,61 +297,107 @@ parse_cl_chk:
   %nd0 = icmp uge i8 %nc, 48
   %nd1 = icmp ule i8 %nc, 57
   %nd = and i1 %nd0, %nd1
-  br i1 %nd, label %parse_cl_d, label %parse_cl_done
+  br i1 %nd, label %parse_cl_d, label %parse_cl_tail_chk
 parse_cl_d:
   %ndv = sub i8 %nc, 48
   %nd64 = zext i8 %ndv to i64
   %clv10 = mul i64 %clv, 10
   %clv1 = add i64 %clv10, %nd64
   %ncnt1 = add i32 %ncnt, 1
+  ; Overflow (> 128 MiB) is a hard parse error; never ignore it.
   %cl_big = icmp sgt i64 %clv1, 134217728
   %ni1 = add i32 %ni, 1
-  br i1 %cl_big, label %hdr_line_adv, label %parse_cl_num
-parse_cl_done:
+  br i1 %cl_big, label %fail, label %parse_cl_num
+parse_cl_tail_chk:
   %has_d = icmp sgt i32 %ncnt, 0
-  br i1 %has_d, label %store_cl, label %hdr_line_adv
+  br i1 %has_d, label %parse_cl_trail, label %fail
+parse_cl_trail:
+  %ti = phi i32 [ %ni, %parse_cl_tail_chk ], [ %ti1, %parse_cl_trail_next ]
+  %toob = icmp sge i32 %ti, %llen
+  br i1 %toob, label %store_cl, label %parse_cl_trail_c
+parse_cl_trail_c:
+  %ti64 = zext i32 %ti to i64
+  %tp = getelementptr i8, ptr %lptr, i64 %ti64
+  %tc = load i8, ptr %tp, align 1
+  %tws1 = icmp eq i8 %tc, 32
+  %tws2 = icmp eq i8 %tc, 9
+  %tws = or i1 %tws1, %tws2
+  br i1 %tws, label %parse_cl_trail_next, label %fail
+parse_cl_trail_next:
+  %ti1 = add i32 %ti, 1
+  br label %parse_cl_trail
 store_cl:
   %cl32 = trunc i64 %clv to i32
   store i32 %cl32, ptr %out_cl, align 4
-  br label %hdr_line_adv
+  br label %hdr_line_next
 
 chk_te:
   ; Check "transfer-encoding:" (18 bytes)
   %is_te = call i32 @http1_ascii_starts_with_icase(ptr %lptr, i32 %llen, ptr @s_hdr_te, i32 18)
   %te_hit = icmp ne i32 %is_te, 0
-  br i1 %te_hit, label %chk_te_val, label %hdr_line_adv
-chk_te_val:
-  %vptr = getelementptr i8, ptr %lptr, i64 18
-  %vlen = sub i32 %llen, 18
-  %has_ch = call i32 @ascii_contains_icase(ptr %vptr, i32 %vlen, ptr @s_chunked, i32 7)
-  %ch_ok = icmp ne i32 %has_ch, 0
-  br i1 %ch_ok, label %set_chunked, label %hdr_line_adv
+  br i1 %te_hit, label %chk_te_conflict, label %hdr_line_next
+
+chk_te_conflict:
+  ; Reject TE + CL smuggling and repeated Transfer-Encoding fields.
+  %te_bad_dup = or i1 %seen_cl, %seen_te
+  br i1 %te_bad_dup, label %fail, label %trim_te_l
+
+trim_te_l:
+  %ts = phi i32 [ 18, %chk_te_conflict ], [ %ts1, %trim_te_l_next ]
+  %ts_end = icmp sge i32 %ts, %llen
+  br i1 %ts_end, label %fail, label %trim_te_l_c
+trim_te_l_c:
+  %ts64 = zext i32 %ts to i64
+  %tsp = getelementptr i8, ptr %lptr, i64 %ts64
+  %tsc = load i8, ptr %tsp, align 1
+  %ts_sp = icmp eq i8 %tsc, 32
+  %ts_tb = icmp eq i8 %tsc, 9
+  %ts_ws = or i1 %ts_sp, %ts_tb
+  br i1 %ts_ws, label %trim_te_l_next, label %trim_te_r
+trim_te_l_next:
+  %ts1 = add i32 %ts, 1
+  br label %trim_te_l
+
+trim_te_r:
+  %te = phi i32 [ %llen, %trim_te_l_c ], [ %te_m1, %trim_te_r_c ]
+  %te_gt = icmp sgt i32 %te, %ts
+  br i1 %te_gt, label %trim_te_r_c, label %chk_te_exact
+trim_te_r_c:
+  %te_m1 = sub i32 %te, 1
+  %te64 = zext i32 %te_m1 to i64
+  %tep = getelementptr i8, ptr %lptr, i64 %te64
+  %tec = load i8, ptr %tep, align 1
+  %te_sp = icmp eq i8 %tec, 32
+  %te_tb = icmp eq i8 %tec, 9
+  %te_ws = or i1 %te_sp, %te_tb
+  br i1 %te_ws, label %trim_te_r, label %chk_te_exact
+
+chk_te_exact:
+  ; Only exact OWS-trimmed "chunked" transfer-coding is supported (rejects "unchunked" or unknown codings).
+  %tlen = sub i32 %te, %ts
+  %is_len7 = icmp eq i32 %tlen, 7
+  br i1 %is_len7, label %chk_te_word, label %fail
+chk_te_word:
+  %tptr = getelementptr i8, ptr %lptr, i64 %ts64
+  %is_ch = call i32 @http1_ascii_starts_with_icase(ptr %tptr, i32 7, ptr @s_chunked, i32 7)
+  %ch_ok = icmp ne i32 %is_ch, 0
+  br i1 %ch_ok, label %set_chunked, label %fail
 set_chunked:
   store i32 1, ptr %out_chunked, align 4
-  br label %hdr_line_adv
-
-hdr_line_adv:
-  %adv1 = add i32 %ei, 1
-  %has_lf = icmp slt i32 %adv1, %hdr_end
-  br i1 %has_lf, label %chk_adv_lf, label %hdr_line_next
-chk_adv_lf:
-  %adv1_64 = zext i32 %adv1 to i64
-  %ap = getelementptr i8, ptr %data, i64 %adv1_64
-  %ac = load i8, ptr %ap, align 1
-  %was_cr = icmp eq i8 %ec, 13
-  %is_nlf = icmp eq i8 %ac, 10
-  %skip2 = and i1 %was_cr, %is_nlf
-  %adv2 = add i32 %ei, 2
-  %np_sel = select i1 %skip2, i32 %adv2, i32 %adv1
   br label %hdr_line_next
 
 hdr_line_next:
-  %next_pos = phi i32 [ %adv1, %hdr_line_adv ], [ %np_sel, %chk_adv_lf ]
+  %seen_cl_n = phi i1 [ true, %store_cl ], [ %seen_cl, %set_chunked ], [ %seen_cl, %chk_te ]
+  %seen_te_n = phi i1 [ %seen_te, %store_cl ], [ true, %set_chunked ], [ %seen_te, %chk_te ]
+  %next_pos = add i32 %ei, 2
   br label %hdr_line
 
 done:
   ret i32 1
 fail:
+  store i32 0, ptr %out_status, align 4
+  store i32 -1, ptr %out_cl, align 4
+  store i32 0, ptr %out_chunked, align 4
   ret i32 0
 }
 
@@ -412,20 +465,60 @@ hex_end:
   br i1 %has_hex, label %skip_ext, label %malformed
 
 skip_ext:
-  %ei = phi i32 [ %hi, %hex_end ], [ %ei1, %skip_ext_next ]
-  %eoob = icmp sge i32 %ei, %len
-  br i1 %eoob, label %need_more, label %skip_ext_chk
-skip_ext_chk:
-  %ei64 = zext i32 %ei to i64
-  %ep = getelementptr i8, ptr %data, i64 %ei64
-  %ec = load i8, ptr %ep, align 1
-  %is_cr = icmp eq i8 %ec, 13
-  br i1 %is_cr, label %chk_lf, label %skip_ext_next
-skip_ext_next:
-  %ei1 = add i32 %ei, 1
-  br label %skip_ext
+  ; RFC 9112 section 7.1.1: immediate CRLF, or optional OWS followed by ';' and chunk-ext bytes + CRLF.
+  %eoob0 = icmp sge i32 %hi, %len
+  br i1 %eoob0, label %need_more, label %skip_ext_first
+skip_ext_first:
+  %hi64_f = zext i32 %hi to i64
+  %ep0 = getelementptr i8, ptr %data, i64 %hi64_f
+  %ec0 = load i8, ptr %ep0, align 1
+  %is_cr0 = icmp eq i8 %ec0, 13
+  br i1 %is_cr0, label %chk_lf, label %skip_ext_ows
+
+skip_ext_ows:
+  %oi = phi i32 [ %hi, %skip_ext_first ], [ %oi1, %skip_ext_ows_next ]
+  %ooob = icmp sge i32 %oi, %len
+  br i1 %ooob, label %need_more, label %skip_ext_ows_chk
+skip_ext_ows_chk:
+  %oi64 = zext i32 %oi to i64
+  %op = getelementptr i8, ptr %data, i64 %oi64
+  %oc = load i8, ptr %op, align 1
+  %o_sp = icmp eq i8 %oc, 32
+  %o_tb = icmp eq i8 %oc, 9
+  %o_ws = or i1 %o_sp, %o_tb
+  br i1 %o_ws, label %skip_ext_ows_next, label %skip_ext_semi
+skip_ext_ows_next:
+  %oi1 = add i32 %oi, 1
+  br label %skip_ext_ows
+skip_ext_semi:
+  %is_semi = icmp eq i8 %oc, 59 ; ';'
+  %ext_start = add i32 %oi, 1
+  br i1 %is_semi, label %skip_ext_body, label %malformed
+
+skip_ext_body:
+  %bi = phi i32 [ %ext_start, %skip_ext_semi ], [ %bi1, %skip_ext_body_next ]
+  %boob = icmp sge i32 %bi, %len
+  br i1 %boob, label %need_more, label %skip_ext_body_chk
+skip_ext_body_chk:
+  %bi64 = zext i32 %bi to i64
+  %bp = getelementptr i8, ptr %data, i64 %bi64
+  %bc = load i8, ptr %bp, align 1
+  %is_bcr = icmp eq i8 %bc, 13
+  br i1 %is_bcr, label %chk_lf, label %skip_ext_body_val
+skip_ext_body_val:
+  ; Reject NUL, bare LF, C0 controls (except HTAB), and DEL inside chunk-ext.
+  %b_tab = icmp eq i8 %bc, 9
+  %b_ge32 = icmp uge i8 %bc, 32
+  %b_ne127 = icmp ne i8 %bc, 127
+  %b_vis = and i1 %b_ge32, %b_ne127
+  %b_ok = or i1 %b_tab, %b_vis
+  br i1 %b_ok, label %skip_ext_body_next, label %malformed
+skip_ext_body_next:
+  %bi1 = add i32 %bi, 1
+  br label %skip_ext_body
 
 chk_lf:
+  %ei = phi i32 [ %hi, %skip_ext_first ], [ %bi, %skip_ext_body_chk ]
   %lfi = add i32 %ei, 1
   %lfoob = icmp sge i32 %lfi, %len
   br i1 %lfoob, label %need_more, label %chk_lf_c

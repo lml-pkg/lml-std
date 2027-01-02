@@ -13,8 +13,8 @@ declare i32 @lml_http1_decode_chunked(ptr captures(address) %data, i32 %len, ptr
 
 Scan up to 16 MiB; optionally append chunks to a ByteBuf. Return 1 complete, 0 incomplete, -1 on error. Scan before writing to avoid partial output.
 
-- [Implementation](../../http1/response.ll#L352): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L222)
+- [Implementation](../../http1/response.ll#L405): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_streams.ll#L224)
 
 ## lml_http1_header_end
 
@@ -24,8 +24,8 @@ declare i32 @lml_http1_header_end(ptr captures(none) %data, i32 %len)
 
 Locate CRLF CRLF in a byte slice. Return offset after the marker or -1 if incomplete.
 
-- [Implementation](../../http1/response.ll#L72): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L218)
+- [Implementation](../../http1/response.ll#L42): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_streams.ll#L220)
 
 ## lml_http1_parse_headers
 
@@ -35,13 +35,13 @@ declare i32 @lml_http1_parse_headers(ptr captures(none) %data, i32 %hdr_end, ptr
 
 Read a response header ending at header_end. Return 1 for a parsed status, and report length (-1 if absent) and chunked flag.
 
-- [Implementation](../../http1/response.ll#L113): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L219)
+- [Implementation](../../http1/response.ll#L83): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_streams.ll#L221)
 
 ## lml_http1_post_json
 
 ```llvm
-declare i32 @lml_http1_post_json(ptr captures(address) %url, ptr captures(address) %body, i32 %body_len, ptr captures(address) %hdr1, ptr captures(address) %hdr2, ptr captures(none) %out_body_buf)
+declare i32 @lml_http1_post_json(ptr captures(address) %url, ptr captures(address) %body, i32 %body_len, ptr captures(address) %hdr1, ptr captures(address) %hdr2, ptr captures(address_is_null) %out_body_buf)
 ```
 
 Plain HTTP POST to localhost or numeric IPv4, two optional trusted header lines. Replace output with a 2xx body; 0 on failure. No TLS.

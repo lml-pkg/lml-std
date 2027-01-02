@@ -13,8 +13,8 @@ declare i32 @lml_http_request_u8(ptr captures(address_is_null) %sess, ptr %user_
 
 Use UTF-8 text, a byte body and milliseconds. HTTPS needs a session. Check both transport result and HTTP status; a response need not be 2xx.
 
-- [Implementation](../../http/http_linux.ll#L1834): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_netmath_regress.ll#L1206)
+- [Implementation](../../http/http_linux.ll#L1838): linux-aarch64, linux-x86_64
+- [Direct test](../../tests/test_netmath_regress.ll#L1211)
 
 ## lml_http_request_w
 
@@ -24,9 +24,9 @@ declare i32 @lml_http_request_w(ptr captures(address_is_null) %sess, ptr %user_a
 
 Use UTF-16 text, a byte body and milliseconds. HTTPS needs a session. Check both transport result and HTTP status; a response need not be 2xx.
 
-- [Implementation](../../http/http_linux.ll#L2536): linux-aarch64, linux-x86_64
+- [Implementation](../../http/http_linux.ll#L2549): linux-aarch64, linux-x86_64
 - [Implementation](../../http/http.ll#L852): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_netmath_regress.ll#L995)
+- [Direct test](../../tests/test_netmath_regress.ll#L1000)
 
 ## lml_http_session_borrow_handle
 
@@ -38,7 +38,7 @@ Borrow the cached platform handle without an extra reference. Do not release it 
 
 - [Implementation](../../http/http_linux.ll#L287): linux-aarch64, linux-x86_64
 - [Implementation](../../http/http.ll#L247): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_netmath_regress.ll#L1015)
+- [Direct test](../../tests/test_netmath_regress.ll#L1020)
 
 ## lml_http_session_close
 
@@ -50,7 +50,7 @@ Detach the cached handle. For final shutdown, prevent new requests and wait for 
 
 - [Implementation](../../http/http_linux.ll#L294): linux-aarch64, linux-x86_64
 - [Implementation](../../http/http.ll#L258): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_netmath_regress.ll#L1016)
+- [Direct test](../../tests/test_netmath_regress.ll#L1021)
 
 ## lml_http_session_init
 
@@ -62,4 +62,4 @@ Initialize a fresh session before sharing. HTTPS requires a session. Close after
 
 - [Implementation](../../http/http_linux.ll#L195): linux-aarch64, linux-x86_64
 - [Implementation](../../http/http.ll#L101): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_netmath_regress.ll#L1238)
+- [Direct test](../../tests/test_netmath_regress.ll#L1243)

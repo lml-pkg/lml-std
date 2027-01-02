@@ -488,8 +488,12 @@ ret0:
 }
 
 ; API: Plain HTTP POST to localhost or numeric IPv4, two optional trusted header lines. Replace output with a 2xx body; 0 on failure. No TLS.
-define dso_local i32 @lml_http1_post_json(ptr captures(address) %url, ptr captures(address) %body, i32 %body_len, ptr captures(address) %hdr1, ptr captures(address) %hdr2, ptr captures(none) %out_body_buf) nounwind {
+define dso_local i32 @lml_http1_post_json(ptr captures(address) %url, ptr captures(address) %body, i32 %body_len, ptr captures(address) %hdr1, ptr captures(address) %hdr2, ptr captures(address_is_null) %out_body_buf) nounwind {
 entry:
+  %out_null = icmp eq ptr %out_body_buf, null
+  br i1 %out_null, label %ret0, label %clear_out
+
+clear_out:
   call void @lml_buf_clear(ptr %out_body_buf)
   %url_null = icmp eq ptr %url, null
   %blen_neg = icmp slt i32 %body_len, 0

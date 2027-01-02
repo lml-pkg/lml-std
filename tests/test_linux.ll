@@ -10,6 +10,7 @@ declare void @lml_linux_save_startup(i64, ptr, ptr)
 declare void @lml_exit(i32)
 declare i32 @std_test_run()
 declare void @test_linux_arch_extra()
+declare hidden void @test_linux_alloc_mt()
 
 ; lml/fs Linux streaming I/O
 declare i64 @lml_fs_open(ptr, i32, i32)
@@ -202,6 +203,7 @@ after_mem:
   call void @test_linux_fs_stream()
   call void @test_closed_pipe()
   call void @test_tcp_high_fd()
+  call void @test_linux_alloc_mt()
   call void @test_linux_arch_extra()
   ret void
 }
@@ -361,15 +363,21 @@ entry:
   %a_hi = call i64 @lml_tcp_accept_nonblock(i64 4294967297)
   %r_hi = call i32 @lml_tcp_recv(i64 4294967297, ptr %byte, i32 1, i32 0)
   %t_hi = call i32 @lml_tcp_send_timeout(i64 4294967297, ptr @s_lin_tmp, i32 1, i32 10)
+  %t_hi0 = call i32 @lml_tcp_send_timeout(i64 4294967297, ptr @s_lin_tmp, i32 0, i32 10)
+  %t_neg0 = call i32 @lml_tcp_send_timeout(i64 -1, ptr @s_lin_tmp, i32 0, i32 10)
   %ok0 = icmp eq i64 %c_hi, -9
   %ok1 = icmp eq i32 %s_hi, 0
   %ok2 = icmp eq i64 %a_hi, -2
   %ok3 = icmp eq i32 %r_hi, -2
   %ok4 = icmp eq i32 %t_hi, 0
+  %ok5 = icmp eq i32 %t_hi0, 0
+  %ok6 = icmp eq i32 %t_neg0, 0
   %p0 = and i1 %ok0, %ok1
   %p1 = and i1 %ok2, %ok3
   %p2 = and i1 %p0, %p1
-  %all = and i1 %p2, %ok4
+  %p3 = and i1 %ok4, %ok5
+  %p4 = and i1 %p3, %ok6
+  %all = and i1 %p2, %p4
   %res = zext i1 %all to i32
   call void @lml_test_record(ptr @t_high_fd, i32 %res)
   ret void

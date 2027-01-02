@@ -1118,7 +1118,7 @@ define dso_local i8 @lml_ascii_upper(i8 %c) nounwind memory(none) {
 }
 
 ; API: Count bytes up to but excluding NUL. Supply a terminated string.
-define dso_local i32 @lml_str_len(ptr captures(address_is_null) %s) #1 {
+define dso_local i32 @lml_str_len(ptr captures(address_is_null) %s) #2 {
 entry:
   ; One extra unit distinguishes INT32_MAX from an unrepresentable length.
   %n = call i64 @lml_strnlen(ptr %s, i64 2147483648)
@@ -1129,7 +1129,7 @@ entry:
 }
 
 ; API: Count up to the byte limit, stopping before the first NUL. Does not require a terminator within the bound.
-define dso_local i64 @lml_strnlen(ptr captures(address_is_null) %s, i64 %max_len) #1 {
+define dso_local i64 @lml_strnlen(ptr captures(address_is_null) %s, i64 %max_len) #2 {
 entry:
   %is_null = icmp eq ptr %s, null
   %bad_len = icmp sle i64 %max_len, 0
@@ -2819,6 +2819,7 @@ ret_null:
 
 attributes #0 = { nounwind "no-builtins" }
 attributes #1 = { nounwind memory(read) "no-builtins" }
+attributes #2 = { nounwind memory(argmem: read) "no-builtins" }
 
 ; Dense, sequentially populated buffers. The hint cannot change ownership.
 declare void @lml_advise_hugepage(ptr, i64)

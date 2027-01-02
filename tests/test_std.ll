@@ -1234,14 +1234,28 @@ entry:
   ret void
 }
 
+@unc_ext_root = private unnamed_addr constant [9 x i8] c"\5C\5C?\5CUNC\5C\00", align 1
+@unc_ext_srv = private unnamed_addr constant [15 x i8] c"\5C\5C?\5CUNC\5Cserver\00", align 1
+@unc_ext_file = private unnamed_addr constant [26 x i8] c"\5C\5C?\5CUNC\5Cserver\5Cshare\5Cfile\00", align 1
+@unc_ext_share = private unnamed_addr constant [21 x i8] c"\5C\5C?\5CUNC\5Cserver\5Cshare\00", align 1
+
 define internal void @test_path() nounwind {
 entry:
   %p = call ptr @lml_path_join_alloc(ptr @root, ptr @leaf)
   %d = call ptr @lml_path_dirname_alloc(ptr @joined)
   %absolute = call ptr @lml_path_join_alloc(ptr @leaf, ptr @joined)
+  %u0 = call ptr @lml_path_dirname_alloc(ptr @unc_ext_root)
+  %u1 = call ptr @lml_path_dirname_alloc(ptr @unc_ext_srv)
+  %u2 = call ptr @lml_path_dirname_alloc(ptr @unc_ext_file)
   %a = call i32 @lml_str_eq(ptr %p, ptr @joined)
   %b = call i32 @lml_str_eq(ptr %d, ptr @root)
   %c = call i32 @lml_str_eq(ptr %absolute, ptr @joined)
+  %ue0 = call i32 @lml_str_eq(ptr %u0, ptr @unc_ext_root)
+  %ue1 = call i32 @lml_str_eq(ptr %u1, ptr @unc_ext_srv)
+  %ue2 = call i32 @lml_str_eq(ptr %u2, ptr @unc_ext_share)
+  call void @lml_free(ptr %u2)
+  call void @lml_free(ptr %u1)
+  call void @lml_free(ptr %u0)
   call void @lml_free(ptr %absolute)
   call void @lml_free(ptr %d)
   call void @lml_free(ptr %p)
@@ -1250,7 +1264,13 @@ entry:
   %pass1 = and i1 %check0, %check1
   %check2 = icmp eq i32 %c, 1
   %pass2 = and i1 %pass1, %check2
-  %ok = zext i1 %pass2 to i32
+  %check3 = icmp eq i32 %ue0, 1
+  %check4 = icmp eq i32 %ue1, 1
+  %check5 = icmp eq i32 %ue2, 1
+  %u34 = and i1 %check3, %check4
+  %u35 = and i1 %u34, %check5
+  %pass_all = and i1 %pass2, %u35
+  %ok = zext i1 %pass_all to i32
   call void @lml_test_record(ptr @t_path, i32 %ok)
   ret void
 }

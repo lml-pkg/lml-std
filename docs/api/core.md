@@ -13,7 +13,7 @@ declare void @lml_advise_hugepage(ptr %p, i64 %bytes)
 
 Best-effort large-page hint for a live region. Does not transfer ownership or promise a page size.
 
-- [Implementation](../../core/core_linux.ll#L1272): linux-aarch64, linux-x86_64
+- [Implementation](../../core/core_linux.ll#L1295): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L154): macos-aarch64
 - [Implementation](../../core/core_win.ll#L208): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_core_math.ll#L331)
@@ -26,7 +26,7 @@ declare ptr @lml_alloc(i64 %bytes_in)
 
 Allocate a byte region or return null. Initialize before reading; release with `lml_free`.
 
-- [Implementation](../../core/core_linux.ll#L916): linux-aarch64, linux-x86_64
+- [Implementation](../../core/core_linux.ll#L946): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L53): macos-aarch64
 - [Implementation](../../core/core_win.ll#L24): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_core_math.ll#L329)
@@ -39,7 +39,7 @@ declare ptr @lml_alloc_zero(i64 %bytes_in)
 
 Allocate zeroed bytes or return null. Release successful results with `lml_free`.
 
-- [Implementation](../../core/core_linux.ll#L923): linux-aarch64, linux-x86_64
+- [Implementation](../../core/core_linux.ll#L953): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L62): macos-aarch64
 - [Implementation](../../core/core_win.ll#L34): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_command.ll#L130)
@@ -52,7 +52,7 @@ declare ptr @lml_alloc_zero_with_hugepage_hint(i64 %bytes)
 
 Allocate zeroed bytes or return null. Huge pages are advisory, not guaranteed. Free with `lml_free`.
 
-- [Implementation](../../core/core.ll#L2827): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../core/core.ll#L2828): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_math_compress.ll#L992)
 
 ## lml_arch_linux_triple
@@ -65,7 +65,7 @@ Borrow this backend’s static target triple. Do not free it or assume that it d
 
 - [Implementation](../../core/core_linux_arm64.ll#L33): linux-aarch64
 - [Implementation](../../core/core_linux_x64.ll#L33): linux-x86_64
-- [Direct test](../../tests/test_linux.ll#L229)
+- [Direct test](../../tests/test_linux.ll#L231)
 
 ## lml_arch_macos_triple
 
@@ -103,7 +103,7 @@ Borrow this backend’s static target triple. Do not free it or assume that it d
 
 - [Implementation](../../core/core_win_arm64.ll#L36): windows-aarch64
 - [Implementation](../../core/core_win_x64.ll#L36): windows-x86_64
-- [Direct test](../../tests/test_win.ll#L176)
+- [Direct test](../../tests/test_win.ll#L198)
 
 ## lml_arena_alloc
 
@@ -224,7 +224,7 @@ declare i32 @lml_buf64_push_u8(ptr captures(none) %buf, i8 %b)
 Append a single byte and maintain a trailing NUL. Check for 1 before using the new data; growth may invalidate pointers.
 
 - [Implementation](../../core/core.ll#L819): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1709)
+- [Direct test](../../tests/test_std.ll#L1729)
 
 ## lml_buf64_reserve_additional
 
@@ -235,7 +235,7 @@ declare i32 @lml_buf64_reserve_additional(ptr captures(none) %buf, i64 %addition
 Reserve length + additional + one NUL with checked i64 arithmetic. Returns 1 without extending length, 0 on failure. Reload data after growth.
 
 - [Implementation](../../core/core.ll#L762): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1715)
+- [Direct test](../../tests/test_std.ll#L1735)
 
 ## lml_buf_as_cstr
 
@@ -246,7 +246,7 @@ declare ptr @lml_buf_as_cstr(ptr captures(none) %buf)
 Borrow the NUL-terminated data of an initialized ByteBuf until mutation. Empty buffers return a static empty string.
 
 - [Implementation](../../core/strings.ll#L50): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L125)
+- [Direct test](../../tests/test_collections.ll#L131)
 
 ## lml_buf_clear
 
@@ -257,7 +257,7 @@ declare void @lml_buf_clear(ptr captures(none) %buf)
 Set length to zero, preserving capacity and a terminator when allocated.
 
 - [Implementation](../../core/core.ll#L481): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L223)
+- [Direct test](../../tests/test_collections.ll#L238)
 
 ## lml_buf_drain_prefix
 
@@ -279,7 +279,7 @@ declare i1 @lml_buf_eq_cstr(ptr captures(none) %buf, ptr captures(address_is_nul
 Compare the full buffer length and contents with a NUL-terminated string, including any embedded zero bytes in the buffer.
 
 - [Implementation](../../core/slice.ll#L295): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L232)
+- [Direct test](../../tests/test_collections.ll#L247)
 
 ## lml_buf_find_nl
 
@@ -301,7 +301,7 @@ declare void @lml_buf_free(ptr captures(none) %buf)
 Release ByteBuf storage, not the caller-owned descriptor. Existing data pointers become invalid.
 
 - [Implementation](../../core/core.ll#L506): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L243)
+- [Direct test](../../tests/test_collections.ll#L259)
 
 ## lml_buf_init
 
@@ -334,7 +334,7 @@ declare i32 @lml_buf_push_cstr(ptr captures(none) %buf, ptr captures(address) %s
 Append a string without its NUL and maintain a trailing NUL. Check for 1 before using the new data; growth may invalidate pointers.
 
 - [Implementation](../../core/core.ll#L665): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L124)
+- [Direct test](../../tests/test_collections.ll#L130)
 
 ## lml_buf_push_u32_dec
 
@@ -345,7 +345,7 @@ declare i32 @lml_buf_push_u32_dec(ptr captures(none) %buf, i32 %v)
 Append unsigned decimal digits and maintain a trailing NUL. Check for 1 before using the new data; growth may invalidate pointers.
 
 - [Implementation](../../core/core.ll#L678): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_netmath_regress.ll#L1491)
+- [Direct test](../../tests/test_netmath_regress.ll#L1496)
 
 ## lml_buf_push_u64_hex16
 
@@ -367,7 +367,7 @@ declare i32 @lml_buf_push_u8(ptr captures(none) %buf, i8 %b)
 Append a single byte and maintain a trailing NUL. Check for 1 before using the new data; growth may invalidate pointers.
 
 - [Implementation](../../core/core.ll#L570): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L224)
+- [Direct test](../../tests/test_collections.ll#L239)
 
 ## lml_buf_reserve_additional
 
@@ -378,7 +378,7 @@ declare i32 @lml_buf_reserve_additional(ptr captures(none) %buf, i32 %additional
 Reserve length + additional + one NUL, at most 128 MiB. Returns 1 without extending length or 0 on failure. Reload data after growth.
 
 - [Implementation](../../core/core.ll#L516): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1714)
+- [Direct test](../../tests/test_std.ll#L1734)
 
 ## lml_buf_take_cstr
 
@@ -389,7 +389,7 @@ declare ptr @lml_buf_take_cstr(ptr captures(none) %buf)
 Transfer a terminated ByteBuf allocation to the caller and reset the buffer. Free with lml_free. An unallocated empty buffer can return null on allocation failure.
 
 - [Implementation](../../core/strings.ll#L61): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L129)
+- [Direct test](../../tests/test_collections.ll#L135)
 
 ## lml_ceil_f32_to_i32_saturating
 
@@ -415,7 +415,7 @@ Issue a spin-loop hint. Not a memory barrier, mutex or scheduling guarantee.
 - [Implementation](../../core/core_macos_arm64.ll#L24): macos-aarch64
 - [Implementation](../../core/core_win_arm64.ll#L42): windows-aarch64
 - [Implementation](../../core/core_win_x64.ll#L42): windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L245)
+- [Direct test](../../tests/test_linux.ll#L247)
 
 ## lml_dclamp
 
@@ -458,10 +458,10 @@ declare void @lml_exit(i32 %code)
 
 Terminate the process with the supplied status. No caller cleanup runs afterwards.
 
-- [Implementation](../../core/core_linux.ll#L1261): linux-aarch64, linux-x86_64
+- [Implementation](../../core/core_linux.ll#L1284): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L146): macos-aarch64
 - [Implementation](../../core/core_win.ll#L174): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L213)
+- [Direct test](../../tests/test_linux.ll#L215)
 
 ## lml_fclamp
 
@@ -516,7 +516,7 @@ declare void @lml_fmt_f32(ptr captures(none) %buf, float %v, i32 %prec)
 Append decimal FP32 using 0–12 fractional digits, ties away from zero. Allocation failure leaves the buffer unchanged.
 
 - [Implementation](../../core/fmt.ll#L1082): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1536)
+- [Direct test](../../tests/test_std.ll#L1556)
 
 ## lml_fmt_f32_fixed
 
@@ -592,10 +592,10 @@ declare void @lml_free(ptr %p)
 
 Release storage from the core allocator only, once. All derived pointers become invalid.
 
-- [Implementation](../../core/core_linux.ll#L930): linux-aarch64, linux-x86_64
+- [Implementation](../../core/core_linux.ll#L960): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L86): macos-aarch64
 - [Implementation](../../core/core_win.ll#L61): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L122)
+- [Direct test](../../tests/test_collections.ll#L128)
 
 ## lml_hash_f32
 
@@ -650,7 +650,7 @@ declare void @lml_linux_save_startup(i64 %argc, ptr %argv, ptr %envp)
 Record startup arguments and environment before use. Keep the original storage alive for the process; do not race readers.
 
 - [Implementation](../../core/core_linux.ll#L23): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux.ll#L211)
+- [Direct test](../../tests/test_linux.ll#L213)
 
 ## lml_linux_syscall1_by_id
 
@@ -662,7 +662,7 @@ Dispatch an LML table ID (not a raw syscall number) with 1 machine arguments. Re
 
 - [Implementation](../../core/core_linux_arm64.ll#L52): linux-aarch64
 - [Implementation](../../core/core_linux_x64.ll#L52): linux-x86_64
-- [Direct test](../../tests/test_thread_x64.ll#L318)
+- [Direct test](../../tests/test_thread_x64.ll#L310)
 
 ## lml_linux_syscall2_by_id
 
@@ -674,7 +674,7 @@ Dispatch an LML table ID (not a raw syscall number) with 2 machine arguments. Re
 
 - [Implementation](../../core/core_linux_arm64.ll#L67): linux-aarch64
 - [Implementation](../../core/core_linux_x64.ll#L67): linux-x86_64
-- [Direct test](../../tests/test_linux.ll#L318)
+- [Direct test](../../tests/test_linux.ll#L320)
 
 ## lml_linux_syscall3_by_id
 
@@ -686,7 +686,7 @@ Dispatch an LML table ID (not a raw syscall number) with 3 machine arguments. Re
 
 - [Implementation](../../core/core_linux_arm64.ll#L82): linux-aarch64
 - [Implementation](../../core/core_linux_x64.ll#L82): linux-x86_64
-- [Direct test](../../tests/test_linux.ll#L47)
+- [Direct test](../../tests/test_linux.ll#L48)
 
 ## lml_linux_syscall4_by_id
 
@@ -698,7 +698,7 @@ Dispatch an LML table ID (not a raw syscall number) with 4 machine arguments. Re
 
 - [Implementation](../../core/core_linux_arm64.ll#L97): linux-aarch64
 - [Implementation](../../core/core_linux_x64.ll#L97): linux-x86_64
-- [Direct test](../../tests/test_thread_x64.ll#L302)
+- [Direct test](../../tests/test_thread_x64.ll#L294)
 
 ## lml_linux_syscall5_by_id
 
@@ -710,7 +710,7 @@ Dispatch an LML table ID (not a raw syscall number) with 5 machine arguments. Re
 
 - [Implementation](../../core/core_linux_arm64.ll#L112): linux-aarch64
 - [Implementation](../../core/core_linux_x64.ll#L112): linux-x86_64
-- [Direct test](../../tests/test_thread_x64.ll#L254)
+- [Direct test](../../tests/test_thread_x64.ll#L246)
 
 ## lml_linux_syscall6_by_id
 
@@ -722,7 +722,7 @@ Dispatch an LML table ID (not a raw syscall number) with 6 machine arguments. Re
 
 - [Implementation](../../core/core_linux_arm64.ll#L136): linux-aarch64
 - [Implementation](../../core/core_linux_x64.ll#L136): linux-x86_64
-- [Direct test](../../tests/test_linux.ll#L164)
+- [Direct test](../../tests/test_linux.ll#L165)
 
 ## lml_macos_fstat
 
@@ -812,7 +812,7 @@ Return the saved process argument count. Initialize startup state first.
 - [Implementation](../../core/core_linux.ll#L33): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L28): macos-aarch64
 - [Implementation](../../core/core_win.ll#L193): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L232)
+- [Direct test](../../tests/test_linux.ll#L234)
 
 ## lml_os_argv
 
@@ -825,7 +825,7 @@ Borrow the saved process argument vector, valid for the startup storage lifetime
 - [Implementation](../../core/core_linux.ll#L40): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L35): macos-aarch64
 - [Implementation](../../core/core_win.ll#L200): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L233)
+- [Direct test](../../tests/test_linux.ll#L235)
 
 ## lml_os_envp
 
@@ -837,7 +837,7 @@ Borrow the startup environment vector. Do not free entries or assume later envir
 
 - [Implementation](../../core/core_linux.ll#L47): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L42): macos-aarch64
-- [Direct test](../../tests/test_linux.ll#L234)
+- [Direct test](../../tests/test_linux.ll#L236)
 
 ## lml_os_pid
 
@@ -851,7 +851,7 @@ Return the current process ID. Operating systems can reuse IDs after a process e
 - [Implementation](../../core/core_linux_x64.ll#L160): linux-x86_64
 - [Implementation](../../core/core_macos.ll#L162): macos-aarch64
 - [Implementation](../../core/core_win.ll#L340): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_file_ops.ll#L226)
+- [Direct test](../../tests/test_file_ops.ll#L232)
 
 ## lml_pack_win32_point
 
@@ -873,7 +873,7 @@ declare i32 @lml_parse_f32(ptr %s, ptr captures(address_is_null) %out_end, ptr c
 Parse a float prefix from NUL-terminated bytes. Check success and the end pointer to require full consumption.
 
 - [Implementation](../../core/fmt.ll#L747): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1528)
+- [Direct test](../../tests/test_std.ll#L1548)
 
 ## lml_parse_f64
 
@@ -938,10 +938,10 @@ declare ptr @lml_realloc(ptr %old, i64 %bytes_in)
 
 Resize a core allocation. On successful growth use the new pointer; retain the old one until success for nonzero sizes.
 
-- [Implementation](../../core/core_linux.ll#L1133): linux-aarch64, linux-x86_64
+- [Implementation](../../core/core_linux.ll#L1156): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L71): macos-aarch64
 - [Implementation](../../core/core_win.ll#L44): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L173)
+- [Direct test](../../tests/test_linux.ll#L174)
 
 ## lml_rng_advance
 
@@ -1094,7 +1094,7 @@ declare void @lml_stderr_write(ptr %buf, i32 %len)
 
 Write the specified number of bytes to standard error without a trailing newline or NUL. No status returned.
 
-- [Implementation](../../core/core_linux.ll#L1254): linux-aarch64, linux-x86_64
+- [Implementation](../../core/core_linux.ll#L1277): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L139): macos-aarch64
 - [Implementation](../../core/core_win.ll#L167): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_core_math.ll#L337)
@@ -1107,7 +1107,7 @@ declare void @lml_stdout_write(ptr %buf, i32 %len)
 
 Write the specified number of bytes to standard output without a trailing newline or NUL. No status returned.
 
-- [Implementation](../../core/core_linux.ll#L1247): linux-aarch64, linux-x86_64
+- [Implementation](../../core/core_linux.ll#L1270): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L132): macos-aarch64
 - [Implementation](../../core/core_win.ll#L160): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_core_math.ll#L336)
@@ -1143,7 +1143,7 @@ declare i32 @lml_str_cmp_ascii_icase(ptr captures(none) %a, ptr captures(none) %
 Compare terminated bytes lexicographically after ASCII-only case folding. Zero denotes equality.
 
 - [Implementation](../../core/core.ll#L1268): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1764)
+- [Direct test](../../tests/test_std.ll#L1784)
 
 ## lml_str_copy
 
@@ -1165,7 +1165,7 @@ declare ptr @lml_str_dup_or_empty(ptr %s)
 Duplicate a nullable string, treating null as empty. Free with lml_free; null result means allocation failure.
 
 - [Implementation](../../core/strings.ll#L79): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L120)
+- [Direct test](../../tests/test_collections.ll#L126)
 
 ## lml_str_dup_slice
 
@@ -1176,7 +1176,7 @@ declare ptr @lml_str_dup_slice(ptr %s, i32 %len)
 Copy len bytes plus NUL. Null is valid only at length zero. Free with lml_free; null means invalid length or allocation failure.
 
 - [Implementation](../../core/strings.ll#L22): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L114)
+- [Direct test](../../tests/test_collections.ll#L120)
 
 ## lml_str_ends_with
 
@@ -1198,7 +1198,7 @@ declare i32 @lml_str_eq(ptr captures(address_is_null) %a, ptr captures(address_i
 Return 1 for byte-equal terminated strings and 0 otherwise. No Unicode normalization.
 
 - [Implementation](../../core/core.ll#L1180): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L130)
+- [Direct test](../../tests/test_collections.ll#L136)
 
 ## lml_str_eq_ascii_icase
 
@@ -1220,7 +1220,7 @@ declare i32 @lml_str_eq_or_empty(ptr captures(address_is_null) %a, ptr captures(
 Return 1 for equal C strings treating null as empty; otherwise 0.
 
 - [Implementation](../../core/strings.ll#L116): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L118)
+- [Direct test](../../tests/test_collections.ll#L124)
 
 ## lml_str_find
 
@@ -1231,7 +1231,7 @@ declare i32 @lml_str_find(ptr captures(address_is_null) %hay, ptr captures(addre
 Locate the first exact byte substring. Return a byte offset or -1 when absent.
 
 - [Implementation](../../core/core.ll#L1530): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L230)
+- [Direct test](../../tests/test_linux.ll#L232)
 
 ## lml_str_free_slot
 
@@ -1242,7 +1242,7 @@ declare void @lml_str_free_slot(ptr captures(none) %slot)
 Free an owned nullable string and reset its slot to null.
 
 - [Implementation](../../core/strings.ll#L102): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L123)
+- [Direct test](../../tests/test_collections.ll#L129)
 
 ## lml_str_is_empty
 
@@ -1253,7 +1253,7 @@ declare i32 @lml_str_is_empty(ptr captures(address_is_null) %s)
 Return 1 for null or an empty C string, otherwise 0.
 
 - [Implementation](../../core/strings.ll#L127): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L121)
+- [Direct test](../../tests/test_collections.ll#L127)
 
 ## lml_str_len
 
@@ -1275,7 +1275,7 @@ declare ptr @lml_str_or_empty(ptr %s)
 Borrow the input C string, substituting a static empty string for null.
 
 - [Implementation](../../core/strings.ll#L14): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L119)
+- [Direct test](../../tests/test_collections.ll#L125)
 
 ## lml_str_set
 
@@ -1286,7 +1286,7 @@ declare i32 @lml_str_set(ptr captures(none) %slot, ptr %val)
 Replace an owned nullable string slot with a copy (null means empty); return 1 or leave the slot unchanged and return 0 on allocation failure.
 
 - [Implementation](../../core/strings.ll#L87): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L116)
+- [Direct test](../../tests/test_collections.ll#L122)
 
 ## lml_str_starts_with
 
@@ -1342,7 +1342,7 @@ Return the current Linux target's O_DIRECTORY bit; this flag differs by architec
 
 - [Implementation](../../core/core_linux_arm64.ll#L39): linux-aarch64
 - [Implementation](../../core/core_linux_x64.ll#L39): linux-x86_64
-- [Direct test](../../tests/test_linux.ll#L241)
+- [Direct test](../../tests/test_linux.ll#L243)
 
 ## lml_utf16_to_utf8_alloc
 
@@ -1364,7 +1364,7 @@ declare i32 @lml_utf16_to_utf8_buf(ptr captures(address_is_null) %wstr, i32 %wle
 Transcode a slice or NUL-terminated input (negative length). Pass null output and zero capacity to query UTF-8 bytes excluding the terminator. Reserve one extra unit when writing. Returns -1 on length overflow.
 
 - [Implementation](../../core/core.ll#L2771): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1570)
+- [Direct test](../../tests/test_std.ll#L1590)
 
 ## lml_utf8_char_count
 
@@ -1375,7 +1375,7 @@ declare i32 @lml_utf8_char_count(ptr captures(address_is_null) %s)
 Count non-continuation bytes in a NUL-terminated UTF-8 string (null gives zero); does not validate.
 
 - [Implementation](../../core/strings.ll#L141): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_collections.ll#L126)
+- [Direct test](../../tests/test_collections.ll#L132)
 
 ## lml_utf8_next
 
@@ -1408,7 +1408,7 @@ declare ptr @lml_utf8_to_utf16_alloc(ptr captures(address_is_null) %utf8, i32 %u
 Transcode into a new terminated allocation. Length counts UTF-16 units; on success free with `lml_free`. Null means failure.
 
 - [Implementation](../../core/core.ll#L2603): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L226)
+- [Direct test](../../tests/test_win.ll#L119)
 
 ## lml_utf8_to_utf16_buf
 
@@ -1419,7 +1419,7 @@ declare i32 @lml_utf8_to_utf16_buf(ptr captures(address_is_null) %utf8, i32 %utf
 Transcode a slice or NUL-terminated input (negative length). Pass null output and zero capacity to query UTF-16 units excluding the terminator. Reserve one extra unit when writing. Returns -1 on length overflow.
 
 - [Implementation](../../core/core.ll#L2596): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1571)
+- [Direct test](../../tests/test_std.ll#L1591)
 
 ## lml_utf8_trim_slice
 
@@ -1463,7 +1463,7 @@ declare void @lml_win_save_startup(i32 %argc, ptr %argv)
 Record startup arguments before use. Keep the original storage alive for the process; do not race readers.
 
 - [Implementation](../../core/core_win.ll#L185): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L163)
+- [Direct test](../../tests/test_win.ll#L185)
 
 ## lml_wstr_append
 
@@ -1507,7 +1507,7 @@ declare i32 @lml_wstr_copy(ptr captures(none) %dst, i32 %cap, ptr captures(addre
 Copy a terminated string into caller-owned storage. Capacity counts UTF-16 units including room for the NUL. Allow for truncation.
 
 - [Implementation](../../core/core.ll#L2125): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1609)
+- [Direct test](../../tests/test_std.ll#L1629)
 
 ## lml_wstr_eq
 
@@ -1529,7 +1529,7 @@ declare i32 @lml_wstr_eq_bmp_icase(ptr captures(address_is_null) %a, ptr capture
 Return 1 on case-insensitive UTF-16 equality, folding one BMP unit at a time without expanding characters.
 
 - [Implementation](../../core/core.ll#L2049): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1618)
+- [Direct test](../../tests/test_std.ll#L1638)
 
 ## lml_wstr_find_bmp_icase
 
@@ -1540,7 +1540,7 @@ declare i32 @lml_wstr_find_bmp_icase(ptr captures(address_is_null) %haystack, pt
 Find a substring with per-unit BMP folding; return its UTF-16 offset or -1, not a byte index.
 
 - [Implementation](../../core/core.ll#L2358): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1619)
+- [Direct test](../../tests/test_std.ll#L1639)
 
 ## lml_wstr_format_u32_dec
 
@@ -1584,7 +1584,7 @@ declare i32 @lml_wstr_lower_bmp_into(ptr captures(address_is_null) %src, i32 %le
 Lowercase UTF-16 units into bounded storage. Use the returned length; no trailing NUL is appended.
 
 - [Implementation](../../core/core.ll#L2008): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1620)
+- [Direct test](../../tests/test_std.ll#L1640)
 
 ## lml_wstr_trim_inplace
 

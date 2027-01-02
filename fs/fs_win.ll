@@ -25,6 +25,7 @@ declare i32 @lml_utf16_to_utf8_buf(ptr, i32, ptr, i32)
 
 ; Win32 kernel32.lib imports
 declare dllimport i32 @GetLastError()
+declare dllimport void @SetLastError(i32)
 declare dllimport i32 @GetFileAttributesW(ptr)
 declare dllimport i32 @CreateDirectoryW(ptr, ptr)
 declare dllimport i32 @DeleteFileW(ptr)
@@ -363,7 +364,7 @@ entry:
   ret i32 %r
 }
 
-declare hidden i64 @lml_fs_path_root(ptr captures(none), i64) nounwind memory(read)
+declare hidden i64 @lml_fs_path_root(ptr captures(none), i64) nounwind memory(argmem: read)
 
 ; API: Create missing parent directories and the leaf. Returns 1 on success; mode interpretation depends on the OS.
 define dso_local i32 @lml_fs_mkdir_p(ptr %dir_u8, i32 %mode) nounwind {
@@ -1401,6 +1402,7 @@ missing:
   ret i32 0
 query:
   %h = phi ptr [ %handle, %borrow ], [ %owned, %open ]
+  call void @SetLastError(i32 0)
   %type = call i32 @GetFileType(ptr %h)
   %disk = icmp eq i32 %type, 1
   br i1 %disk, label %stat, label %other

@@ -180,6 +180,9 @@ unlock:
 ; API: Wake up to count waiters on an aligned futex word. Publish the condition separately with atomic ordering.
 define dso_local void @lml_futex_wake(ptr %addr, i32 %count) nounwind {
 entry:
+  %nonpos = icmp sle i32 %count, 0
+  br i1 %nonpos, label %done, label %lookup
+lookup:
   %b = call ptr @mac_futex_bucket(ptr %addr)
   %mx = getelementptr %struct.MacFutexBucket, ptr %b, i64 0, i32 0
   %cv = getelementptr %struct.MacFutexBucket, ptr %b, i64 0, i32 1

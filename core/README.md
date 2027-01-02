@@ -11,6 +11,7 @@ Cross-platform runtime primitives, memory allocators, growable byte buffer, math
 
 - **Windows** (`core_win.ll`, `core_win_x64.ll` / `core_win_arm64.ll`): `ProcessHeap` allocators, `WriteFile` stdout/stderr, `ExitProcess`, `_fltused`, `__chkstk`. Links `kernel32.lib`.
 - **Linux** (`core_linux.ll`, `core_linux_x64.ll` / `core_linux_arm64.ll`): zero-TLS mimalloc-inspired sharded 64 KiB page allocator (28 geometric 32B-aligned small bins up to 8 KiB, 32 stack-hashed futex shards, lock-free `xthread_free` remote frees with O(1) reclamation, eager `MADV_DONTNEED` purging, 4 per-bucket 16–128 KiB medium caches, direct `mmap`/`mremap` large path), direct `syscall`/`svc #0` wrappers (`@lml_linux_syscall{1..6}_by_id`), startup `argc`/`argv`/`envp`.
+  - Intentional allocator tradeoffs: empty non-sole 64 KiB pages are eagerly purged with `MADV_DONTNEED` (retaining 1 warm empty page per active `(shard, bin)` to minimize steady-state RSS on bursty workloads at the cost of minor page faults when re-expanding); the global purged VA cache is capped at 64 slots (4 MiB VA, with excess pages returned via `munmap` to bound VMA count); the 4 medium buckets (16/32/64/128 KiB) cache at most 16/16/16/8 blocks (~2.75 MiB worst-case RSS) to avoid repeated `mmap`/`munmap` churn on transient medium buffers.
 - **macOS** (`core_macos.ll`, `core_macos_arm64.ll`): `libSystem.B.dylib` `calloc`/`realloc`/`free`, `EINTR`-safe `write`, `_exit`, `@lml_macos_stat`, startup `argc`/`argv`/`envp`.
 
 ## Key Types & APIs

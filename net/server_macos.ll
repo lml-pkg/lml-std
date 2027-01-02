@@ -287,14 +287,14 @@ ret_err:
 define dso_local i32 @lml_tcp_send_timeout(i64 %fd, ptr %buf, i32 %len, i32 %timeout_ms) nounwind {
 entry:
   %pfd = alloca %struct.PollFd, align 4
-  %is_zero = icmp eq i32 %len, 0
-  br i1 %is_zero, label %ret1, label %chk_args
-
-chk_args:
   %bad_fd = icmp ugt i64 %fd, 2147483647
   %bad_len = icmp slt i32 %len, 0
   %bad = or i1 %bad_fd, %bad_len
-  br i1 %bad, label %ret0, label %prep
+  br i1 %bad, label %ret0, label %chk_zero
+
+chk_zero:
+  %is_zero = icmp eq i32 %len, 0
+  br i1 %is_zero, label %ret1, label %prep
 
 prep:
   %fd32 = trunc i64 %fd to i32

@@ -155,6 +155,8 @@ entry:
   call void @lml_fs_reader_init(ptr %reader, i64 %fd)
   %a = call i32 @lml_fs_read_until(ptr %reader, i8 50, i32 3, ptr %buf)
   %x = call i1 @lml_buf_eq_cstr(ptr %buf, ptr @first)
+  %null_r = call i32 @lml_fs_read_until(ptr null, i8 10, i32 4, ptr %buf)
+  %null_b = call i32 @lml_fs_read_until(ptr %reader, i8 10, i32 4, ptr null)
   %b = call i32 @lml_fs_read_until(ptr %reader, i8 10, i32 2, ptr %buf)
   %y = call i1 @lml_buf_eq_cstr(ptr %buf, ptr @second)
   %c = call i32 @lml_fs_read_until(ptr %reader, i8 10, i32 7, ptr %buf)
@@ -162,12 +164,16 @@ entry:
   %d = call i32 @lml_fs_read_until(ptr %reader, i8 10, i32 7, ptr %buf)
   %close = call i32 @lml_fs_close(i64 %fd)
   %delim = icmp eq i32 %a, 1
+  %nr_ok = icmp eq i32 %null_r, -22
+  %nb_ok = icmp eq i32 %null_b, -22
+  %null_ok = and i1 %nr_ok, %nb_ok
   %limit = icmp eq i32 %b, -75
   %partial = icmp eq i32 %c, 2
   %errors = or i32 %d, %close
   %end = icmp eq i32 %errors, 0
   %one = and i1 %delim, %x
-  %two = and i1 %limit, %y
+  %two0 = and i1 %limit, %y
+  %two = and i1 %two0, %null_ok
   %three = and i1 %partial, %z
   %front = and i1 %one, %two
   %tail = and i1 %three, %end

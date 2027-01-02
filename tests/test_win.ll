@@ -58,6 +58,27 @@ declare ptr @lml_os_argv()
 declare i64 @lml_tcp_connect_ipv4(i32, i32, i32)
 declare i32 @lml_tcp_send_all(i64, ptr, i64)
 
+declare void @lml_path_normalize_separators_inplace(ptr)
+
+@t_win_unc_norm = private unnamed_addr constant [25 x i8] c"win/unc_extended_norm\00\00\00\00", align 1
+@s_win_unc_root = private unnamed_addr constant [9 x i8] c"\5C\5C?\5CUNC\5C\00", align 1
+@s_win_unc_srv = private unnamed_addr constant [15 x i8] c"\5C\5C?\5CUNC\5Cserver\00", align 1
+
+define internal void @win_unc_normalize() nounwind {
+entry:
+  %p1 = alloca [16 x i8], align 1
+  %p2 = alloca [16 x i8], align 1
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %p1, ptr align 1 @s_win_unc_root, i64 9, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %p2, ptr align 1 @s_win_unc_srv, i64 15, i1 false)
+  call void @lml_path_normalize_separators_inplace(ptr %p1)
+  call void @lml_path_normalize_separators_inplace(ptr %p2)
+  %eq1 = call i32 @lml_str_eq(ptr %p1, ptr @s_win_unc_root)
+  %eq2 = call i32 @lml_str_eq(ptr %p2, ptr @s_win_unc_srv)
+  %both = and i32 %eq1, %eq2
+  call void @lml_test_record(ptr @t_win_unc_norm, i32 %both)
+  ret void
+}
+
 define dso_local void @test_std_platform_extra() nounwind {
 entry:
   call void @win_contract()
@@ -65,6 +86,7 @@ entry:
   call void @win_user_dirs()
   call void @win_path_limit()
   call void @win_path_capacity()
+  call void @win_unc_normalize()
   call void @win_socket_contract()
   call void @win_affinity_contract()
   call void @test_thread_common()
