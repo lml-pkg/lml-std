@@ -13,7 +13,7 @@ declare i32 @lml_ipv4_parse_endpoint(ptr captures(address_is_null) %hp, ptr capt
 
 Parse dotted decimal or ASCII case-insensitive localhost plus port. On 1 write network-order address and host-order port. On 0 leave both untouched.
 
-- [Implementation](../../net/ipv4.ll#L111): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../net/ipv4.ll#L116): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_math_compress.ll#L1002)
 
 ## lml_ipv4_parse_host
@@ -24,8 +24,8 @@ declare i32 @lml_ipv4_parse_host(ptr captures(address_is_null) %host, ptr captur
 
 Parse ASCII case-insensitive localhost or dotted IPv4 without a port. On 1 write the network-order address. On 0 leave the output untouched.
 
-- [Implementation](../../net/ipv4.ll#L123): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L77)
+- [Implementation](../../net/ipv4.ll#L128): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_streams.ll#L106)
 
 ## lml_tcp_accept_nonblock
 
@@ -38,7 +38,7 @@ Accept one peer. Return an owned descriptor, -1 if not ready or -2 on failure.
 - [Implementation](../../net/server_linux.ll#L101): linux-aarch64, linux-x86_64
 - [Implementation](../../net/server_macos.ll#L103): macos-aarch64
 - [Implementation](../../net/server_win.ll#L112): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L363)
+- [Direct test](../../tests/test_linux.ll#L365)
 
 ## lml_tcp_close
 
@@ -51,7 +51,7 @@ Release the socket once; return 0 or negative errno. Do not retry with a possibl
 - [Implementation](../../net/tcp_linux.ll#L36): linux-aarch64, linux-x86_64
 - [Implementation](../../net/tcp_macos.ll#L35): macos-aarch64
 - [Implementation](../../net/tcp_win.ll#L73): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L361)
+- [Direct test](../../tests/test_linux.ll#L363)
 
 ## lml_tcp_connect_host
 
@@ -64,7 +64,7 @@ Connect to localhost or dotted IPv4. The timeout hint is in milliseconds. Return
 - [Implementation](../../net/server_linux.ll#L135): linux-aarch64, linux-x86_64
 - [Implementation](../../net/server_macos.ll#L147): macos-aarch64
 - [Implementation](../../net/server_win.ll#L157): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L320)
+- [Direct test](../../tests/test_streams.ll#L345)
 
 ## lml_tcp_connect_ipv4
 
@@ -103,7 +103,7 @@ Read up to cap bytes. Zero timeout polls. Return count, 0 on EOF, -1 on timeout 
 - [Implementation](../../net/server_linux.ll#L174): linux-aarch64, linux-x86_64
 - [Implementation](../../net/server_macos.ll#L186): macos-aarch64
 - [Implementation](../../net/server_win.ll#L181): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L364)
+- [Direct test](../../tests/test_linux.ll#L366)
 
 ## lml_tcp_send_all
 
@@ -116,7 +116,7 @@ Return 1 after sending all bytes, 0 on failure even after partial progress. Sock
 - [Implementation](../../net/tcp_linux.ll#L155): linux-aarch64, linux-x86_64
 - [Implementation](../../net/tcp_macos.ll#L167): macos-aarch64
 - [Implementation](../../net/tcp_win.ll#L189): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L362)
+- [Direct test](../../tests/test_linux.ll#L364)
 
 ## lml_tcp_send_timeout
 
@@ -126,7 +126,7 @@ declare i32 @lml_tcp_send_timeout(i64 %fd, ptr %buf, i32 %len, i32 %timeout_ms)
 
 Send all bytes with a millisecond timeout (default 50). Return 1 on success; failure can follow a partial write.
 
-- [Implementation](../../net/server_linux.ll#L271): linux-aarch64, linux-x86_64
-- [Implementation](../../net/server_macos.ll#L287): macos-aarch64
-- [Implementation](../../net/server_win.ll#L256): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L365)
+- [Implementation](../../net/server_linux.ll#L273): linux-aarch64, linux-x86_64
+- [Implementation](../../net/server_macos.ll#L289): macos-aarch64
+- [Implementation](../../net/server_win.ll#L258): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_linux.ll#L368)

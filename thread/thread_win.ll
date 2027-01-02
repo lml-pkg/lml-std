@@ -152,8 +152,8 @@ entry:
 define internal ptr @win_futex_bucket(ptr %addr) nounwind memory(none) {
 entry:
   %ai = ptrtoaddr ptr %addr to i64
-  %sh = lshr i64 %ai, 2
-  %idx = and i64 %sh, 63
+  %mix = mul i64 %ai, -7046029254386353131 ; 0x9E3779B97F4A7C15
+  %idx = lshr i64 %mix, 58
   %b = getelementptr [64 x %struct.WinFutexBucket], ptr @g_win_futex, i64 0, i64 %idx
   ret ptr %b
 }

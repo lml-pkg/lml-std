@@ -15,7 +15,7 @@ Append a Linux worker pipe to a ByteBuf through EOF. Return 1 on success or 0 on
 
 - [Implementation](../../process/workers_linux.ll#L37): linux-aarch64, linux-x86_64
 - [Implementation](../../process/workers_fallback.ll#L10): macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L207)
+- [Direct test](../../tests/test_streams.ll#L231)
 
 ## lml_process_fd_write_all
 
@@ -39,7 +39,7 @@ Fork at least two Linux workers from a single-threaded parent, drain and reap. S
 
 - [Implementation](../../process/workers_linux.ll#L93): linux-aarch64, linux-x86_64
 - [Implementation](../../process/workers_fallback.ll#L16): macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L204)
+- [Direct test](../../tests/test_streams.ll#L228)
 
 ## lml_process_run
 

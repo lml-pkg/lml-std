@@ -29,7 +29,7 @@ Wake up to count waiters on an aligned futex word. Publish the condition separat
 - [Implementation](../../thread/thread_linux.ll#L149): linux-aarch64, linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L181): macos-aarch64
 - [Implementation](../../thread/thread_win.ll#L208): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_thread_common.ll#L43)
+- [Direct test](../../tests/test_linux.ll#L373)
 
 ## lml_parallel_cleanup
 
@@ -121,7 +121,7 @@ declare void @lml_thread_join(ptr %handle)
 
 Wait for a spawned thread and reclaim its stack. Join once, never from the target thread itself.
 
-- [Implementation](../../thread/thread_linux.ll#L223): linux-aarch64, linux-x86_64
+- [Implementation](../../thread/thread_linux.ll#L228): linux-aarch64, linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L278): macos-aarch64
 - [Implementation](../../thread/thread_win.ll#L308): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_thread_common.ll#L376)
@@ -134,7 +134,7 @@ declare i32 @lml_thread_spawn(ptr %out_thread, ptr %fn_ptr, ptr %arg_ptr, i64 %s
 
 Start a callback on a separate stack. Keep the output handle and argument alive through join; stack size is bytes.
 
-- [Implementation](../../thread/thread_linux.ll#L163): linux-aarch64, linux-x86_64
+- [Implementation](../../thread/thread_linux.ll#L168): linux-aarch64, linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L214): macos-aarch64
 - [Implementation](../../thread/thread_win.ll#L259): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_thread_common.ll#L356)
@@ -163,7 +163,7 @@ Read the monotonic clock in nanoseconds, not a calendar or Unix timestamp.
 - [Implementation](../../thread/thread_linux.ll#L19): linux-aarch64, linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L36): macos-aarch64
 - [Implementation](../../thread/thread_win.ll#L51): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L263)
+- [Direct test](../../tests/test_streams.ll#L288)
 
 ## lml_time_monotonic_sec
 
@@ -189,7 +189,7 @@ Request a relative delay in nanoseconds. Scheduling can extend the elapsed time.
 - [Implementation](../../thread/thread_linux.ll#L46): linux-aarch64, linux-x86_64
 - [Implementation](../../thread/thread_macos.ll#L62): macos-aarch64
 - [Implementation](../../thread/thread_win.ll#L77): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L278)
+- [Direct test](../../tests/test_streams.ll#L303)
 
 ## lml_x64_gettid
 

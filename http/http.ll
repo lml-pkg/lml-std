@@ -108,6 +108,7 @@ entry:
 ; Open a session with one reference. Save errors before any cleanup.
 define internal ptr @win_new_session(ptr %user_agent_w, ptr captures(address_is_null) %out_h, ptr captures(none) %err) nounwind {
 entry:
+  %sec_proto = alloca i32, align 4
   %ua_null = icmp eq ptr %user_agent_w, null
   %ua = select i1 %ua_null, ptr @w_lml_default_ua, ptr %user_agent_w
   %s1 = call ptr @WinHttpOpen(ptr %ua, i32 4, ptr null, ptr null, i32 0)
@@ -119,6 +120,18 @@ open_def:
   br i1 %ok2, label %setup, label %ret_null
 setup:
   %s = phi ptr [ %s1, %entry ], [ %s2, %open_def ]
+  ; Pin TLS 1.2+ (WINHTTP_OPTION_SECURE_PROTOCOLS=84, TLS1_2|TLS1_3 = 0x2800 = 10240).
+  ; Fall back to TLS 1.2 only (0x0800 = 2048) on older Windows builds lacking TLS 1.3 flag support.
+  store i32 10240, ptr %sec_proto, align 4
+  %sp1 = call i32 @WinHttpSetOption(ptr %s, i32 84, ptr %sec_proto, i32 4)
+  %sp1_ok = icmp ne i32 %sp1, 0
+  br i1 %sp1_ok, label %set_to, label %try_tls12
+try_tls12:
+  store i32 2048, ptr %sec_proto, align 4
+  %sp2 = call i32 @WinHttpSetOption(ptr %s, i32 84, ptr %sec_proto, i32 4)
+  %sp2_ok = icmp ne i32 %sp2, 0
+  br i1 %sp2_ok, label %set_to, label %fail_timeout
+set_to:
   %to = call i32 @WinHttpSetTimeouts(ptr %s, i32 8000, i32 8000, i32 30000, i32 30000)
   %to_ok = icmp ne i32 %to, 0
   br i1 %to_ok, label %allocate, label %fail_timeout
@@ -323,6 +336,7 @@ ret0:
 @field_agent = private constant [11 x i8] c"user-agent\00"
 @field_upgrade = private constant [8 x i8] c"upgrade\00"
 @field_te = private constant [3 x i8] c"te\00"
+@field_accept_enc = private constant [16 x i8] c"accept-encoding\00"
 
 define internal i1 @method_is(ptr captures(none) %s, ptr captures(none) %method) #1 {
 entry:
@@ -652,8 +666,10 @@ loop:
 chk:
   %is_tab = icmp eq i16 %c, 9
   %ge32 = icmp uge i16 %c, 32
+  %le255 = icmp ule i16 %c, 255
   %ne127 = icmp ne i16 %c, 127
-  %vis = and i1 %ge32, %ne127
+  %in_rng = and i1 %ge32, %le255
+  %vis = and i1 %in_rng, %ne127
   %ok = or i1 %is_tab, %vis
   br i1 %ok, label %next, label %ret0
 next:
@@ -698,8 +714,8 @@ ret0:
 }
 
 ; Validates optional CRLF-delimited UTF-16 request headers ("Name: Value\r\n...").
-; Rejects empty lines, bare \r/\n, CTLs, non-tchar/empty names, and caller-supplied
-; framing, connection, upgrade and User-Agent fields.
+; Rejects empty lines, bare \r/\n, CTLs, non-tchar/empty names, code units > 255,
+; and caller-supplied framing, connection, upgrade, Accept-Encoding and User-Agent fields.
 define internal i32 @win_validate_headers_w(ptr captures(address_is_null) %hdrs) #1 {
 entry:
   %is_null = icmp eq ptr %hdrs, null
@@ -740,9 +756,11 @@ chk_forbidden:
   %m_agent = call i32 @win_wslice_eq_icase(ptr %p0, i64 %nlen, ptr @field_agent, i64 10)
   %m_upgrade = call i32 @win_wslice_eq_icase(ptr %p0, i64 %nlen, ptr @field_upgrade, i64 7)
   %m_short_te = call i32 @win_wslice_eq_icase(ptr %p0, i64 %nlen, ptr @field_te, i64 2)
+  %m_accept_enc = call i32 @win_wslice_eq_icase(ptr %p0, i64 %nlen, ptr @field_accept_enc, i64 15)
   %reserved = or i32 %f01, %f23
   %hop = or i32 %m_upgrade, %m_short_te
-  %extra = or i32 %hop, %m_agent
+  %extra0 = or i32 %hop, %m_agent
+  %extra = or i32 %extra0, %m_accept_enc
   %forb = or i32 %reserved, %extra
   %is_forb = icmp ne i32 %forb, 0
   br i1 %is_forb, label %ret0, label %scan_val_init
@@ -771,8 +789,10 @@ after_crlf:
 chk_v_ch:
   %v_tab = icmp eq i16 %vc, 9
   %v_ge32 = icmp uge i16 %vc, 32
+  %v_le255 = icmp ule i16 %vc, 255
   %v_ne127 = icmp ne i16 %vc, 127
-  %v_vis = and i1 %v_ge32, %v_ne127
+  %v_rng = and i1 %v_ge32, %v_le255
+  %v_vis = and i1 %v_rng, %v_ne127
   %v_ok = or i1 %v_tab, %v_vis
   br i1 %v_ok, label %val_step, label %ret0
 val_step:

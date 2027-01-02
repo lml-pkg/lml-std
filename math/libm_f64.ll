@@ -309,7 +309,7 @@ do_reduced:
   %k = fptosi double %kr to i32
   %r0 = call double @llvm.fmuladd.f64(double %kr, double f0xBFE62E42FEE00000, double %x)
   %r1 = fmul double %kr, f0xBDEA39EF35793C76
-  %rr = call { double, double } @dd_two_sum(double %r0, double %r1)
+  %rr = call { double, double } @lml_math_two_sum_f64(double %r0, double %r1)
   %rh = extractvalue { double, double } %rr, 0
   %rl = extractvalue { double, double } %rr, 1
   %pt = call double @exp_tail(double %rh)
@@ -338,7 +338,7 @@ k_mid:
   %nk = sub i32 0, %k
   %twomk = call double @lml_ldexp(double 1.0, i32 %nk)
   %c = fsub double 1.0, %twomk
-  %ss = call { double, double } @dd_two_sum(double %c, double %rh)
+  %ss = call { double, double } @lml_math_two_sum_f64(double %c, double %rh)
   %sh = extractvalue { double, double } %ss, 0
   %sl = extractvalue { double, double } %ss, 1
   %sl_t = fadd double %sl, %ttot
@@ -484,7 +484,7 @@ do_small:
   ret double %val
 do_large:
   ; TwoSum(1.0, x) = (u, c) -> log(1 + x) = log(u) + c/u
-  %uc = call { double, double } @dd_two_sum(double 1.0, double %x)
+  %uc = call { double, double } @lml_math_two_sum_f64(double 1.0, double %x)
   %u = extractvalue { double, double } %uc, 0
   %c = extractvalue { double, double } %uc, 1
   %lg = call { double, double } @log2_dd(double %u)
@@ -1349,7 +1349,7 @@ entry:
 ; & IEEE-754 pow(x, y), cbrt(x), hypot(x, y), sinh/cosh/tanh, fmod(x, y)
 ; ============================================================================
 
-define internal { double, double } @dd_two_sum(double %a, double %b) nounwind memory(none) alwaysinline {
+define hidden { double, double } @lml_math_two_sum_f64(double %a, double %b) nounwind memory(none) alwaysinline {
 entry:
   %s = fadd double %a, %b
   %v = fsub double %s, %a
@@ -1395,18 +1395,18 @@ entry:
   %t2 = fmul double %al, %bh
   %t12 = fadd double %t1, %t2
   %pl = fadd double %pl0, %t12
-  %res = call { double, double } @dd_two_sum(double %ph, double %pl)
+  %res = call { double, double } @lml_math_two_sum_f64(double %ph, double %pl)
   ret { double, double } %res
 }
 
 define internal { double, double } @dd_add(double %ah, double %al, double %bh, double %bl) nounwind memory(none) {
 entry:
-  %s = call { double, double } @dd_two_sum(double %ah, double %bh)
+  %s = call { double, double } @lml_math_two_sum_f64(double %ah, double %bh)
   %sh = extractvalue { double, double } %s, 0
   %sl = extractvalue { double, double } %s, 1
   %tails = fadd double %al, %bl
   %lo = fadd double %sl, %tails
-  %result = call { double, double } @dd_two_sum(double %sh, double %lo)
+  %result = call { double, double } @lml_math_two_sum_f64(double %sh, double %lo)
   ret { double, double } %result
 }
 
@@ -1423,7 +1423,7 @@ entry:
   %u = fsub double %al, %t
   %rem = fadd double %r, %u
   %corr = fdiv double %rem, %bh
-  %result = call { double, double } @dd_two_sum(double %q, double %corr)
+  %result = call { double, double } @lml_math_two_sum_f64(double %q, double %corr)
   ret { double, double } %result
 }
 
@@ -1440,7 +1440,7 @@ entry:
   %rem = fadd double %d, %t
   %den = fadd double %q, %q
   %corr = fdiv double %rem, %den
-  %result = call { double, double } @dd_two_sum(double %q, double %corr)
+  %result = call { double, double } @lml_math_two_sum_f64(double %q, double %corr)
   ret { double, double } %result
 }
 
@@ -1545,7 +1545,7 @@ units:
 
 define internal { double, double } @log1p_reduced(double %u) nounwind memory(none) {
 entry:
-  %v = call { double, double } @dd_two_sum(double 2.0, double %u)
+  %v = call { double, double } @lml_math_two_sum_f64(double 2.0, double %u)
   %vh = extractvalue { double, double } %v, 0
   %vl = extractvalue { double, double } %v, 1
   %s = call { double, double } @dd_div(double %u, double 0.0, double %vh, double %vl)
@@ -1625,11 +1625,11 @@ extract:
 
   ; log2(x) = e + log2(m)
   %ed = sitofp i32 %e to double
-  %rs0 = call { double, double } @dd_two_sum(double %ed, double %l2mh)
+  %rs0 = call { double, double } @lml_math_two_sum_f64(double %ed, double %l2mh)
   %rsh = extractvalue { double, double } %rs0, 0
   %rsl0 = extractvalue { double, double } %rs0, 1
   %rsl = fadd double %rsl0, %l2ml
-  %res = call { double, double } @dd_two_sum(double %rsh, double %rsl)
+  %res = call { double, double } @lml_math_two_sum_f64(double %rsh, double %rsl)
   ret { double, double } %res
 }
 
@@ -1722,7 +1722,7 @@ do_exp2:
   %kr = call double @lml_rint(double %ph)
   %k = fptosi double %kr to i32
   %f0 = fsub double %ph, %kr
-  %ff = call { double, double } @dd_two_sum(double %f0, double %pl)
+  %ff = call { double, double } @lml_math_two_sum_f64(double %f0, double %pl)
   %fh = extractvalue { double, double } %ff, 0
   %fl = extractvalue { double, double } %ff, 1
   %rr = call { double, double } @dd_mul(double %fh, double %fl, double f0x3FE62E42FEFA39EF, double f0x3C7ABC9E3B39803F)

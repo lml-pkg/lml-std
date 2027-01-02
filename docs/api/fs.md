@@ -16,7 +16,7 @@ Release a descriptor once. Check the close status, including after successful wr
 - [Implementation](../../fs/fs_linux.ll#L804): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L719): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L1087): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_file_ops.ll#L117)
+- [Direct test](../../tests/test_file_ops.ll#L119)
 
 ## lml_fs_exe_path
 
@@ -144,7 +144,7 @@ Use modes 0=read, 1=truncate, 2=read/write-create, 3=append. On success close th
 - [Implementation](../../fs/fs_linux.ll#L664): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L554): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L869): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_file_ops.ll#L114)
+- [Direct test](../../tests/test_file_ops.ll#L115)
 
 ## lml_fs_open_regular
 
@@ -157,7 +157,7 @@ Open a regular file for reading. Check failure before use and release the handle
 - [Implementation](../../fs/fs_linux.ll#L672): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L562): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L921): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_file_ops.ll#L118)
+- [Direct test](../../tests/test_file_ops.ll#L120)
 
 ## lml_fs_read
 
@@ -170,7 +170,7 @@ Read up to len bytes; return bytes read, zero at EOF, or a negative error. A sho
 - [Implementation](../../fs/fs_linux.ll#L689): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L580): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L939): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L416)
+- [Direct test](../../tests/test_linux.ll#L429)
 
 ## lml_fs_read_exact
 
@@ -181,7 +181,7 @@ declare i32 @lml_fs_read_exact(i64 %fd, ptr %buf, i64 %len, ptr captures(address
 Read len bytes. Return 1 for complete, 0 for initial EOF, 2 for partial EOF or negative errno. Optional i64 progress receives the transferred length.
 
 - [Implementation](../../fs/stream.ll#L26): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_file_ops.ll#L119)
+- [Direct test](../../tests/test_file_ops.ll#L113)
 
 ## lml_fs_read_file_alloc
 
@@ -217,8 +217,8 @@ declare i32 @lml_fs_read_regular_append_to_buf(ptr %path, ptr %buf, i32 %limit)
 
 Open a regular file and append at most limit bytes to an initialized ByteBuf. Return 1 on success or 0 with original contents on failure. A zero limit accepts only empty files.
 
-- [Implementation](../../fs/stream.ll#L184): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_file_ops.ll#L196)
+- [Implementation](../../fs/stream.ll#L191): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_file_ops.ll#L204)
 
 ## lml_fs_read_until
 
@@ -228,8 +228,8 @@ declare i32 @lml_fs_read_until(ptr %reader, i8 %delim, i32 %limit, ptr %buf)
 
 Replace a ByteBuf with up to limit bytes including delim. Return 1 for a delimiter, 0 at EOF, 2 for an unterminated final record or negative errno. At the limit without a delimiter return -75 immediately. Continue with the same reader.
 
-- [Implementation](../../fs/stream.ll#L167): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_file_ops.ll#L156)
+- [Implementation](../../fs/stream.ll#L174): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_file_ops.ll#L164)
 
 ## lml_fs_reader_init
 
@@ -239,8 +239,8 @@ declare void @lml_fs_reader_init(ptr captures(none) %reader, i64 %fd)
 
 Initialize an LmlFileReader with a borrowed descriptor. Keep using the same reader while buffered bytes remain. The caller closes the descriptor.
 
-- [Implementation](../../fs/stream.ll#L84): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_file_ops.ll#L155)
+- [Implementation](../../fs/stream.ll#L91): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_file_ops.ll#L163)
 
 ## lml_fs_remove
 
@@ -253,7 +253,7 @@ Remove the specified UTF-8 path, not a recursive tree. Check for success (1).
 - [Implementation](../../fs/fs_linux.ll#L199): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L194): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L452): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_file_ops.ll#L263)
+- [Direct test](../../tests/test_file_ops.ll#L271)
 
 ## lml_fs_rename
 
@@ -302,7 +302,7 @@ Borrow standard input (0), output (1), or error (2) for file I/O. Reject other s
 
 - [Implementation](../../fs/pipe_posix.ll#L97): linux-aarch64, linux-x86_64, macos-aarch64
 - [Implementation](../../fs/pipe_win.ll#L14): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_std.ll#L1854)
+- [Direct test](../../tests/test_std.ll#L1962)
 
 ## lml_fs_user_config_dir
 
@@ -351,7 +351,7 @@ declare i32 @lml_fs_write_all(i64 %fd, ptr %buf, i64 %len, ptr captures(address_
 
 Write all len bytes. Return 1 on complete transfer or negative errno, even after a partial write. Optional i64 progress receives the transferred length.
 
-- [Implementation](../../fs/stream.ll#L64): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../fs/stream.ll#L66): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_file_ops.ll#L112)
 
 ## lml_fs_write_file_atomic
@@ -363,7 +363,7 @@ declare i32 @lml_fs_write_file_atomic(ptr %path_u8, ptr %data, i32 %len, i32 %mo
 Replace via a temporary file. Returns 1 on success, 0 on failure; optional OS error is not a byte count.
 
 - [Implementation](../../fs/atomic.ll#L13): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_file_ops.ll#L257)
+- [Direct test](../../tests/test_file_ops.ll#L265)
 
 ## lml_fs_write_file_direct_status
 
@@ -387,7 +387,7 @@ declare i32 @lml_fs_write_file_exclusive(ptr %path_u8, ptr %data, i32 %len, i32 
 Create and write a new file without replacing an existing entry. Return 1 on success, 0 on failure and optionally report the native error. Readers may see a partial file until close.
 
 - [Implementation](../../fs/atomic.ll#L21): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_file_ops.ll#L247)
+- [Direct test](../../tests/test_file_ops.ll#L255)
 
 ## lml_fs_write_pipe_all
 
@@ -444,7 +444,7 @@ declare ptr @lml_path_join_alloc(ptr captures(address_is_null) %dir, ptr capture
 Join components respecting drive and rooted paths. Check null and free the independent result with `lml_free`.
 
 - [Implementation](../../fs/path.ll#L230): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_file_ops.ll#L242)
+- [Direct test](../../tests/test_file_ops.ll#L250)
 
 ## lml_path_normalize_separators_inplace
 

@@ -7,6 +7,75 @@ declare i8 @lml_ascii_lower(i8)
 @s_hdr_te     = private unnamed_addr constant [19 x i8] c"transfer-encoding:\00", align 1
 @s_chunked    = private unnamed_addr constant [8 x i8]  c"chunked\00", align 1
 
+; RFC 9110 §5.6.2 tchar lookup table (0..127)
+@c_http1_tchar = private unnamed_addr constant [128 x i8] [
+  i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0,
+  i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0,
+  i8 0, i8 1, i8 0, i8 1, i8 1, i8 1, i8 1, i8 1, i8 0, i8 0, i8 1, i8 1, i8 0, i8 1, i8 1, i8 0,
+  i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0,
+  i8 0, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1,
+  i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 0, i8 0, i8 0, i8 1, i8 1,
+  i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1,
+  i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 0, i8 1, i8 0, i8 1, i8 0
+], align 1
+
+; Validate an RFC 9112 field-line: 1*tchar ":" *( HTAB / SP / VCHAR / obs-text ).
+; Rejects empty names, obs-fold, whitespace before ':', missing ':', NUL/C0 CTLs, and DEL (0x7F).
+; Returns the colon offset (>= 1) on success or -1 on invalid syntax.
+define internal i32 @http1_validate_header_line(ptr captures(none) %line, i32 %llen) nounwind memory(read) {
+entry:
+  br label %scan_name
+scan_name:
+  %i = phi i32 [ 0, %entry ], [ %i1, %name_step ]
+  %at_end = icmp sge i32 %i, %llen
+  br i1 %at_end, label %bad, label %name_chk
+name_chk:
+  %i64 = zext i32 %i to i64
+  %np = getelementptr i8, ptr %line, i64 %i64
+  %nc = load i8, ptr %np, align 1
+  %is_col = icmp eq i8 %nc, 58 ; ':'
+  br i1 %is_col, label %got_col, label %chk_tchar
+chk_tchar:
+  %is_ascii = icmp ult i8 %nc, 128
+  br i1 %is_ascii, label %lu_tchar, label %bad
+lu_tchar:
+  %tidx = zext i8 %nc to i64
+  %tp = getelementptr [128 x i8], ptr @c_http1_tchar, i64 0, i64 %tidx
+  %tv = load i8, ptr %tp, align 1
+  %tc_ok = icmp ne i8 %tv, 0
+  br i1 %tc_ok, label %name_step, label %bad
+name_step:
+  %i1 = add i32 %i, 1
+  br label %scan_name
+got_col:
+  %has_name = icmp sgt i32 %i, 0
+  br i1 %has_name, label %val_init, label %bad
+val_init:
+  %v0 = add i32 %i, 1
+  br label %scan_val
+scan_val:
+  %j = phi i32 [ %v0, %val_init ], [ %j1, %val_step ]
+  %v_end = icmp sge i32 %j, %llen
+  br i1 %v_end, label %ok, label %val_chk
+val_chk:
+  %j64 = zext i32 %j to i64
+  %vp = getelementptr i8, ptr %line, i64 %j64
+  %vc = load i8, ptr %vp, align 1
+  %v_tab = icmp eq i8 %vc, 9
+  %v_ge32 = icmp uge i8 %vc, 32
+  %v_ne127 = icmp ne i8 %vc, 127
+  %v_vis = and i1 %v_ge32, %v_ne127
+  %v_ok = or i1 %v_tab, %v_vis
+  br i1 %v_ok, label %val_step, label %bad
+val_step:
+  %j1 = add i32 %j, 1
+  br label %scan_val
+ok:
+  ret i32 %i
+bad:
+  ret i32 -1
+}
+
 define hidden i32 @http1_ascii_starts_with_icase(ptr captures(none) %s, i32 %slen, ptr captures(none) %pfx, i32 %plen) nounwind memory(read) {
 entry:
   %short = icmp slt i32 %slen, %plen
@@ -203,10 +272,12 @@ first_eol_lf:
   %eol_next = add i32 %fi, 2
   br i1 %is_flf, label %hdr_lines_start, label %fail
 find_first_eol_bad:
-  %is_bare_lf = icmp eq i8 %fc, 10
-  %is_nul = icmp eq i8 %fc, 0
-  %bad_rc = or i1 %is_bare_lf, %is_nul
-  br i1 %bad_rc, label %fail, label %find_first_eol_next
+  %f_tab = icmp eq i8 %fc, 9
+  %f_ge32 = icmp uge i8 %fc, 32
+  %f_ne127 = icmp ne i8 %fc, 127
+  %f_vis = and i1 %f_ge32, %f_ne127
+  %f_ok = or i1 %f_tab, %f_vis
+  br i1 %f_ok, label %find_first_eol_next, label %fail
 find_first_eol_next:
   %fi1 = add i32 %fi, 1
   br label %find_first_eol
@@ -253,11 +324,16 @@ find_line_end_next:
 got_line:
   %llen = sub i32 %ei, %pos
   %empty_line = icmp eq i32 %llen, 0
-  br i1 %empty_line, label %done, label %chk_cl_hdr
+  br i1 %empty_line, label %done, label %validate_hdr_line
 
-chk_cl_hdr:
+validate_hdr_line:
   %pos64 = zext i32 %pos to i64
   %lptr = getelementptr i8, ptr %data, i64 %pos64
+  %col_idx = call i32 @http1_validate_header_line(ptr %lptr, i32 %llen)
+  %hdr_valid = icmp sgt i32 %col_idx, 0
+  br i1 %hdr_valid, label %chk_cl_hdr, label %fail
+
+chk_cl_hdr:
   ; Check "content-length:" (15 bytes)
   %is_cl = call i32 @http1_ascii_starts_with_icase(ptr %lptr, i32 %llen, ptr @s_hdr_cl, i32 15)
   %cl_hit = icmp ne i32 %is_cl, 0
@@ -338,9 +414,10 @@ chk_te:
   br i1 %te_hit, label %chk_te_conflict, label %hdr_line_next
 
 chk_te_conflict:
-  ; Reject TE + CL smuggling and repeated Transfer-Encoding fields.
+  ; Reject HTTP/1.0 Transfer-Encoding, TE + CL smuggling, and repeated Transfer-Encoding fields.
   %te_bad_dup = or i1 %seen_cl, %seen_te
-  br i1 %te_bad_dup, label %fail, label %trim_te_l
+  %te_bad = or i1 %te_bad_dup, %min0
+  br i1 %te_bad, label %fail, label %trim_te_l
 
 trim_te_l:
   %ts = phi i32 [ 18, %chk_te_conflict ], [ %ts1, %trim_te_l_next ]
@@ -535,24 +612,66 @@ after_sz_line:
   br i1 %is_zero, label %chk_trailer, label %copy_chunk
 
 chk_trailer:
-  %t_end = add i32 %dstart, 2
-  %t_oob = icmp sgt i32 %t_end, %len
-  br i1 %t_oob, label %need_more, label %chk_empty_trailer
-chk_empty_trailer:
-  %ds64 = zext i32 %dstart to i64
-  %tp0 = getelementptr i8, ptr %data, i64 %ds64
-  %tp1 = getelementptr i8, ptr %tp0, i64 1
-  %tc0 = load i8, ptr %tp0, align 1
-  %tc1 = load i8, ptr %tp1, align 1
-  %te0 = icmp eq i8 %tc0, 13
-  %te1 = icmp eq i8 %tc1, 10
-  %te_ok = and i1 %te0, %te1
-  br i1 %te_ok, label %complete, label %scan_trailer
-scan_trailer:
-  %trem = sub i32 %len, %dstart
-  %tend = call i32 @lml_http1_header_end(ptr %tp0, i32 %trem)
-  %found_t = icmp sge i32 %tend, 0
-  br i1 %found_t, label %complete, label %need_more
+  ; RFC 9112 section 7.1: validate every trailer field-line up to the terminating
+  ; empty CRLF line, and reject any unexpected trailing bytes after it.
+  br label %trailer_line
+
+trailer_line:
+  %tpos = phi i32 [ %dstart, %chk_trailer ], [ %tnext, %trailer_valid ]
+  %t_at_end = icmp sge i32 %tpos, %len
+  br i1 %t_at_end, label %need_more, label %trailer_eol
+
+trailer_eol:
+  %ti = phi i32 [ %tpos, %trailer_line ], [ %ti1, %trailer_eol_next ]
+  %ti_oob = icmp sge i32 %ti, %len
+  br i1 %ti_oob, label %need_more, label %trailer_eol_chk
+
+trailer_eol_chk:
+  %ti64 = zext i32 %ti to i64
+  %tip = getelementptr i8, ptr %data, i64 %ti64
+  %tic = load i8, ptr %tip, align 1
+  %ti_cr = icmp eq i8 %tic, 13
+  br i1 %ti_cr, label %trailer_chk_lf, label %trailer_chk_lf_bare
+
+trailer_chk_lf_bare:
+  %ti_lf = icmp eq i8 %tic, 10
+  br i1 %ti_lf, label %malformed, label %trailer_eol_next
+
+trailer_eol_next:
+  %ti1 = add i32 %ti, 1
+  br label %trailer_eol
+
+trailer_chk_lf:
+  %tlf_i = add i32 %ti, 1
+  %tlf_oob = icmp sge i32 %tlf_i, %len
+  br i1 %tlf_oob, label %need_more, label %trailer_rd_lf
+
+trailer_rd_lf:
+  %tlf64 = zext i32 %tlf_i to i64
+  %tlfp = getelementptr i8, ptr %data, i64 %tlf64
+  %tlfc = load i8, ptr %tlfp, align 1
+  %tlf_ok = icmp eq i8 %tlfc, 10
+  br i1 %tlf_ok, label %trailer_got_line, label %malformed
+
+trailer_got_line:
+  %tllen = sub i32 %ti, %tpos
+  %tnext = add i32 %ti, 2
+  %t_empty = icmp eq i32 %tllen, 0
+  br i1 %t_empty, label %trailer_end_chk, label %trailer_validate
+
+trailer_validate:
+  %tpos64 = zext i32 %tpos to i64
+  %tlptr = getelementptr i8, ptr %data, i64 %tpos64
+  %tcol = call i32 @http1_validate_header_line(ptr %tlptr, i32 %tllen)
+  %t_ok = icmp sgt i32 %tcol, 0
+  br i1 %t_ok, label %trailer_valid, label %malformed
+
+trailer_valid:
+  br label %trailer_line
+
+trailer_end_chk:
+  %no_trailing = icmp eq i32 %tnext, %len
+  br i1 %no_trailing, label %complete, label %malformed
 
 copy_chunk:
   %sz32 = trunc i64 %sz to i32

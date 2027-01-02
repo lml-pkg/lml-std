@@ -60,9 +60,10 @@ fail:
 }
 
 ; Return the absolute body offset of a successful final response, zero if
-; another read is needed, or -1 on failure. Keep offsets across buffer moves.
-; The caller retains the full sequence for the aggregate response limit.
-define hidden i32 @http1_post_headers(ptr captures(none) %data, i32 %len, i32 %old_len, ptr captures(none) %cursor, ptr captures(none) %cl, ptr captures(none) %chunked) nounwind {
+; another read is needed, or -1 on failure. Keep offsets and interim count
+; across buffer moves. The caller retains the full sequence for the aggregate
+; response limit.
+define hidden i32 @http1_post_headers(ptr captures(none) %data, i32 %len, i32 %old_len, ptr captures(none) %cursor, ptr captures(none) %interim_cnt, ptr captures(none) %cl, ptr captures(none) %chunked) nounwind {
 entry:
   %status = alloca i32, align 4
   %first = load i32, ptr %cursor, align 4
@@ -70,7 +71,7 @@ entry:
   %tail = sub i32 %old_len, 3
   br label %scan
 scan:
-  %start = phi i32 [ %first, %entry ], [ %end, %interim ]
+  %start = phi i32 [ %first, %entry ], [ %end, %keep_interim ]
   %after = icmp sgt i32 %tail, %start
   %offset = select i1 %after, i32 %tail, i32 %start
   %p = getelementptr i8, ptr %data, i32 %offset
@@ -98,7 +99,16 @@ classify:
 interim:
   ; RFC 9110 section 15.2. The client cannot switch protocols.
   %upgrade = icmp eq i32 %code, 101
-  br i1 %upgrade, label %fail, label %scan
+  br i1 %upgrade, label %fail, label %count_interim
+count_interim:
+  ; Cap consecutive 1xx interim responses at 16 (matching lml/http).
+  %ic0 = load i32, ptr %interim_cnt, align 4
+  %ic1 = add i32 %ic0, 1
+  %too_many = icmp ugt i32 %ic1, 16
+  br i1 %too_many, label %fail, label %keep_interim
+keep_interim:
+  store i32 %ic1, ptr %interim_cnt, align 4
+  br label %scan
 final:
   %empty = icmp eq i32 %code, 204
   br i1 %empty, label %no_content, label %done
@@ -119,6 +129,7 @@ entry:
   %req = alloca %struct.LmlByteBuf, align 8
   %raw = alloca %struct.LmlByteBuf, align 8
   %header_pos = alloca i32, align 4
+  %interim_cnt = alloca i32, align 4
   %chunk_pos = alloca i32, align 4
   %cl_val = alloca i32, align 4
   %is_ch = alloca i32, align 4
@@ -331,6 +342,7 @@ recv_prep:
 recv_start:
   call void @lml_buf_init(ptr %raw)
   store i32 0, ptr %header_pos, align 4
+  store i32 0, ptr %interim_cnt, align 4
   store i32 0, ptr %chunk_pos, align 4
   store i32 -1, ptr %cl_val, align 4
   store i32 0, ptr %is_ch, align 4
@@ -376,7 +388,7 @@ chk_hdrs_yet:
   br i1 %have_hdr, label %chk_body_done, label %try_find_hdr
 
 try_find_hdr:
-  %he = call i32 @http1_post_headers(ptr %r_data, i32 %r_len, i32 %cur_len, ptr %header_pos, ptr %cl_val, ptr %is_ch)
+  %he = call i32 @http1_post_headers(ptr %r_data, i32 %r_len, i32 %cur_len, ptr %header_pos, ptr %interim_cnt, ptr %cl_val, ptr %is_ch)
   %found_h = icmp sgt i32 %he, 0
   br i1 %found_h, label %chk_body_done, label %check_partial
 check_partial:

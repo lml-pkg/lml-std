@@ -125,8 +125,8 @@ entry:
 define internal ptr @mac_futex_bucket(ptr %addr) nounwind {
 entry:
   %ai = ptrtoaddr ptr %addr to i64
-  %sh = lshr i64 %ai, 2
-  %idx = and i64 %sh, 63
+  %mix = mul i64 %ai, -7046029254386353131 ; 0x9E3779B97F4A7C15
+  %idx = lshr i64 %mix, 58
   %b = getelementptr [64 x %struct.MacFutexBucket], ptr @g_mac_futex, i64 0, i64 %idx
   %st_p = getelementptr %struct.MacFutexBucket, ptr %b, i64 0, i32 2
   %st = load atomic i32, ptr %st_p acquire, align 4

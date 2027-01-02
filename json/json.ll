@@ -25,7 +25,7 @@ declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1 immarg)
 ; ============================================================================
 
 ; Compare the entire allocation, including spare capacity and the trailing NUL.
-define internal i1 @json_overlaps(ptr captures(none) %buf, ptr %src, i32 %len) nounwind memory(read) {
+define hidden i1 @lml_json_overlaps(ptr captures(none) %buf, ptr %src, i32 %len) nounwind memory(read) {
 entry:
   %data = load ptr, ptr %buf, align 8
   %cp = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 2
@@ -44,7 +44,7 @@ entry:
   ret i1 %overlap
 }
 
-define internal ptr @json_snapshot(ptr captures(none) %src, i32 %len) nounwind {
+define hidden ptr @lml_json_snapshot(ptr captures(none) %src, i32 %len) nounwind {
 entry:
   %n = zext i32 %len to i64
   %tmp = call ptr @lml_alloc(i64 %n)
@@ -67,11 +67,11 @@ entry:
   %bad_arg = or i1 %neg_len, %bad_ptr
   br i1 %bad_arg, label %fail, label %check
 check:
-  %alias = call i1 @json_overlaps(ptr %buf, ptr %utf8, i32 %len)
+  %alias = call i1 @lml_json_overlaps(ptr %buf, ptr %utf8, i32 %len)
   %copy = and i1 %pos_len, %alias
   br i1 %copy, label %snapshot, label %direct
 snapshot:
-  %tmp = call ptr @json_snapshot(ptr %utf8, i32 %len)
+  %tmp = call ptr @lml_json_snapshot(ptr %utf8, i32 %len)
   %oom = icmp eq ptr %tmp, null
   br i1 %oom, label %fail, label %append
 append:
@@ -87,6 +87,7 @@ fail:
 
 define internal i32 @json_escape(ptr captures(none) %buf, ptr captures(none) %utf8, i32 %len) nounwind {
 entry:
+  %esc2 = alloca [2 x i8], align 1
   %u = alloca [6 x i8], align 1
   br label %open_q
 open_q:
@@ -94,14 +95,45 @@ open_q:
   %c0 = icmp eq i32 %ok0, 0
   br i1 %c0, label %fail, label %loop
 loop:
-  %i = phi i32 [ 0, %open_q ], [ %i1, %next ]
+  %i = phi i32 [ 0, %open_q ], [ %i_next, %next ]
   %done = icmp sge i32 %i, %len
-  br i1 %done, label %close_q, label %read
-read:
-  %idx = sext i32 %i to i64
-  %p = getelementptr i8, ptr %utf8, i64 %idx
-  %b = load i8, ptr %p, align 1
-  switch i8 %b, label %check_ctrl [
+  br i1 %done, label %close_q, label %scan_raw
+scan_raw:
+  ; Batch contiguous unescaped bytes (>= 0x20, neither '"' nor '\') into a single push.
+  %j = phi i32 [ %i, %loop ], [ %j1, %scan_raw_adv ]
+  %j_end = icmp sge i32 %j, %len
+  br i1 %j_end, label %flush_raw, label %scan_raw_chk
+scan_raw_chk:
+  %j64 = zext i32 %j to i64
+  %jp = getelementptr i8, ptr %utf8, i64 %j64
+  %jb = load i8, ptr %jp, align 1
+  %ge32 = icmp uge i8 %jb, 32
+  %ne_q = icmp ne i8 %jb, 34
+  %ne_bs = icmp ne i8 %jb, 92
+  %ok0_r = and i1 %ge32, %ne_q
+  %raw_ok = and i1 %ok0_r, %ne_bs
+  br i1 %raw_ok, label %scan_raw_adv, label %flush_raw
+scan_raw_adv:
+  %j1 = add nuw nsw i32 %j, 1
+  br label %scan_raw
+flush_raw:
+  %run = sub i32 %j, %i
+  %has_run = icmp sgt i32 %run, 0
+  br i1 %has_run, label %push_raw, label %after_raw
+push_raw:
+  %i64 = zext i32 %i to i64
+  %src = getelementptr i8, ptr %utf8, i64 %i64
+  %ok_r = call i32 @lml_buf_push_bytes(ptr %buf, ptr %src, i32 %run)
+  %rf = icmp eq i32 %ok_r, 0
+  br i1 %rf, label %fail, label %after_raw
+after_raw:
+  %all_done = icmp sge i32 %j, %len
+  br i1 %all_done, label %close_q, label %read_special
+read_special:
+  %sp64 = zext i32 %j to i64
+  %sp = getelementptr i8, ptr %utf8, i64 %sp64
+  %b = load i8, ptr %sp, align 1
+  switch i8 %b, label %emit_u00 [
     i8 34, label %esc_q
     i8 92, label %esc_bs
     i8 8,  label %esc_b
@@ -119,14 +151,12 @@ esc_r:  br label %emit_esc
 esc_t:  br label %emit_esc
 emit_esc:
   %ch = phi i8 [ 34, %esc_q ], [ 92, %esc_bs ], [ 98, %esc_b ], [ 102, %esc_f ], [ 110, %esc_n ], [ 114, %esc_r ], [ 116, %esc_t ]
-  %a1 = call i32 @lml_buf_push_u8(ptr %buf, i8 92)
-  %a2 = call i32 @lml_buf_push_u8(ptr %buf, i8 %ch)
-  %aok = and i32 %a1, %a2
+  store i8 92, ptr %esc2, align 1
+  %e1p = getelementptr i8, ptr %esc2, i64 1
+  store i8 %ch, ptr %e1p, align 1
+  %aok = call i32 @lml_buf_push_bytes(ptr %buf, ptr %esc2, i32 2)
   %af = icmp eq i32 %aok, 0
   br i1 %af, label %fail, label %next
-check_ctrl:
-  %is_ctrl = icmp ult i8 %b, 32
-  br i1 %is_ctrl, label %emit_u00, label %emit_raw
 emit_u00:
   store i8 92, ptr %u, align 1
   %u1 = getelementptr i8, ptr %u, i64 1
@@ -150,12 +180,8 @@ emit_u00:
   %ok_u = call i32 @lml_buf_push_bytes(ptr %buf, ptr %u, i32 6)
   %uf = icmp eq i32 %ok_u, 0
   br i1 %uf, label %fail, label %next
-emit_raw:
-  %ok_r = call i32 @lml_buf_push_u8(ptr %buf, i8 %b)
-  %rf = icmp eq i32 %ok_r, 0
-  br i1 %rf, label %fail, label %next
 next:
-  %i1 = add i32 %i, 1
+  %i_next = add i32 %j, 1
   br label %loop
 close_q:
   %ok_e = call i32 @lml_buf_push_u8(ptr %buf, i8 34)
@@ -443,13 +469,13 @@ input:
   %check = and i1 %valid, %present
   br i1 %check, label %overlap, label %direct
 overlap:
-  %alias = call i1 @json_overlaps(ptr %out_buf, ptr %src, i32 %len)
+  %alias = call i1 @lml_json_overlaps(ptr %out_buf, ptr %src, i32 %len)
   br i1 %alias, label %snapshot, label %direct
 direct:
   %r = call i32 @json_decode(ptr %jc, ptr %out_buf)
   ret i32 %r
 snapshot:
-  %tmp = call ptr @json_snapshot(ptr %src, i32 %len)
+  %tmp = call ptr @lml_json_snapshot(ptr %src, i32 %len)
   %oom = icmp eq ptr %tmp, null
   br i1 %oom, label %fail, label %decode
 decode:

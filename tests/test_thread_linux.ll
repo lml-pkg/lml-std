@@ -21,6 +21,7 @@ declare hidden i64 @test_linux_read_rss_pages()
 @t_alloc_xt = private unnamed_addr constant [29 x i8] c"thread/alloc_xthread_reclaim\00", align 1
 @t_alloc_low = private unnamed_addr constant [30 x i8] c"thread/alloc_low_used_reclaim\00", align 1
 @t_alloc_bias = private unnamed_addr constant [29 x i8] c"thread/alloc_bias_contention\00", align 1
+@t_alloc_small_cap = private unnamed_addr constant [34 x i8] c"thread/alloc_small_cap_full_tail\00\00", align 1
 
 @g_mt_sizes = private unnamed_addr constant [16 x i64] [
   i64 32,   i64 64,   i64 96,   i64 128,
@@ -924,11 +925,206 @@ fail:
   ret void
 }
 
+; ============================================================================
+; Regression: small-cap bins (bin 23 = 4096B cap=15, bin 27 = 8192B cap=7)
+; bias seeding capped to min(32, cap) + O(1) full_tail rotation past depth 16.
+; ============================================================================
+
+; Producer allocates 24 full pages of 8192B (24*7 = 168 blocks, bin 27 cap=7)
+; and 24 full pages of 4096B (24*15 = 360 blocks, bin 23 cap=15, >16 full pages).
+; For bin 27: trims 3 blocks/page locally (used=4 < 7 -> seeds bias=7-4=3) and
+; hands 96 surviving pointers to main for remote reclamation.
+; For bin 23: triggers >16 full-list O(1) tail rotations by allocating 4 more pages,
+; revives deep full pages, verifies tags, and frees all cleanly.
+define internal void @small_cap_prod_worker(ptr %varg) nounwind {
+entry:
+  %keep_pp = getelementptr %struct.AllocPcArg, ptr %varg, i64 0, i32 1
+  %err_pp = getelementptr %struct.AllocPcArg, ptr %varg, i64 0, i32 2
+  %keep = load ptr, ptr %keep_pp, align 8
+  %err_p = load ptr, ptr %err_pp, align 8
+  %arr8k = alloca [168 x ptr], align 8
+  %arr4k = alloca [420 x ptr], align 8
+  ; Part 1: 168 blocks of 8192B (24 full pages, cap=7)
+  br label %a8_loop
+a8_loop:
+  %i = phi i64 [ 0, %entry ], [ %i1, %a8_next ]
+  %done8 = icmp uge i64 %i, 168
+  br i1 %done8, label %t8_loop, label %a8_one
+a8_one:
+  %p8 = call ptr @lml_alloc(i64 8192)
+  %sl8 = getelementptr [168 x ptr], ptr %arr8k, i64 0, i64 %i
+  store ptr %p8, ptr %sl8, align 8
+  %nn8 = icmp ne ptr %p8, null
+  br i1 %nn8, label %a8_stamp, label %a8_oom
+a8_oom:
+  %e8 = atomicrmw add ptr %err_p, i32 1 seq_cst, align 4
+  br label %a8_next
+a8_stamp:
+  %tg8 = trunc i64 %i to i8
+  %t8 = xor i8 %tg8, 51
+  store i8 %t8, ptr %p8, align 1
+  %p8e = getelementptr i8, ptr %p8, i64 8191
+  store i8 %t8, ptr %p8e, align 1
+  br label %a8_next
+a8_next:
+  %i1 = add i64 %i, 1
+  br label %a8_loop
+
+t8_loop:
+  %j = phi i64 [ 0, %a8_loop ], [ %j1, %t8_next ]
+  %k = phi i64 [ 0, %a8_loop ], [ %k_next, %t8_next ]
+  %done_t8 = icmp uge i64 %j, 168
+  br i1 %done_t8, label %a4_loop, label %t8_one
+t8_one:
+  %tsl8 = getelementptr [168 x ptr], ptr %arr8k, i64 0, i64 %j
+  %tp8 = load ptr, ptr %tsl8, align 8
+  %rem8 = urem i64 %j, 7
+  %keep8 = icmp ult i64 %rem8, 4
+  br i1 %keep8, label %t8_keep, label %t8_free
+t8_keep:
+  %ksl8 = getelementptr ptr, ptr %keep, i64 %k
+  store ptr %tp8, ptr %ksl8, align 8
+  %k1 = add i64 %k, 1
+  br label %t8_next
+t8_free:
+  call void @lml_free(ptr %tp8)
+  br label %t8_next
+t8_next:
+  %k_next = phi i64 [ %k1, %t8_keep ], [ %k, %t8_free ]
+  %j1 = add i64 %j, 1
+  br label %t8_loop
+
+  ; Part 2: 420 blocks of 4096B (28 full pages -> 12+ rotations of >16 full list)
+a4_loop:
+  %m = phi i64 [ 0, %t8_loop ], [ %m1, %a4_next ]
+  %done4 = icmp uge i64 %m, 420
+  br i1 %done4, label %f4_loop, label %a4_one
+a4_one:
+  %p4 = call ptr @lml_alloc(i64 4096)
+  %sl4 = getelementptr [420 x ptr], ptr %arr4k, i64 0, i64 %m
+  store ptr %p4, ptr %sl4, align 8
+  %nn4 = icmp ne ptr %p4, null
+  br i1 %nn4, label %a4_stamp, label %a4_oom
+a4_oom:
+  %e4 = atomicrmw add ptr %err_p, i32 1 seq_cst, align 4
+  br label %a4_next
+a4_stamp:
+  %tg4 = trunc i64 %m to i8
+  %t4 = xor i8 %tg4, -86
+  store i8 %t4, ptr %p4, align 1
+  %p4e = getelementptr i8, ptr %p4, i64 4095
+  store i8 %t4, ptr %p4e, align 1
+  br label %a4_next
+a4_next:
+  %m1 = add i64 %m, 1
+  br label %a4_loop
+
+  ; Free all 420 4096B blocks in reverse order (unlinking tail, middle, and head of full[23])
+f4_loop:
+  %r = phi i64 [ 420, %a4_loop ], [ %r_dec, %f4_next ]
+  %done_f4 = icmp eq i64 %r, 0
+  br i1 %done_f4, label %ret_w, label %f4_one
+f4_one:
+  %r_dec = sub i64 %r, 1
+  %fsl4 = getelementptr [420 x ptr], ptr %arr4k, i64 0, i64 %r_dec
+  %fp4 = load ptr, ptr %fsl4, align 8
+  %fnn4 = icmp ne ptr %fp4, null
+  br i1 %fnn4, label %f4_chk, label %f4_next
+f4_chk:
+  %ftg4 = trunc i64 %r_dec to i8
+  %fex4 = xor i8 %ftg4, -86
+  %fb0 = load i8, ptr %fp4, align 1
+  %fp4e = getelementptr i8, ptr %fp4, i64 4095
+  %fb1 = load i8, ptr %fp4e, align 1
+  %fok0 = icmp eq i8 %fb0, %fex4
+  %fok1 = icmp eq i8 %fb1, %fex4
+  %fok = and i1 %fok0, %fok1
+  br i1 %fok, label %f4_free, label %f4_bad
+f4_bad:
+  %eb4 = atomicrmw add ptr %err_p, i32 1 seq_cst, align 4
+  br label %f4_free
+f4_free:
+  call void @lml_free(ptr %fp4)
+  br label %f4_next
+f4_next:
+  br label %f4_loop
+
+ret_w:
+  ret void
+}
+
+define internal void @test_alloc_small_cap_and_tail() nounwind {
+entry:
+  %th = alloca %struct.LmlThread, align 8
+  %arg = alloca %struct.AllocPcArg, align 8
+  %keep = alloca [96 x ptr], align 8
+  %errs = alloca i32, align 4
+  store atomic i32 0, ptr %errs release, align 4
+  %z = call ptr @memset(ptr %keep, i32 0, i64 768)
+  %a0 = getelementptr %struct.AllocPcArg, ptr %arg, i64 0, i32 0
+  %a1 = getelementptr %struct.AllocPcArg, ptr %arg, i64 0, i32 1
+  %a2 = getelementptr %struct.AllocPcArg, ptr %arg, i64 0, i32 2
+  store i32 0, ptr %a0, align 4
+  store ptr %keep, ptr %a1, align 8
+  store ptr %errs, ptr %a2, align 8
+  %rss0 = call i64 @test_linux_read_rss_pages()
+  %rc = call i32 @lml_thread_spawn(ptr %th, ptr @small_cap_prod_worker, ptr %arg, i64 0)
+  %sp_ok = icmp ne i32 %rc, 0
+  br i1 %sp_ok, label %join_w, label %fail
+join_w:
+  call void @lml_thread_join(ptr %th)
+  %rss_peak = call i64 @test_linux_read_rss_pages()
+  ; Remotely free all 96 kept 8192B blocks (4 per page across 24 pages).
+  br label %rem_loop
+rem_loop:
+  %f = phi i64 [ 0, %join_w ], [ %f1, %rem_next ]
+  %done_f = icmp uge i64 %f, 96
+  br i1 %done_f, label %snap_after, label %rem_one
+rem_one:
+  %fsl = getelementptr [96 x ptr], ptr %keep, i64 0, i64 %f
+  %fp = load ptr, ptr %fsl, align 8
+  %fnn = icmp ne ptr %fp, null
+  br i1 %fnn, label %rem_free, label %rem_next
+rem_free:
+  call void @lml_free(ptr %fp)
+  br label %rem_next
+rem_next:
+  %f1 = add i64 %f, 1
+  br label %rem_loop
+snap_after:
+  %rss_after = call i64 @test_linux_read_rss_pages()
+  %ec = load atomic i32, ptr %errs acquire, align 4
+  %no_err = icmp eq i32 %ec, 0
+  %has_proc = icmp sgt i64 %rss0, 0
+  br i1 %has_proc, label %chk_rss, label %fin_no_proc
+chk_rss:
+  %peak_d = sub i64 %rss_peak, %rss0
+  %after_d = sub i64 %rss_after, %rss0
+  %grew = icmp sgt i64 %peak_d, 32
+  %after_le = icmp sle i64 %after_d, 32
+  %after_2x = mul i64 %after_d, 2
+  %reclaimed = icmp slt i64 %after_2x, %peak_d
+  %low_after = or i1 %after_le, %reclaimed
+  %rss_ok = and i1 %grew, %low_after
+  %all = and i1 %no_err, %rss_ok
+  %res = zext i1 %all to i32
+  call void @lml_test_record(ptr @t_alloc_small_cap, i32 %res)
+  ret void
+fin_no_proc:
+  %res_np = zext i1 %no_err to i32
+  call void @lml_test_record(ptr @t_alloc_small_cap, i32 %res_np)
+  ret void
+fail:
+  call void @lml_test_record(ptr @t_alloc_small_cap, i32 0)
+  ret void
+}
+
 define hidden void @test_linux_alloc_mt() nounwind {
 entry:
   call void @test_alloc_mt_stress()
   call void @test_alloc_xthread_reclaim()
   call void @test_alloc_low_used_reclaim()
   call void @test_alloc_bias_contention()
+  call void @test_alloc_small_cap_and_tail()
   ret void
 }

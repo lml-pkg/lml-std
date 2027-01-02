@@ -335,10 +335,68 @@ fallback:
 }
 
 declare dllimport i32 @GetCurrentProcessId()
+declare dllimport ptr @LoadLibraryExW(ptr, ptr, i32)
+declare dllimport ptr @GetProcAddress(ptr, ptr)
+declare dllimport i32 @FreeLibrary(ptr)
 
 ; API: Return the current process ID. Operating systems can reuse IDs after a process exits.
 define dso_local i32 @lml_os_pid() nounwind {
 entry:
   %p = call i32 @GetCurrentProcessId()
   ret i32 %p
+}
+
+; "bcryptprimitives.dll\0" in UTF-16LE
+@w_bcryptprimitives = private unnamed_addr constant [21 x i16] [
+  i16 98, i16 99, i16 114, i16 121, i16 112, i16 116, i16 112, i16 114,
+  i16 105, i16 109, i16 105, i16 116, i16 105, i16 118, i16 101, i16 115,
+  i16 46, i16 100, i16 108, i16 108, i16 0
+], align 2
+@s_process_prng = private unnamed_addr constant [12 x i8] c"ProcessPrng\00", align 1
+@g_process_prng = internal global ptr null, align 8
+
+; API: Fill len bytes with OS cryptographic randomness. Return 1 on success or 0 on invalid arguments or OS CSPRNG failure.
+define dso_local i32 @lml_os_random_bytes(ptr captures(address_is_null) %buf, i64 %len) nounwind {
+entry:
+  %neg = icmp slt i64 %len, 0
+  br i1 %neg, label %fail, label %chk_zero
+chk_zero:
+  %zero = icmp eq i64 %len, 0
+  br i1 %zero, label %ok, label %chk_buf
+chk_buf:
+  %is_null = icmp eq ptr %buf, null
+  br i1 %is_null, label %fail, label %get_fn
+get_fn:
+  %cached = load atomic ptr, ptr @g_process_prng acquire, align 8
+  %have_fn = icmp ne ptr %cached, null
+  br i1 %have_fn, label %invoke, label %resolve
+resolve:
+  ; LOAD_LIBRARY_SEARCH_SYSTEM32 = 0x00000800 (2048)
+  %mod = call ptr @LoadLibraryExW(ptr @w_bcryptprimitives, ptr null, i32 2048)
+  %mod_ok = icmp ne ptr %mod, null
+  br i1 %mod_ok, label %lookup, label %fail
+lookup:
+  %sym = call ptr @GetProcAddress(ptr %mod, ptr @s_process_prng)
+  %sym_ok = icmp ne ptr %sym, null
+  br i1 %sym_ok, label %publish, label %free_fail
+publish:
+  %cas = cmpxchg ptr @g_process_prng, ptr null, ptr %sym acq_rel acquire, align 8
+  %prev = extractvalue { ptr, i1 } %cas, 0
+  %won = extractvalue { ptr, i1 } %cas, 1
+  br i1 %won, label %invoke, label %drop_dup
+drop_dup:
+  %ig1 = call i32 @FreeLibrary(ptr %mod)
+  br label %invoke
+free_fail:
+  %ig0 = call i32 @FreeLibrary(ptr %mod)
+  br label %fail
+invoke:
+  %fn = phi ptr [ %cached, %get_fn ], [ %sym, %publish ], [ %prev, %drop_dup ]
+  %rc = call i32 %fn(ptr %buf, i64 %len)
+  %rc_ok = icmp ne i32 %rc, 0
+  br i1 %rc_ok, label %ok, label %fail
+ok:
+  ret i32 1
+fail:
+  ret i32 0
 }

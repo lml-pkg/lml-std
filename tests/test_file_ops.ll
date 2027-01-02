@@ -109,13 +109,16 @@ entry:
   %data = alloca [16 x i8], align 8
   %n = alloca i64, align 8
   store [16 x i8] zeroinitializer, ptr %data
-  %zero = call i32 @lml_fs_write_all(i64 -1, ptr null, i64 0, ptr %n)
+  %bad_z_w = call i32 @lml_fs_write_all(i64 -1, ptr null, i64 0, ptr %n)
+  %bad_z_r = call i32 @lml_fs_read_exact(i64 -1, ptr null, i64 0, ptr %n)
   %invalid = call i32 @lml_fs_write_all(i64 -1, ptr @digits, i64 -22, ptr %n)
   %w = call i64 @lml_fs_open(ptr %file, i32 1, i32 0)
+  %zero_w = call i32 @lml_fs_write_all(i64 %w, ptr null, i64 0, ptr %n)
   %written = call i32 @lml_fs_write_all(i64 %w, ptr @digits, i64 10, ptr %n)
   %wn = load i64, ptr %n, align 8
   %cw = call i32 @lml_fs_close(i64 %w)
   %r = call i64 @lml_fs_open_regular(ptr %file)
+  %zero_r = call i32 @lml_fs_read_exact(i64 %r, ptr null, i64 0, ptr %n)
   %full = call i32 @lml_fs_read_exact(i64 %r, ptr %data, i64 4, ptr null)
   %tail = getelementptr i8, ptr %data, i32 4
   %partial = call i32 @lml_fs_read_exact(i64 %r, ptr %tail, i64 7, ptr %n)
@@ -127,6 +130,9 @@ entry:
   %match = icmp eq i8 %ch, 52
   %p = icmp eq i32 %partial, 2
   %bad = icmp slt i32 %invalid, 0
+  %bz_w = icmp eq i32 %bad_z_w, -22
+  %bz_r = icmp eq i32 %bad_z_r, -22
+  %bad_fd_z = and i1 %bz_w, %bz_r
   %closes = or i32 %cw, %cr
   %clean = or i32 %closes, %eof
   %complete = icmp eq i32 %clean, 0
@@ -137,9 +143,11 @@ entry:
   %progress = and i1 %counts, %none
   %partial_ok = and i1 %p, %match
   %valid = and i1 %partial_ok, %progress
-  %failure = and i1 %complete, %bad
+  %failure0 = and i1 %complete, %bad
+  %failure = and i1 %failure0, %bad_fd_z
   %ok = and i1 %valid, %failure
-  %a = and i32 %zero, %written
+  %a0 = and i32 %zero_w, %zero_r
+  %a = and i32 %a0, %written
   %b = and i32 %a, %full
   %pass = select i1 %ok, i32 %b, i32 0
   call void @lml_test_record(ptr @transfers, i32 %pass)

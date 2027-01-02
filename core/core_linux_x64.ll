@@ -176,3 +176,10 @@ entry:
   %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},~{rcx},~{r11},~{memory}"(i64 55, i64 %fd, i64 %level, i64 %optname, i64 %optval, i64 %optlen_ptr)
   ret i64 %r
 }
+
+define hidden i64 @lml_linux_sys_getrandom(ptr %buf, i64 %len, i64 %flags) nounwind {
+entry:
+  ; __NR_getrandom = 318 on x86_64
+  %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}"(i64 318, ptr %buf, i64 %len, i64 %flags)
+  ret i64 %r
+}

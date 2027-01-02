@@ -157,10 +157,31 @@ entry:
 }
 
 declare i32 @getpid()
+declare void @arc4random_buf(ptr, i64)
 
 ; API: Return the current process ID. Operating systems can reuse IDs after a process exits.
 define dso_local i32 @lml_os_pid() nounwind {
 entry:
   %p = call i32 @getpid()
   ret i32 %p
+}
+
+; API: Fill len bytes with OS cryptographic randomness. Return 1 on success or 0 on invalid arguments or OS CSPRNG failure.
+define dso_local i32 @lml_os_random_bytes(ptr captures(address_is_null) %buf, i64 %len) nounwind {
+entry:
+  %neg = icmp slt i64 %len, 0
+  br i1 %neg, label %fail, label %chk_zero
+chk_zero:
+  %zero = icmp eq i64 %len, 0
+  br i1 %zero, label %ok, label %chk_buf
+chk_buf:
+  %is_null = icmp eq ptr %buf, null
+  br i1 %is_null, label %fail, label %fill
+fill:
+  call void @arc4random_buf(ptr %buf, i64 %len)
+  br label %ok
+ok:
+  ret i32 1
+fail:
+  ret i32 0
 }

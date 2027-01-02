@@ -7,7 +7,6 @@
 %struct.LmlPairList = type { ptr, i32, i32 }
 
 declare void @lml_free(ptr) nounwind
-declare ptr @memmove(ptr, ptr, i64) nounwind
 declare i32 @lml_str_cmp(ptr captures(none), ptr captures(none)) nounwind memory(read)
 declare void @lml_str_free_slot(ptr captures(none) %slot) nounwind
 declare ptr @lml_strdup(ptr) nounwind
@@ -16,6 +15,7 @@ declare i32 @lml_str_eq(ptr captures(address_is_null) %a, ptr captures(address_i
 declare i32 @lml_vec_reserve(ptr captures(none) %v, i32 %stride, i32 %additional) nounwind
 declare ptr @lml_vec_insert(ptr captures(none) %v, i32 %stride, i32 %idx) nounwind
 declare ptr @lml_vec_push(ptr captures(none) %v, i32 %stride) nounwind
+declare i32 @lml_vec_remove(ptr captures(none) %v, i32 %stride, i32 %idx) nounwind
 declare ptr @lml_str_dup_or_empty(ptr %s) nounwind
 
 @empty = private unnamed_addr constant [1 x i8] c"\00", align 1
@@ -150,28 +150,10 @@ entry:
   br i1 %ok, label %do_rm, label %done
 do_rm:
   %arr = load ptr, ptr %list, align 8
-  %i64 = sext i32 %idx to i64
-  %ep = getelementptr ptr, ptr %arr, i64 %i64
+  %ep = getelementptr ptr, ptr %arr, i32 %idx
   %old = load ptr, ptr %ep, align 8
-  %hn = icmp ne ptr %old, null
-  br i1 %hn, label %fr, label %shift
-fr:
   call void @lml_free(ptr %old)
-  br label %shift
-shift:
-  %nlen = sub i32 %len, 1
-  %rem = sub i32 %nlen, %idx
-  %has_r = icmp sgt i32 %rem, 0
-  br i1 %has_r, label %do_mv, label %st_len
-do_mv:
-  %np1 = add i64 %i64, 1
-  %src = getelementptr ptr, ptr %arr, i64 %np1
-  %r64 = sext i32 %rem to i64
-  %bytes = mul i64 %r64, 8
-  %mv = call ptr @memmove(ptr %ep, ptr %src, i64 %bytes)
-  br label %st_len
-st_len:
-  store i32 %nlen, ptr %lp, align 4
+  %rm = call i32 @lml_vec_remove(ptr %list, i32 8, i32 %idx)
   br label %done
 done:
   ret void
@@ -376,31 +358,10 @@ entry:
   br i1 %ok, label %do_rm, label %done
 do_rm:
   %arr = load ptr, ptr %m, align 8
-  %lp = getelementptr %struct.LmlStrI32Map, ptr %m, i64 0, i32 1
-  %len = load i32, ptr %lp, align 4
-  %i64 = sext i32 %idx to i64
-  %ep = getelementptr %struct.LmlStrI32Entry, ptr %arr, i64 %i64
+  %ep = getelementptr %struct.LmlStrI32Entry, ptr %arr, i32 %idx
   %k = load ptr, ptr %ep, align 8
-  %hn = icmp ne ptr %k, null
-  br i1 %hn, label %fr, label %shift
-fr:
   call void @lml_free(ptr %k)
-  br label %shift
-shift:
-  %nlen = sub i32 %len, 1
-  %rem = sub i32 %nlen, %idx
-  %has_r = icmp sgt i32 %rem, 0
-  br i1 %has_r, label %do_mv, label %st_len
-do_mv:
-  %np1 = add i64 %i64, 1
-  %src = getelementptr %struct.LmlStrI32Entry, ptr %arr, i64 %np1
-  %sz_e = ptrtoaddr ptr getelementptr (%struct.LmlStrI32Entry, ptr null, i64 1) to i64
-  %r64 = sext i32 %rem to i64
-  %bytes = mul i64 %r64, %sz_e
-  %mv = call ptr @memmove(ptr %ep, ptr %src, i64 %bytes)
-  br label %st_len
-st_len:
-  store i32 %nlen, ptr %lp, align 4
+  %rm = call i32 @lml_vec_remove(ptr %m, i32 16, i32 %idx)
   br label %done
 done:
   ret void

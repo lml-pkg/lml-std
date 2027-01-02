@@ -1810,6 +1810,8 @@ suite:
   %counts = zext i1 %two to i32
   call void @lml_test_record(ptr @t_counts, i32 %counts)
   call void @test_core()
+  call void @test_arena_oversized_retain()
+  call void @test_os_random_bytes()
   call void @test_decimal()
   call void @test_utf_sizes()
   call void @test_unicode()
@@ -1841,6 +1843,112 @@ finish:
   call void @lml_test_record(ptr @t_temp, i32 %ok)
   %rc = call i32 @lml_test_finish()
   ret i32 %rc
+}
+
+@t_arena_retain = private constant [25 x i8] c"core/arena_retain_cur\00\00\00\00"
+@t_os_random = private constant [21 x i8] c"core/os_random_bytes\00"
+declare void @lml_arena_reset(ptr)
+declare i32 @lml_os_random_bytes(ptr, i64)
+
+; Verify oversized allocations (both fresh alloc_new and recycled fl_take) link
+; behind arena->current when cur has more remaining space, avoiding extra blocks.
+define internal void @test_arena_oversized_retain() nounwind {
+entry:
+  %ar = alloca %struct.LmlArena, align 8
+  %ar2 = alloca %struct.LmlArena, align 8
+  %totp = getelementptr %struct.LmlArena, ptr %ar, i64 0, i32 3
+  %totp2 = getelementptr %struct.LmlArena, ptr %ar2, i64 0, i32 3
+
+  ; Path 1: alloc_new oversized allocation between two small allocations.
+  call void @lml_arena_init(ptr %ar, i64 4096)
+  %p1 = call ptr @lml_arena_alloc(ptr %ar, i64 64, i64 16)
+  %big = call ptr @lml_arena_alloc(ptr %ar, i64 8192, i64 16)
+  %t_mid = load i64, ptr %totp, align 8
+  %p2 = call ptr @lml_arena_alloc(ptr %ar, i64 64, i64 16)
+  %t_end = load i64, ptr %totp, align 8
+  %a1 = ptrtoaddr ptr %p1 to i64
+  %a2 = ptrtoaddr ptr %p2 to i64
+  %diff1 = sub i64 %a2, %a1
+  call void @lml_arena_free(ptr %ar)
+
+  ; Path 2: fl_take recycled block with 0 remaining space preserves cur.
+  call void @lml_arena_init(ptr %ar2, i64 4096)
+  %x1 = call ptr @lml_arena_alloc(ptr %ar2, i64 64, i64 16)
+  %x2 = call ptr @lml_arena_alloc(ptr %ar2, i64 4096, i64 16)
+  %t2_base = load i64, ptr %totp2, align 8
+  call void @lml_arena_reset(ptr %ar2)
+  %q1 = call ptr @lml_arena_alloc(ptr %ar2, i64 64, i64 16)
+  %qbig = call ptr @lml_arena_alloc(ptr %ar2, i64 4096, i64 16)
+  %q2 = call ptr @lml_arena_alloc(ptr %ar2, i64 64, i64 16)
+  %t2_end = load i64, ptr %totp2, align 8
+  %qa1 = ptrtoaddr ptr %q1 to i64
+  %qa2 = ptrtoaddr ptr %q2 to i64
+  %diff2 = sub i64 %qa2, %qa1
+  call void @lml_arena_free(ptr %ar2)
+
+  %nn0 = icmp ne ptr %p1, null
+  %nn1 = icmp ne ptr %big, null
+  %nn2 = icmp ne ptr %p2, null
+  %nn3 = icmp ne ptr %q1, null
+  %nn4 = icmp ne ptr %qbig, null
+  %nn5 = icmp ne ptr %q2, null
+  %c_tot1 = icmp eq i64 %t_mid, %t_end
+  %c_d1 = icmp eq i64 %diff1, 64
+  %c_tot2 = icmp eq i64 %t2_base, %t2_end
+  %c_d2 = icmp eq i64 %diff2, 64
+  %k0 = and i1 %nn0, %nn1
+  %k1 = and i1 %nn2, %nn3
+  %k2 = and i1 %nn4, %nn5
+  %k3 = and i1 %c_tot1, %c_d1
+  %k4 = and i1 %c_tot2, %c_d2
+  %k01 = and i1 %k0, %k1
+  %k23 = and i1 %k2, %k3
+  %k03 = and i1 %k01, %k23
+  %all = and i1 %k03, %k4
+  %res = zext i1 %all to i32
+  call void @lml_test_record(ptr @t_arena_retain, i32 %res)
+  ret void
+}
+
+define internal void @test_os_random_bytes() nounwind {
+entry:
+  %a = alloca [16 x i8], align 8
+  %b = alloca [16 x i8], align 8
+  store [16 x i8] zeroinitializer, ptr %a, align 8
+  store [16 x i8] zeroinitializer, ptr %b, align 8
+  %z_null = call i32 @lml_os_random_bytes(ptr null, i64 0)
+  %z_buf = call i32 @lml_os_random_bytes(ptr %a, i64 0)
+  %neg = call i32 @lml_os_random_bytes(ptr %a, i64 -1)
+  %null_pos = call i32 @lml_os_random_bytes(ptr null, i64 16)
+  %r1 = call i32 @lml_os_random_bytes(ptr %a, i64 16)
+  %r2 = call i32 @lml_os_random_bytes(ptr %b, i64 16)
+  %a0 = load i64, ptr %a, align 8
+  %ap1 = getelementptr i64, ptr %a, i64 1
+  %a1 = load i64, ptr %ap1, align 8
+  %b0 = load i64, ptr %b, align 8
+  %bp1 = getelementptr i64, ptr %b, i64 1
+  %b1 = load i64, ptr %bp1, align 8
+  %a_or = or i64 %a0, %a1
+  %b_or = or i64 %b0, %b1
+  %x0 = xor i64 %a0, %b0
+  %x1 = xor i64 %a1, %b1
+  %diff = or i64 %x0, %x1
+  %a_nz = icmp ne i64 %a_or, 0
+  %b_nz = icmp ne i64 %b_or, 0
+  %dist = icmp ne i64 %diff, 0
+  %ok_z = and i32 %z_null, %z_buf
+  %ok_r = and i32 %r1, %r2
+  %ok_pos = and i32 %ok_z, %ok_r
+  %bad_or = or i32 %neg, %null_pos
+  %c_ok = icmp eq i32 %ok_pos, 1
+  %c_bad = icmp eq i32 %bad_or, 0
+  %p0 = and i1 %c_ok, %c_bad
+  %p1 = and i1 %a_nz, %b_nz
+  %p2 = and i1 %p0, %p1
+  %all = and i1 %p2, %dist
+  %res = zext i1 %all to i32
+  call void @lml_test_record(ptr @t_os_random, i32 %res)
+  ret void
 }
 
 ; Run the redirected child only when the external test explicitly requests it.

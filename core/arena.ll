@@ -29,6 +29,25 @@ entry:
   ret void
 }
 
+; Link nblk into arena's active list. When cur has more remaining space than
+; nblk, insert nblk behind cur so cur's remaining space stays available until reset.
+define internal void @arena_link_block(ptr captures(none) %arena, ptr %cur, i64 %cur_rem, ptr %nblk, i64 %nblk_rem) nounwind memory(argmem: readwrite) {
+entry:
+  %has_cur = icmp ne ptr %cur, null
+  %keep_cur = icmp ult i64 %nblk_rem, %cur_rem
+  %behind = and i1 %has_cur, %keep_cur
+  br i1 %behind, label %link_behind, label %link_head
+link_behind:
+  %cur_nxt = load ptr, ptr %cur, align 8
+  store ptr %cur_nxt, ptr %nblk, align 8
+  store ptr %nblk, ptr %cur, align 8
+  ret void
+link_head:
+  store ptr %cur, ptr %nblk, align 8
+  store ptr %nblk, ptr %arena, align 8
+  ret void
+}
+
 define internal ptr @arena_alloc_impl(ptr captures(none) %arena, i64 %size, i64 %align, i1 %want_zero) nounwind {
 entry:
   %bad_sz = icmp slt i64 %size, 0
@@ -71,6 +90,7 @@ try_cur:
   %le_cap = icmp ule i64 %end_u, %bsz
   %nw = and i1 %no_wrap0, %no_wrap1
   %fits = and i1 %nw, %le_cap
+  %cur_rem_val = sub i64 %bsz, %used
   br i1 %fits, label %bump_cur, label %need_blk
 bump_cur:
   store i64 %end_u, ptr %used_p, align 8
@@ -88,6 +108,7 @@ ret_cur:
   ret ptr %res
 
 need_blk:
+  %cur_rem = phi i64 [ 0, %norm_align ], [ %cur_rem_val, %try_cur ]
   %f1 = getelementptr %struct.LmlArena, ptr %arena, i64 0, i32 1
   br label %fl_loop
 fl_loop:
@@ -117,10 +138,10 @@ fl_take:
   %fl_nxt_p = getelementptr %struct.LmlArenaBlock, ptr %blk, i64 0, i32 0
   %fl_nxt = load ptr, ptr %fl_nxt_p, align 8
   store ptr %fl_nxt, ptr %prev_pp, align 8
-  store ptr %cur, ptr %fl_nxt_p, align 8
   %fu_p = getelementptr %struct.LmlArenaBlock, ptr %blk, i64 0, i32 2
   store i64 %fend, ptr %fu_p, align 8
-  store ptr %blk, ptr %f0, align 8
+  %fl_rem = sub i64 %fsz, %fend
+  call void @arena_link_block(ptr %arena, ptr %cur, i64 %cur_rem, ptr %blk, i64 %fl_rem)
   %fres = getelementptr i8, ptr %fbase, i64 %fpad
   br i1 %want_zero, label %zero_fl, label %ret_fl
 zero_fl:
@@ -166,17 +187,16 @@ init_new:
   %hdr_i = sub i64 %pay_i, 64
   %hdr_off = sub i64 %hdr_i, %raw_i
   %nblk = getelementptr i8, ptr %raw, i64 %hdr_off
-  %np0 = getelementptr %struct.LmlArenaBlock, ptr %nblk, i64 0, i32 0
   %np1 = getelementptr %struct.LmlArenaBlock, ptr %nblk, i64 0, i32 1
   %np2 = getelementptr %struct.LmlArenaBlock, ptr %nblk, i64 0, i32 2
   %np3 = getelementptr %struct.LmlArenaBlock, ptr %nblk, i64 0, i32 3
   %np4 = getelementptr %struct.LmlArenaBlock, ptr %nblk, i64 0, i32 4
-  store ptr %cur, ptr %np0, align 8
   store i64 %want_pay, ptr %np1, align 8
   store i64 %size, ptr %np2, align 8
   store ptr %raw, ptr %np3, align 8
   store i64 %fresh_flag, ptr %np4, align 8
-  store ptr %nblk, ptr %f0, align 8
+  %nblk_rem = sub i64 %want_pay, %size
+  call void @arena_link_block(ptr %arena, ptr %cur, i64 %cur_rem, ptr %nblk, i64 %nblk_rem)
   %f3 = getelementptr %struct.LmlArena, ptr %arena, i64 0, i32 3
   %old_tot = load i64, ptr %f3, align 8
   %new_tot = add i64 %old_tot, %alloc_tot

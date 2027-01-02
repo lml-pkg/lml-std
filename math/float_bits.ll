@@ -15,6 +15,7 @@ declare float @lml_asinf(float)
 declare float @lml_acosf(float)
 declare double @lml_asin(double)
 declare double @lml_acos(double)
+declare hidden { double, double } @lml_math_two_sum_f64(double, double) nounwind memory(none)
 
 ; ============================================================================
 ; IEEE-754 binary16 (Half) <-> binary32 (float) branchless/low-branch exact conversion
@@ -152,10 +153,10 @@ entry:
   %tb = fmul double %td, %bd
   %ta = fmul double %td, %ad
   %nta = fneg double %ta
-  %terms = call { double, double } @two_sum_f64(double %tb, double %nta)
+  %terms = call { double, double } @lml_math_two_sum_f64(double %tb, double %nta)
   %step = extractvalue { double, double } %terms, 0
   %te = extractvalue { double, double } %terms, 1
-  %sum = call { double, double } @two_sum_f64(double %ad, double %step)
+  %sum = call { double, double } @lml_math_two_sum_f64(double %ad, double %step)
   %hi = extractvalue { double, double } %sum, 0
   %se = extractvalue { double, double } %sum, 1
   %lo = fadd double %te, %se
@@ -289,7 +290,7 @@ entry:
 ; The two widened binary32 products are exact.
 define internal float @round_products(double %a, double %b) nounwind memory(none) alwaysinline {
 entry:
-  %pair = call { double, double } @two_sum_f64(double %a, double %b)
+  %pair = call { double, double } @lml_math_two_sum_f64(double %a, double %b)
   %sum = extractvalue { double, double } %pair, 0
   %err = extractvalue { double, double } %pair, 1
   %d = call double @round_for_narrowing(double %sum, double %err, i1 false)
@@ -575,7 +576,7 @@ direct:
   ret double %single
 slope_check:
   %neg_a = fneg double %a
-  %slope = call { double, double } @two_sum_f64(double %b, double %neg_a)
+  %slope = call { double, double } @lml_math_two_sum_f64(double %b, double %neg_a)
   %e = extractvalue { double, double } %slope, 1
   %exact = fcmp oeq double %e, 0.0
   br i1 %exact, label %linear, label %check_weights
@@ -585,7 +586,7 @@ linear:
   ret double %l
 check_weights:
   %neg_t = fneg double %t
-  %weight = call { double, double } @two_sum_f64(double 1.0, double %neg_t)
+  %weight = call { double, double } @lml_math_two_sum_f64(double 1.0, double %neg_t)
   %werr = extractvalue { double, double } %weight, 1
   %representable = fcmp oeq double %werr, 0.0
   br i1 %representable, label %weighted, label %normalize
@@ -634,27 +635,27 @@ expand:
   %ql = extractvalue { double, double } %q, 1
   ; Recover the rounding errors of the large terms before combining
   ; them with the product residuals. Retain a sticky bit for ties.
-  %s = call { double, double } @two_sum_f64(double %hi, double %r)
+  %s = call { double, double } @lml_math_two_sum_f64(double %hi, double %r)
   %sh = extractvalue { double, double } %s, 0
   %sl = extractvalue { double, double } %s, 1
-  %top = call { double, double } @two_sum_f64(double %sh, double %qh)
+  %top = call { double, double } @lml_math_two_sum_f64(double %sh, double %qh)
   %h = extractvalue { double, double } %top, 0
   %top_err = extractvalue { double, double } %top, 1
-  %product_errors = call { double, double } @two_sum_f64(double %lo, double %ql)
+  %product_errors = call { double, double } @lml_math_two_sum_f64(double %lo, double %ql)
   %pe = extractvalue { double, double } %product_errors, 0
   %pe_tail = extractvalue { double, double } %product_errors, 1
-  %add_errors = call { double, double } @two_sum_f64(double %sl, double %top_err)
+  %add_errors = call { double, double } @lml_math_two_sum_f64(double %sl, double %top_err)
   %ae = extractvalue { double, double } %add_errors, 0
   %ae_tail = extractvalue { double, double } %add_errors, 1
-  %errors = call { double, double } @two_sum_f64(double %pe, double %ae)
+  %errors = call { double, double } @lml_math_two_sum_f64(double %pe, double %ae)
   %delta = extractvalue { double, double } %errors, 0
   %tail = extractvalue { double, double } %errors, 1
-  %sum = call { double, double } @two_sum_f64(double %h, double %delta)
+  %sum = call { double, double } @lml_math_two_sum_f64(double %h, double %delta)
   %v = extractvalue { double, double } %sum, 0
   %err = extractvalue { double, double } %sum, 1
   %tails = fadd double %pe_tail, %ae_tail
   %extra = fadd double %tails, %tail
-  %all = call { double, double } @two_sum_f64(double %err, double %extra)
+  %all = call { double, double } @lml_math_two_sum_f64(double %err, double %extra)
   %residual = extractvalue { double, double } %all, 0
   %sticky = extractvalue { double, double } %all, 1
   %adjusted = call double @round_for_narrowing(double %residual, double %sticky, i1 false)
@@ -759,20 +760,8 @@ entry:
   ret double %r
 }
 
-; Pure IEEE-754 TwoSum and Veltkamp/Dekker TwoProd (zero libm/CRT dependency on baseline x86_64 -O0).
-define internal { double, double } @two_sum_f64(double %a, double %b) nounwind memory(none) alwaysinline {
-entry:
-  %s = fadd double %a, %b
-  %v = fsub double %s, %a
-  %sv = fsub double %s, %v
-  %da = fsub double %a, %sv
-  %db = fsub double %b, %v
-  %e = fadd double %da, %db
-  %r0 = insertvalue { double, double } poison, double %s, 0
-  %r1 = insertvalue { double, double } %r0, double %e, 1
-  ret { double, double } %r1
-}
-
+; Pure IEEE-754 Veltkamp/Dekker TwoProd (zero libm/CRT dependency on baseline x86_64 -O0).
+; TwoSum is shared across lml/math via @lml_math_two_sum_f64 in libm_f64.ll.
 define internal { double, double } @two_prod_f64(double %a, double %b) nounwind memory(none) alwaysinline {
 entry:
   %p = fmul double %a, %b
@@ -832,7 +821,7 @@ entry:
   %cd = call { double, double } @two_prod_f64(double %c, double %d)
   %cd_h = extractvalue { double, double } %cd, 0
   %cd_l = extractvalue { double, double } %cd, 1
-  %s = call { double, double } @two_sum_f64(double %ab_h, double %cd_h)
+  %s = call { double, double } @lml_math_two_sum_f64(double %ab_h, double %cd_h)
   %sl = extractvalue { double, double } %s, 1
   %tl = fadd double %ab_l, %cd_l
   %err = fadd double %sl, %tl
@@ -852,9 +841,9 @@ check:
   %lmag = call double @llvm.fabs.f64(double %err)
   %quarter = fmul double %hmag, 0.25
   %narrow = fcmp olt double %lmag, %quarter
-  %t = call { double, double } @two_sum_f64(double %ab_l, double %cd_l)
+  %t = call { double, double } @lml_math_two_sum_f64(double %ab_l, double %cd_l)
   %te = extractvalue { double, double } %t, 1
-  %r = call { double, double } @two_sum_f64(double %sl, double %tl)
+  %r = call { double, double } @lml_math_two_sum_f64(double %sl, double %tl)
   %re = extractvalue { double, double } %r, 1
   %tail = fadd double %te, %re
   ; The scaled path has already excluded exact zero inputs. Even if
@@ -958,7 +947,7 @@ scale:
 ; Round the compensated sum once, including when rescaling loses bits.
 define internal double @rescale_sum(double %h, double %l, i32 %k) nounwind memory(none) {
 entry:
-  %sum = call { double, double } @two_sum_f64(double %h, double %l)
+  %sum = call { double, double } @lml_math_two_sum_f64(double %h, double %l)
   %v = extractvalue { double, double } %sum, 0
   %err = extractvalue { double, double } %sum, 1
   ; If the final rescaling rounds to a subnormal, avoid double rounding.
@@ -1083,7 +1072,7 @@ products:
   %ac_l = extractvalue { double, double } %ac, 1
   %w_h = fmul double -4.0, %ac_h
   %w_l = fmul double -4.0, %ac_l
-  %ds = call { double, double } @two_sum_f64(double %bb_h, double %w_h)
+  %ds = call { double, double } @lml_math_two_sum_f64(double %bb_h, double %w_h)
   %d_h = extractvalue { double, double } %ds, 0
   %d_l = extractvalue { double, double } %ds, 1
   %tl = fadd double %bb_l, %w_l

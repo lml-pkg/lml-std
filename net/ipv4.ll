@@ -46,12 +46,17 @@ digit:
   %decimal = icmp ult i8 %d, 10
   br i1 %decimal, label %accumulate, label %pack
 accumulate:
+  ; Reject leading zeroes in multi-digit octets (e.g. "0177.0.0.1", "127.00.0.1").
+  %first_d = icmp eq ptr %p, %start
+  %nz = icmp ne i32 %n, 0
+  %canonical = or i1 %first_d, %nz
   %base = mul i32 %n, 10
   %v = zext i8 %d to i32
   %value = add i32 %base, %v
   %fits = icmp ule i32 %value, 255
+  %ok_d = and i1 %canonical, %fits
   %next = getelementptr i8, ptr %p, i64 1
-  br i1 %fits, label %digit, label %fail
+  br i1 %ok_d, label %digit, label %fail
 pack:
   %empty = icmp eq ptr %p, %start
   br i1 %empty, label %fail, label %combine

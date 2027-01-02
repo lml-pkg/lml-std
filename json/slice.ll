@@ -4,6 +4,9 @@
 %struct.LmlJsonCursor = type { ptr, i32, i32 }
 
 declare void @lml_buf_clear(ptr captures(none)) nounwind
+declare void @lml_free(ptr) nounwind
+declare hidden i1 @lml_json_overlaps(ptr captures(none), ptr, i32) nounwind memory(read)
+declare hidden ptr @lml_json_snapshot(ptr captures(none), i32) nounwind
 declare i32 @lml_parse_f64_slice(ptr, i64, ptr captures(address_is_null), ptr captures(address_is_null)) nounwind memory(argmem: readwrite)
 declare i32 @lml_json_obj_scan_keys(ptr, i32, ptr, ptr, i32) nounwind
 declare i32 @lml_json_peek_ws(ptr captures(none)) nounwind
@@ -216,23 +219,189 @@ entry:
   ret i32 %result
 }
 
+; Exact RFC 8259 Section 6 number grammar over trimmed non-empty slice [p, p+l):
+;   -? ( 0 | [1-9][0-9]* ) ( '.' [0-9]+ )? ( [eE] [+-]? [0-9]+ )?
+define internal i1 @slice_is_json_number(ptr captures(none) %p, i32 %l) nounwind memory(argmem: read) {
+entry:
+  %c0 = load i8, ptr %p, align 1
+  %is_minus = icmp eq i8 %c0, 45
+  %i0 = zext i1 %is_minus to i32
+  %no_dig = icmp sge i32 %i0, %l
+  br i1 %no_dig, label %bad, label %int_first
+int_first:
+  %i0_64 = zext i32 %i0 to i64
+  %p0 = getelementptr i8, ptr %p, i64 %i0_64
+  %d0 = load i8, ptr %p0, align 1
+  %is_z = icmp eq i8 %d0, 48
+  br i1 %is_z, label %int_zero, label %int_nz
+int_zero:
+  %iz = add i32 %i0, 1
+  br label %chk_frac
+int_nz:
+  %g1 = icmp uge i8 %d0, 49
+  %l9 = icmp ule i8 %d0, 57
+  %nz_ok = and i1 %g1, %l9
+  br i1 %nz_ok, label %int_loop_init, label %bad
+int_loop_init:
+  %in0 = add i32 %i0, 1
+  br label %int_loop
+int_loop:
+  %ii = phi i32 [ %in0, %int_loop_init ], [ %ii1, %int_loop_step ]
+  %ii_end = icmp sge i32 %ii, %l
+  br i1 %ii_end, label %chk_frac, label %int_loop_chk
+int_loop_chk:
+  %ii64 = zext i32 %ii to i64
+  %iip = getelementptr i8, ptr %p, i64 %ii64
+  %iic = load i8, ptr %iip, align 1
+  %iid = sub i8 %iic, 48
+  %ii_dig = icmp ule i8 %iid, 9
+  br i1 %ii_dig, label %int_loop_step, label %chk_frac
+int_loop_step:
+  %ii1 = add i32 %ii, 1
+  br label %int_loop
+chk_frac:
+  %fi = phi i32 [ %iz, %int_zero ], [ %ii, %int_loop ], [ %ii, %int_loop_chk ]
+  %fi_end = icmp sge i32 %fi, %l
+  br i1 %fi_end, label %ok, label %chk_dot
+chk_dot:
+  %fi64 = zext i32 %fi to i64
+  %fip = getelementptr i8, ptr %p, i64 %fi64
+  %fic = load i8, ptr %fip, align 1
+  %is_dot = icmp eq i8 %fic, 46
+  br i1 %is_dot, label %frac_first, label %chk_exp_c
+frac_first:
+  %f1 = add i32 %fi, 1
+  %f1_oob = icmp sge i32 %f1, %l
+  br i1 %f1_oob, label %bad, label %frac_first_chk
+frac_first_chk:
+  %f1_64 = zext i32 %f1 to i64
+  %f1p = getelementptr i8, ptr %p, i64 %f1_64
+  %f1c = load i8, ptr %f1p, align 1
+  %f1d = sub i8 %f1c, 48
+  %f1_dig = icmp ule i8 %f1d, 9
+  br i1 %f1_dig, label %frac_loop_init, label %bad
+frac_loop_init:
+  %fl0 = add i32 %f1, 1
+  br label %frac_loop
+frac_loop:
+  %fj = phi i32 [ %fl0, %frac_loop_init ], [ %fj1, %frac_loop_step ]
+  %fj_end = icmp sge i32 %fj, %l
+  br i1 %fj_end, label %ok, label %frac_loop_chk
+frac_loop_chk:
+  %fj64 = zext i32 %fj to i64
+  %fjp = getelementptr i8, ptr %p, i64 %fj64
+  %fjc = load i8, ptr %fjp, align 1
+  %fjd = sub i8 %fjc, 48
+  %fj_dig = icmp ule i8 %fjd, 9
+  br i1 %fj_dig, label %frac_loop_step, label %chk_exp_c
+frac_loop_step:
+  %fj1 = add i32 %fj, 1
+  br label %frac_loop
+chk_exp_c:
+  %ei = phi i32 [ %fi, %chk_dot ], [ %fj, %frac_loop_chk ]
+  %ec = phi i8 [ %fic, %chk_dot ], [ %fjc, %frac_loop_chk ]
+  %el = icmp eq i8 %ec, 101
+  %eu = icmp eq i8 %ec, 69
+  %is_exp = or i1 %el, %eu
+  br i1 %is_exp, label %exp_sign, label %bad
+exp_sign:
+  %es = add i32 %ei, 1
+  %es_oob = icmp sge i32 %es, %l
+  br i1 %es_oob, label %bad, label %exp_sign_chk
+exp_sign_chk:
+  %es64 = zext i32 %es to i64
+  %esp = getelementptr i8, ptr %p, i64 %es64
+  %esc = load i8, ptr %esp, align 1
+  %is_ep = icmp eq i8 %esc, 43
+  %is_em = icmp eq i8 %esc, 45
+  %has_esgn = or i1 %is_ep, %is_em
+  %es_adv = zext i1 %has_esgn to i32
+  %ed0 = add i32 %es, %es_adv
+  %ed0_oob = icmp sge i32 %ed0, %l
+  br i1 %ed0_oob, label %bad, label %exp_loop
+exp_loop:
+  %ek = phi i32 [ %ed0, %exp_sign_chk ], [ %ek1, %exp_loop_step ]
+  %ek_end = icmp sge i32 %ek, %l
+  br i1 %ek_end, label %ok, label %exp_loop_chk
+exp_loop_chk:
+  %ek64 = zext i32 %ek to i64
+  %ekp = getelementptr i8, ptr %p, i64 %ek64
+  %ekc = load i8, ptr %ekp, align 1
+  %ekd = sub i8 %ekc, 48
+  %ek_dig = icmp ule i8 %ekd, 9
+  br i1 %ek_dig, label %exp_loop_step, label %bad
+exp_loop_step:
+  %ek1 = add i32 %ek, 1
+  br label %exp_loop
+ok:
+  ret i1 true
+bad:
+  ret i1 false
+}
+
 ; API: Clear the output and decode one complete JSON string to a byte buffer. Return 1 on success.
 define dso_local i32 @lml_json_slice_unquote(ptr %s, i32 %len, ptr captures(address_is_null) %out_buf) nounwind {
 entry:
   %jc = alloca %struct.LmlJsonCursor, align 8
-  call void @lml_buf_clear(ptr %out_buf)
+  %has_out = icmp ne ptr %out_buf, null
   %sn = icmp eq ptr %s, null
   %le0 = icmp sle i32 %len, 0
   %bad = or i1 %sn, %le0
-  br i1 %bad, label %ret0, label %validate
-validate:
-  %kind = call i32 @lml_json_validate(ptr %s, i32 %len)
-  %invalid = icmp eq i32 %kind, 0
-  br i1 %invalid, label %ret0, label %go
-go:
-  call void @lml_json_init(ptr %jc, ptr %s, i32 %len)
+  br i1 %bad, label %clear_fail, label %chk_alias
+chk_alias:
+  br i1 %has_out, label %test_overlap, label %parse_direct
+test_overlap:
+  %alias = call i1 @lml_json_overlaps(ptr %out_buf, ptr %s, i32 %len)
+  br i1 %alias, label %do_snapshot, label %clear_direct
+do_snapshot:
+  %snap = call ptr @lml_json_snapshot(ptr %s, i32 %len)
+  %oom = icmp eq ptr %snap, null
+  br i1 %oom, label %clear_fail, label %clear_snap
+clear_snap:
+  call void @lml_buf_clear(ptr %out_buf)
+  br label %parse
+clear_direct:
+  call void @lml_buf_clear(ptr %out_buf)
+  br label %parse_direct
+parse_direct:
+  br label %parse
+parse:
+  %src = phi ptr [ %snap, %clear_snap ], [ %s, %parse_direct ]
+  %owned = phi ptr [ %snap, %clear_snap ], [ null, %parse_direct ]
+  call void @lml_json_init(ptr %jc, ptr %src, i32 %len)
   %ok = call i32 @lml_json_parse_string_append_to_buf(ptr %jc, ptr %out_buf)
-  ret i32 %ok
+  %is_ok = icmp ne i32 %ok, 0
+  br i1 %is_ok, label %chk_end, label %parse_fail
+chk_end:
+  call void @lml_json_skip_ws(ptr %jc)
+  %pp = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 2
+  %pos = load i32, ptr %pp, align 4
+  %at_end = icmp eq i32 %pos, %len
+  br i1 %at_end, label %parse_ok, label %trailing_fail
+trailing_fail:
+  br i1 %has_out, label %trailing_clear, label %parse_fail
+trailing_clear:
+  call void @lml_buf_clear(ptr %out_buf)
+  br label %parse_fail
+parse_ok:
+  %has_own1 = icmp ne ptr %owned, null
+  br i1 %has_own1, label %free_ok, label %ret1
+free_ok:
+  call void @lml_free(ptr %owned)
+  br label %ret1
+ret1:
+  ret i32 1
+parse_fail:
+  %has_own0 = icmp ne ptr %owned, null
+  br i1 %has_own0, label %free_fail, label %ret0
+free_fail:
+  call void @lml_free(ptr %owned)
+  br label %ret0
+clear_fail:
+  br i1 %has_out, label %do_clear_fail, label %ret0
+do_clear_fail:
+  call void @lml_buf_clear(ptr %out_buf)
+  br label %ret0
 ret0:
   ret i32 0
 }
@@ -241,19 +410,36 @@ ret0:
 define dso_local i32 @lml_json_slice_parse_bool(ptr %s, i32 %len, ptr captures(address_is_null) %out_b) nounwind {
 entry:
   %jc = alloca %struct.LmlJsonCursor, align 8
+  %tmp = alloca i32, align 4
+  %has_out = icmp ne ptr %out_b, null
+  br i1 %has_out, label %init_out, label %chk_in
+init_out:
   store i32 0, ptr %out_b, align 4
+  br label %chk_in
+chk_in:
   %sn = icmp eq ptr %s, null
   %le0 = icmp sle i32 %len, 0
   %bad = or i1 %sn, %le0
-  br i1 %bad, label %ret0, label %validate
-validate:
-  %kind = call i32 @lml_json_validate(ptr %s, i32 %len)
-  %invalid = icmp eq i32 %kind, 0
-  br i1 %invalid, label %ret0, label %go
+  br i1 %bad, label %ret0, label %go
 go:
   call void @lml_json_init(ptr %jc, ptr %s, i32 %len)
-  %ok = call i32 @lml_json_parse_bool(ptr %jc, ptr %out_b)
-  ret i32 %ok
+  %ok = call i32 @lml_json_parse_bool(ptr %jc, ptr %tmp)
+  %is_ok = icmp ne i32 %ok, 0
+  br i1 %is_ok, label %chk_end, label %ret0
+chk_end:
+  call void @lml_json_skip_ws(ptr %jc)
+  %pp = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 2
+  %pos = load i32, ptr %pp, align 4
+  %at_end = icmp eq i32 %pos, %len
+  br i1 %at_end, label %commit, label %ret0
+commit:
+  br i1 %has_out, label %store_out, label %ret1
+store_out:
+  %v = load i32, ptr %tmp, align 4
+  store i32 %v, ptr %out_b, align 4
+  br label %ret1
+ret1:
+  ret i32 1
 ret0:
   ret i32 0
 }
@@ -262,19 +448,36 @@ ret0:
 define dso_local i32 @lml_json_slice_parse_i64(ptr %s, i32 %len, ptr captures(address_is_null) %out_v) nounwind {
 entry:
   %jc = alloca %struct.LmlJsonCursor, align 8
+  %tmp = alloca i64, align 8
+  %has_out = icmp ne ptr %out_v, null
+  br i1 %has_out, label %init_out, label %chk_in
+init_out:
   store i64 0, ptr %out_v, align 8
+  br label %chk_in
+chk_in:
   %sn = icmp eq ptr %s, null
   %le0 = icmp sle i32 %len, 0
   %bad = or i1 %sn, %le0
-  br i1 %bad, label %ret0, label %validate
-validate:
-  %kind = call i32 @lml_json_validate(ptr %s, i32 %len)
-  %invalid = icmp eq i32 %kind, 0
-  br i1 %invalid, label %ret0, label %go
+  br i1 %bad, label %ret0, label %go
 go:
   call void @lml_json_init(ptr %jc, ptr %s, i32 %len)
-  %ok = call i32 @lml_json_parse_i64(ptr %jc, ptr %out_v)
-  ret i32 %ok
+  %ok = call i32 @lml_json_parse_i64(ptr %jc, ptr %tmp)
+  %is_ok = icmp ne i32 %ok, 0
+  br i1 %is_ok, label %chk_end, label %ret0
+chk_end:
+  call void @lml_json_skip_ws(ptr %jc)
+  %pp = getelementptr %struct.LmlJsonCursor, ptr %jc, i32 0, i32 2
+  %pos = load i32, ptr %pp, align 4
+  %at_end = icmp eq i32 %pos, %len
+  br i1 %at_end, label %commit, label %ret0
+commit:
+  br i1 %has_out, label %store_out, label %ret1
+store_out:
+  %v = load i64, ptr %tmp, align 8
+  store i64 %v, ptr %out_v, align 8
+  br label %ret1
+ret1:
+  ret i32 1
 ret0:
   ret i32 0
 }
@@ -291,18 +494,10 @@ entry:
   %p = load ptr, ptr %tp, align 8
   %l = load i32, ptr %tl, align 4
   %le0 = icmp sle i32 %l, 0
-  br i1 %le0, label %ret0, label %validate
-validate:
-  %kind = call i32 @lml_json_validate(ptr %s, i32 %len)
-  %invalid = icmp eq i32 %kind, 0
-  br i1 %invalid, label %ret0, label %chk_lead
-chk_lead:
-  %c0 = load i8, ptr %p, align 1
-  %is_m = icmp eq i8 %c0, 45
-  %d0 = sub i8 %c0, 48
-  %is_d = icmp ule i8 %d0, 9
-  %ok_lead = or i1 %is_m, %is_d
-  br i1 %ok_lead, label %do_parse, label %ret0
+  br i1 %le0, label %ret0, label %chk_num
+chk_num:
+  %valid_num = call i1 @slice_is_json_number(ptr %p, i32 %l)
+  br i1 %valid_num, label %do_parse, label %ret0
 do_parse:
   %l64 = zext i32 %l to i64
   %ok = call i32 @lml_parse_f64_slice(ptr %p, i64 %l64, ptr %endp, ptr %val)
@@ -347,13 +542,18 @@ define dso_local i32 @lml_json_slice_parse_u64(ptr %s, i32 %len, ptr captures(no
 entry:
   %p = alloca ptr, align 8
   %n = alloca i32, align 4
-  %kind = call i32 @lml_json_validate(ptr %s, i32 %len)
-  %valid = icmp eq i32 %kind, 2
-  br i1 %valid, label %parse, label %fail
-parse:
   call void @slice_trim_ws(ptr %s, i32 %len, ptr %p, ptr %n)
   %start = load ptr, ptr %p, align 8
   %size = load i32, ptr %n, align 4
+  %empty = icmp sle i32 %size, 0
+  br i1 %empty, label %fail, label %chk_lead_zero
+chk_lead_zero:
+  %multi = icmp sgt i32 %size, 1
+  %c0 = load i8, ptr %start, align 1
+  %is_z = icmp eq i8 %c0, 48
+  %lead_zero = and i1 %multi, %is_z
+  br i1 %lead_zero, label %fail, label %parse
+parse:
   %ok = call i32 @lml_parse_u64_digits(ptr %start, i32 %size, i32 0, ptr %out)
   ret i32 %ok
 fail:

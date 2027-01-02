@@ -44,6 +44,7 @@ fail:
 declare void @lml_http_session_init(ptr)
 declare ptr @lml_http_session_borrow_handle(ptr, ptr)
 declare void @lml_http_session_close(ptr)
+declare i32 @lml_http_request_w(ptr, ptr, ptr, ptr, i16, i32, ptr, ptr, ptr, i32, i32, ptr, ptr, ptr)
 
 @t_http = private unnamed_addr constant [22 x i8] c"http/session_atomic_r\00", align 1
 @t_win_m7 = private unnamed_addr constant [23 x i8] c"win/m7_tolower_h7_mkdr\00", align 1
@@ -87,6 +88,8 @@ entry:
   call void @win_path_limit()
   call void @win_path_capacity()
   call void @win_unc_normalize()
+  call void @win_path_drive_root()
+  call void @win_http_security()
   call void @win_socket_contract()
   call void @win_affinity_contract()
   call void @test_thread_common()
@@ -201,15 +204,18 @@ entry:
   %av = call ptr @lml_os_argv()
   %bad_tcp = call i64 @lml_tcp_connect_ipv4(i32 0, i32 0, i32 1)
   %bad_send = call i32 @lml_tcp_send_all(i64 -1, ptr null, i64 -1)
+  %bad_send0 = call i32 @lml_tcp_send_all(i64 -1, ptr @suffix, i64 0)
   %c1 = icmp sgt i32 %index, 0
   %c2 = icmp eq i32 %ac, 0
   %c3 = icmp eq ptr %av, null
   %c4 = icmp eq i64 %bad_tcp, -1
   %c5 = icmp eq i32 %bad_send, 0
+  %c6 = icmp eq i32 %bad_send0, 0
   %a0 = and i1 %c1, %c2
   %a1 = and i1 %c3, %c4
   %a2 = and i1 %a0, %a1
-  %passed = and i1 %a2, %c5
+  %a3 = and i1 %c5, %c6
+  %passed = and i1 %a2, %a3
   %result = zext i1 %passed to i32
   call void @lml_test_record(ptr @t_win, i32 %result)
   ret void
@@ -317,8 +323,17 @@ entry:
   br i1 %bounded, label %poll, label %close
 poll:
   %read = call i32 @lml_tcp_recv(i64 %client, ptr %buf, i32 1, i32 0)
+  %r_null = call i32 @lml_tcp_recv(i64 %client, ptr null, i32 1, i32 0)
+  %s_null = call i32 @lml_tcp_send_timeout(i64 %client, ptr null, i32 1, i32 10)
+  %s_null0 = call i32 @lml_tcp_send_timeout(i64 %client, ptr null, i32 0, i32 10)
   %empty = icmp eq i32 %read, -1
-  %ok = and i1 %all, %empty
+  %rn_ok = icmp eq i32 %r_null, -2
+  %sn_ok = icmp eq i32 %s_null, 0
+  %sn0_ok = icmp eq i32 %s_null0, 1
+  %n0 = and i1 %rn_ok, %sn_ok
+  %n1 = and i1 %n0, %sn0_ok
+  %ok0 = and i1 %all, %empty
+  %ok = and i1 %ok0, %n1
   br label %close
 close:
   %pass = phi i1 [ false, %entry ], [ %ok, %poll ]
@@ -649,6 +664,104 @@ done:
   call void @lml_free(ptr %alt)
   call void @lml_free(ptr %storage)
   ret i1 %ok
+}
+
+@t_win_drive_root = private constant [25 x i8] c"win/path_drive_root_rej\00\00"
+@s_win_base_dir = private constant [7 x i8] c"C:\5Cdir\00"
+@s_win_root_bs = private constant [5 x i8] c"\5Cfoo\00"
+@s_win_root_fs = private constant [5 x i8] c"/foo\00"
+@s_win_inc_unc = private constant [6 x i8] c"\5C\5Csrv\00"
+@s_win_drv_rel = private constant [6 x i8] c"C:foo\00"
+
+define internal void @win_path_drive_root() nounwind {
+entry:
+  %out = alloca [64 x i8], align 1
+  store i8 88, ptr %out, align 1
+  %r1 = call i32 @lml_path_resolve_lexical(ptr @s_win_base_dir, ptr @s_win_root_bs, ptr %out, i32 64)
+  %z1 = load i8, ptr %out, align 1
+  store i8 88, ptr %out, align 1
+  %r2 = call i32 @lml_path_resolve_lexical(ptr @s_win_base_dir, ptr @s_win_root_fs, ptr %out, i32 64)
+  %z2 = load i8, ptr %out, align 1
+  store i8 88, ptr %out, align 1
+  %r3 = call i32 @lml_path_resolve_lexical(ptr @s_win_base_dir, ptr @s_win_inc_unc, ptr %out, i32 64)
+  %z3 = load i8, ptr %out, align 1
+  store i8 88, ptr %out, align 1
+  %r4 = call i32 @lml_path_resolve_lexical(ptr @s_win_base_dir, ptr @s_win_drv_rel, ptr %out, i32 64)
+  %z4 = load i8, ptr %out, align 1
+  %ro0 = or i32 %r1, %r2
+  %ro1 = or i32 %r3, %r4
+  %ro = or i32 %ro0, %ro1
+  %zo0 = or i8 %z1, %z2
+  %zo1 = or i8 %z3, %z4
+  %zo = or i8 %zo0, %zo1
+  %ok_r = icmp eq i32 %ro, 0
+  %ok_z = icmp eq i8 %zo, 0
+  %ok = and i1 %ok_r, %ok_z
+  %res = zext i1 %ok to i32
+  call void @lml_test_record(ptr @t_win_drive_root, i32 %res)
+  ret void
+}
+
+@t_win_http_sec = private constant [26 x i8] c"win/http_security_parity\00\00"
+@w_http_get = private unnamed_addr constant [4 x i16] [i16 71, i16 69, i16 84, i16 0], align 2
+@w_http_host = private unnamed_addr constant [10 x i16] [i16 49, i16 50, i16 55, i16 46, i16 48, i16 46, i16 48, i16 46, i16 49, i16 0], align 2
+@w_http_path = private unnamed_addr constant [2 x i16] [i16 47, i16 0], align 2
+; "Accept-Encoding: gzip"
+@w_hdr_ae1 = private unnamed_addr constant [22 x i16] [
+  i16 65, i16 99, i16 99, i16 101, i16 112, i16 116, i16 45, i16 69, i16 110, i16 99,
+  i16 111, i16 100, i16 105, i16 110, i16 103, i16 58, i16 32, i16 103, i16 122, i16 105, i16 112, i16 0
+], align 2
+; "aCcEpT-eNcOdInG: identity"
+@w_hdr_ae2 = private unnamed_addr constant [26 x i16] [
+  i16 97, i16 67, i16 99, i16 69, i16 112, i16 84, i16 45, i16 101, i16 78, i16 99,
+  i16 79, i16 100, i16 73, i16 110, i16 71, i16 58, i16 32, i16 105, i16 100, i16 101,
+  i16 110, i16 116, i16 105, i16 116, i16 121, i16 0
+], align 2
+; User-Agent with U+010A (> 255)
+@w_ua_hi = private unnamed_addr constant [4 x i16] [i16 117, i16 266, i16 97, i16 0], align 2
+; "X-Test: a\u010Ab"
+@w_hdr_hi = private unnamed_addr constant [12 x i16] [
+  i16 88, i16 45, i16 84, i16 101, i16 115, i16 116, i16 58, i16 32, i16 97, i16 266, i16 98, i16 0
+], align 2
+; "X-Test: a\u007Fb" (DEL 127)
+@w_hdr_del = private unnamed_addr constant [12 x i16] [
+  i16 88, i16 45, i16 84, i16 101, i16 115, i16 116, i16 58, i16 32, i16 97, i16 127, i16 98, i16 0
+], align 2
+
+define internal void @win_http_security() nounwind {
+entry:
+  %buf = alloca { ptr, i32, i32 }, align 8
+  %st = alloca i32, align 4
+  %err = alloca i32, align 4
+  store { ptr, i32, i32 } zeroinitializer, ptr %buf, align 8
+  %r1 = call i32 @lml_http_request_w(ptr null, ptr null, ptr @w_http_get, ptr @w_http_host, i16 80, i32 0, ptr @w_http_path, ptr @w_hdr_ae1, ptr null, i32 0, i32 1000, ptr %buf, ptr %st, ptr %err)
+  %e1 = load i32, ptr %err, align 4
+  %r2 = call i32 @lml_http_request_w(ptr null, ptr null, ptr @w_http_get, ptr @w_http_host, i16 80, i32 0, ptr @w_http_path, ptr @w_hdr_ae2, ptr null, i32 0, i32 1000, ptr %buf, ptr %st, ptr %err)
+  %e2 = load i32, ptr %err, align 4
+  %r3 = call i32 @lml_http_request_w(ptr null, ptr @w_ua_hi, ptr @w_http_get, ptr @w_http_host, i16 80, i32 0, ptr @w_http_path, ptr null, ptr null, i32 0, i32 1000, ptr %buf, ptr %st, ptr %err)
+  %e3 = load i32, ptr %err, align 4
+  %r4 = call i32 @lml_http_request_w(ptr null, ptr null, ptr @w_http_get, ptr @w_http_host, i16 80, i32 0, ptr @w_http_path, ptr @w_hdr_hi, ptr null, i32 0, i32 1000, ptr %buf, ptr %st, ptr %err)
+  %e4 = load i32, ptr %err, align 4
+  %r5 = call i32 @lml_http_request_w(ptr null, ptr null, ptr @w_http_get, ptr @w_http_host, i16 80, i32 0, ptr @w_http_path, ptr @w_hdr_del, ptr null, i32 0, i32 1000, ptr %buf, ptr %st, ptr %err)
+  %e5 = load i32, ptr %err, align 4
+  %ro0 = or i32 %r1, %r2
+  %ro1 = or i32 %r3, %r4
+  %ro2 = or i32 %ro0, %ro1
+  %ro = or i32 %ro2, %r5
+  %c_r = icmp eq i32 %ro, 0
+  %c1 = icmp eq i32 %e1, 87
+  %c2 = icmp eq i32 %e2, 87
+  %c3 = icmp eq i32 %e3, 87
+  %c4 = icmp eq i32 %e4, 87
+  %c5 = icmp eq i32 %e5, 87
+  %a0 = and i1 %c1, %c2
+  %a1 = and i1 %c3, %c4
+  %a2 = and i1 %a0, %a1
+  %a3 = and i1 %a2, %c5
+  %ok = and i1 %c_r, %a3
+  %res = zext i1 %ok to i32
+  call void @lml_test_record(ptr @t_win_http_sec, i32 %res)
+  ret void
 }
 
 define internal void @win_user_dirs() nounwind {

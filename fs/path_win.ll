@@ -124,7 +124,12 @@ check_rel:
   %abs = icmp ne i32 %is_a, 0
   br i1 %abs, label %use_rel, label %check_drive
 check_drive:
-  ; Never concatenate a drive-relative path into another directory.
+  ; Reject partially-qualified Windows paths: drive-root relative ("\foo", "/foo"),
+  ; incomplete UNC ("\\", "\\server"), and drive-relative ("C:foo").
+  %r0 = load i8, ptr %rel, align 1
+  %lead_sep = call i1 @lml_fs_path_separator(i8 %r0)
+  br i1 %lead_sep, label %fail, label %check_drive_colon
+check_drive_colon:
   %two = icmp uge i32 %rlen, 2
   br i1 %two, label %check_colon, label %do_join
 check_colon:

@@ -177,7 +177,9 @@ entry:
   %ts = alloca %struct.TimeSpec, align 8
   %bad_fd = icmp ugt i64 %fd, 2147483647
   %bad_cap = icmp sle i32 %cap, 0
-  %bad = or i1 %bad_fd, %bad_cap
+  %null_buf = icmp eq ptr %buf, null
+  %bad0 = or i1 %bad_fd, %bad_cap
+  %bad = or i1 %bad0, %null_buf
   br i1 %bad, label %ret_err, label %chk_mode
 
 chk_mode:
@@ -274,7 +276,11 @@ entry:
   %ts = alloca %struct.TimeSpec, align 8
   %bad_fd = icmp ugt i64 %fd, 2147483647
   %bad_len = icmp slt i32 %len, 0
-  %bad = or i1 %bad_fd, %bad_len
+  %pos_len = icmp sgt i32 %len, 0
+  %null_buf = icmp eq ptr %buf, null
+  %bad_buf = and i1 %pos_len, %null_buf
+  %bad0 = or i1 %bad_fd, %bad_len
+  %bad = or i1 %bad0, %bad_buf
   br i1 %bad, label %ret0, label %chk_zero
 
 chk_zero:

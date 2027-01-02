@@ -176,3 +176,10 @@ entry:
   %r = call i64 asm sideeffect "svc #0", "={x0},{x8},{x0},{x1},{x2},{x3},{x4},~{memory}"(i64 209, i64 %fd, i64 %level, i64 %optname, i64 %optval, i64 %optlen_ptr)
   ret i64 %r
 }
+
+define hidden i64 @lml_linux_sys_getrandom(ptr %buf, i64 %len, i64 %flags) nounwind {
+entry:
+  ; __NR_getrandom = 278 on aarch64
+  %r = call i64 asm sideeffect "svc #0", "={x0},{x8},{x0},{x1},{x2},~{memory}"(i64 278, ptr %buf, i64 %len, i64 %flags)
+  ret i64 %r
+}

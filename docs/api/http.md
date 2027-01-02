@@ -25,7 +25,7 @@ declare i32 @lml_http_request_w(ptr captures(address_is_null) %sess, ptr %user_a
 Use UTF-16 text, a byte body and milliseconds. HTTPS needs a session. Check both transport result and HTTP status; a response need not be 2xx.
 
 - [Implementation](../../http/http_linux.ll#L2549): linux-aarch64, linux-x86_64
-- [Implementation](../../http/http.ll#L852): windows-aarch64, windows-x86_64
+- [Implementation](../../http/http.ll#L872): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_netmath_regress.ll#L1000)
 
 ## lml_http_session_borrow_handle
@@ -37,7 +37,7 @@ declare ptr @lml_http_session_borrow_handle(ptr captures(address_is_null) %sess,
 Borrow the cached platform handle without an extra reference. Do not release it or race use with session_close.
 
 - [Implementation](../../http/http_linux.ll#L287): linux-aarch64, linux-x86_64
-- [Implementation](../../http/http.ll#L247): windows-aarch64, windows-x86_64
+- [Implementation](../../http/http.ll#L260): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_netmath_regress.ll#L1020)
 
 ## lml_http_session_close
@@ -49,7 +49,7 @@ declare void @lml_http_session_close(ptr captures(address_is_null) %sess)
 Detach the cached handle. For final shutdown, prevent new requests and wait for all users before closing.
 
 - [Implementation](../../http/http_linux.ll#L294): linux-aarch64, linux-x86_64
-- [Implementation](../../http/http.ll#L258): windows-aarch64, windows-x86_64
+- [Implementation](../../http/http.ll#L271): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_netmath_regress.ll#L1021)
 
 ## lml_http_session_init

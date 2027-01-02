@@ -178,7 +178,8 @@ return a `float`. Append `_f64` to these scalar and interval names for the
 See [math](../math/README.md) for edge cases.
 
 `lml/core`: `ptr @lml_alloc_zero_with_hugepage_hint(i64)` returns `lml_free`-owned zeroed storage;
-`void @lml_advise_hugepage(ptr, i64)` is optional advice only.
+`void @lml_advise_hugepage(ptr, i64)` is optional advice only;
+`i32 @lml_os_random_bytes(ptr, i64)` fills bytes from the OS CSPRNG (`getrandom`, `bcryptprimitives.dll!ProcessPrng`, `arc4random_buf`), returning `1` on success (`len == 0` succeeds immediately) and `0` on invalid arguments or OS failure.
 
 The [IPv4 parser and TCP functions](../net/README.md) in `lml/net` support
 Windows and Linux on x86-64 and Arm64, and macOS on Arm64. TCP uses Winsock

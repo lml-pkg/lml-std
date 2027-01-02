@@ -13,8 +13,8 @@ declare i32 @lml_http1_decode_chunked(ptr captures(address) %data, i32 %len, ptr
 
 Scan up to 16 MiB; optionally append chunks to a ByteBuf. Return 1 complete, 0 incomplete, -1 on error. Scan before writing to avoid partial output.
 
-- [Implementation](../../http1/response.ll#L405): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L224)
+- [Implementation](../../http1/response.ll#L482): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_streams.ll#L248)
 
 ## lml_http1_header_end
 
@@ -24,8 +24,8 @@ declare i32 @lml_http1_header_end(ptr captures(none) %data, i32 %len)
 
 Locate CRLF CRLF in a byte slice. Return offset after the marker or -1 if incomplete.
 
-- [Implementation](../../http1/response.ll#L42): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L220)
+- [Implementation](../../http1/response.ll#L111): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_streams.ll#L244)
 
 ## lml_http1_parse_headers
 
@@ -35,8 +35,8 @@ declare i32 @lml_http1_parse_headers(ptr captures(none) %data, i32 %hdr_end, ptr
 
 Read a response header ending at header_end. Return 1 for a parsed status, and report length (-1 if absent) and chunked flag.
 
-- [Implementation](../../http1/response.ll#L83): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L221)
+- [Implementation](../../http1/response.ll#L152): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_streams.ll#L245)
 
 ## lml_http1_post_json
 
@@ -46,5 +46,5 @@ declare i32 @lml_http1_post_json(ptr captures(address) %url, ptr captures(addres
 
 Plain HTTP POST to localhost or numeric IPv4, two optional trusted header lines. Replace output with a 2xx body; 0 on failure. No TLS.
 
-- [Implementation](../../http1/request.ll#L491): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L210)
+- [Implementation](../../http1/request.ll#L503): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_streams.ll#L234)

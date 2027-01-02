@@ -11,7 +11,7 @@ See [usage notes](../API.md) and [ABI layouts](../ABI.md).
 | [cli](cli.md) | 13 |
 | [collections](collections.md) | 28 |
 | [compress](compress.md) | 10 |
-| [core](core.md) | 141 |
+| [core](core.md) | 142 |
 | [fs](fs.md) | 39 |
 | [http](http.md) | 5 |
 | [http1](http1.md) | 4 |
@@ -21,4 +21,4 @@ See [usage notes](../API.md) and [ABI layouts](../ABI.md).
 | [process](process.md) | 8 |
 | [test](test.md) | 6 |
 | [thread](thread.md) | 16 |
-| **Total** | **434** |
+| **Total** | **435** |

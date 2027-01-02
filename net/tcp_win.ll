@@ -188,7 +188,13 @@ fail:
 ; API: Return 1 after sending all bytes, 0 on failure even after partial progress. Socket remains caller-owned.
 define dso_local i32 @lml_tcp_send_all(i64 %fd, ptr %buf, i64 %len) nounwind {
 entry:
-  %invalid = icmp slt i64 %len, 0
+  %bad_fd = icmp eq i64 %fd, -1
+  %bad_len = icmp slt i64 %len, 0
+  %pos_len = icmp sgt i64 %len, 0
+  %null_buf = icmp eq ptr %buf, null
+  %bad_buf = and i1 %pos_len, %null_buf
+  %b0 = or i1 %bad_fd, %bad_len
+  %invalid = or i1 %b0, %bad_buf
   br i1 %invalid, label %fail, label %loop
 loop:
   %off = phi i64 [ 0, %entry ], [ %off1, %cont ]

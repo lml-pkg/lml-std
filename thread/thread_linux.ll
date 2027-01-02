@@ -148,10 +148,15 @@ entry:
 ; API: Wake up to count waiters on an aligned futex word. Publish the condition separately with atomic ordering.
 define dso_local void @lml_futex_wake(ptr %addr, i32 %count) nounwind {
 entry:
+  %nonpos = icmp sle i32 %count, 0
+  br i1 %nonpos, label %done, label %wake
+wake:
   %ai = ptrtoint ptr %addr to i64
   %cv = zext i32 %count to i64
   ; FUTEX_WAKE_PRIVATE = 129
   %r = call i64 @lml_linux_syscall6_by_id(i32 26, i64 %ai, i64 129, i64 %cv, i64 0, i64 0, i64 0)
+  br label %done
+done:
   ret void
 }
 

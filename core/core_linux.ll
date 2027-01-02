@@ -8,6 +8,7 @@ declare ptr @memcpy(ptr, ptr, i64)
 declare i64 @llvm.ctlz.i64(i64, i1 immarg)
 
 declare void @lml_cpu_relax()
+declare hidden i64 @lml_linux_sys_getrandom(ptr, i64, i64) nounwind
 declare i64 @lml_linux_syscall1_by_id(i32, i64)
 declare i64 @lml_linux_syscall2_by_id(i32, i64, i64)
 declare i64 @lml_linux_syscall3_by_id(i32, i64, i64, i64)
@@ -80,10 +81,10 @@ entry:
   i64, [7 x i64]
 }
 
-; 512-byte cache-line-aligned shard:
-;   CL0 (0..63):    lock(0), lock_pad(1)
-;   CL1.. (64..511): pages[28](2), full[28](3)
-%struct.MiShard = type { i32, [15 x i32], [28 x ptr], [28 x ptr] }
+; 768-byte cache-line-aligned shard:
+;   CL0 (0..63):     lock(0), lock_pad(1)
+;   CL1.. (64..767): pages[28](2), full[28](3), full_tail[28](4), pad(5)
+%struct.MiShard = type { i32, [15 x i32], [28 x ptr], [28 x ptr], [28 x ptr], [4 x i64] }
 
 ; 64-byte cache-line-aligned medium bucket:
 ;   lock(0), count(1), head(2), pad(3)
@@ -108,7 +109,7 @@ entry:
   i32 12,   i32 10,   i32 9,   i32 7
 ], align 64
 
-; 32 sharded heaps indexed by stack-pointer Fibonacci hash (16 KiB .bss).
+; 32 sharded heaps indexed by stack-pointer Fibonacci hash (24 KiB .bss).
 @g_shards = internal global [32 x %struct.MiShard] zeroinitializer, align 64
 
 ; 4 per-bucket medium caches (16K, 32K, 64K, 128K), each on its own cache line.
@@ -431,6 +432,58 @@ clear_self:
   ret void
 }
 
+define internal void @list_push_full(ptr %head_slot, ptr %tail_slot, ptr %page) nounwind {
+entry:
+  %old = load ptr, ptr %head_slot, align 8
+  %prev_p = getelementptr %struct.MiPage, ptr %page, i64 0, i32 6
+  %next_p = getelementptr %struct.MiPage, ptr %page, i64 0, i32 7
+  store ptr null, ptr %prev_p, align 8
+  store ptr %old, ptr %next_p, align 8
+  %has_old = icmp ne ptr %old, null
+  br i1 %has_old, label %fix_old, label %set_tail
+fix_old:
+  %old_prev = getelementptr %struct.MiPage, ptr %old, i64 0, i32 6
+  store ptr %page, ptr %old_prev, align 8
+  br label %set_head
+set_tail:
+  store ptr %page, ptr %tail_slot, align 8
+  br label %set_head
+set_head:
+  store ptr %page, ptr %head_slot, align 8
+  ret void
+}
+
+define internal void @list_unlink_full(ptr %head_slot, ptr %tail_slot, ptr %page) nounwind {
+entry:
+  %prev_p = getelementptr %struct.MiPage, ptr %page, i64 0, i32 6
+  %next_p = getelementptr %struct.MiPage, ptr %page, i64 0, i32 7
+  %prev = load ptr, ptr %prev_p, align 8
+  %next = load ptr, ptr %next_p, align 8
+  %has_prev = icmp ne ptr %prev, null
+  br i1 %has_prev, label %link_prev, label %link_head
+link_prev:
+  %pp_next = getelementptr %struct.MiPage, ptr %prev, i64 0, i32 7
+  store ptr %next, ptr %pp_next, align 8
+  br label %chk_next
+link_head:
+  store ptr %next, ptr %head_slot, align 8
+  br label %chk_next
+chk_next:
+  %has_next = icmp ne ptr %next, null
+  br i1 %has_next, label %link_next, label %link_tail
+link_next:
+  %nn_prev = getelementptr %struct.MiPage, ptr %next, i64 0, i32 6
+  store ptr %prev, ptr %nn_prev, align 8
+  br label %clear_self
+link_tail:
+  store ptr %prev, ptr %tail_slot, align 8
+  br label %clear_self
+clear_self:
+  store ptr null, ptr %prev_p, align 8
+  store ptr null, ptr %next_p, align 8
+  ret void
+}
+
 ; Atomically drain page->xthread_free onto page->free and decrement page->used.
 ; Caller MUST hold shard_lock(page->shard_idx).
 define internal i32 @page_drain_xthread(ptr %page) nounwind {
@@ -503,22 +556,27 @@ drain_xf:
   ret void
 }
 
-; Bias xthread_free low 5-bit trigger counter when 0 < used < 32 so that
-; freeing the final live block remotely reliably triggers O(1) page reclamation.
+; Bias xthread_free low 5-bit trigger counter when 0 < used < min(32, cap) so that
+; freeing the final live block remotely reliably triggers O(1) page reclamation
+; without over-triggering %hit_small on small-capacity bins (19..27).
 ; Caller MUST hold shard_lock(page->shard_idx). Returns updated page->used.
 define internal i32 @page_seed_bias(ptr %page, i32 %used_in) nounwind {
 entry:
   %xf_ptr = getelementptr %struct.MiPage, ptr %page, i64 0, i32 15
   %used_p = getelementptr %struct.MiPage, ptr %page, i64 0, i32 4
+  %cap_p = getelementptr %struct.MiPage, ptr %page, i64 0, i32 10
+  %cap = load i32, ptr %cap_p, align 4
+  %cap_lt32 = icmp slt i32 %cap, 32
+  %target = select i1 %cap_lt32, i32 %cap, i32 32
   br label %outer
 outer:
   %used = phi i32 [ %used_in, %entry ], [ %u_after, %re_drain ]
   %in_lo = icmp sgt i32 %used, 0
-  %in_hi = icmp slt i32 %used, 32
+  %in_hi = icmp slt i32 %used, %target
   %need = and i1 %in_lo, %in_hi
   br i1 %need, label %prep, label %done
 prep:
-  %bias32 = sub i32 32, %used
+  %bias32 = sub i32 %target, %used
   %bias = zext i32 %bias32 to i64
   %w0 = load atomic i64, ptr %xf_ptr monotonic, align 8
   br label %cas_loop
@@ -553,6 +611,7 @@ define internal ptr @alloc_small_slow(ptr %shard, i64 %shard_idx, i64 %bin, i64 
 entry:
   %pages_slot = getelementptr %struct.MiShard, ptr %shard, i64 0, i32 2, i64 %bin
   %full_slot = getelementptr %struct.MiShard, ptr %shard, i64 0, i32 3, i64 %bin
+  %full_tail_slot = getelementptr %struct.MiShard, ptr %shard, i64 0, i32 4, i64 %bin
   %p0 = load ptr, ptr %pages_slot, align 8
   br label %scan_pages
 
@@ -581,7 +640,7 @@ move_to_full:
   call void @list_unlink(ptr %pages_slot, ptr %cur)
   %inf_p = getelementptr %struct.MiPage, ptr %cur, i64 0, i32 5
   store i32 1, ptr %inf_p, align 4
-  call void @list_push(ptr %full_slot, ptr %cur)
+  call void @list_push_full(ptr %full_slot, ptr %full_tail_slot, ptr %cur)
   br label %scan_pages
 
 take_from_page_free:
@@ -658,29 +717,26 @@ sweep_next:
 
 sweep_done:
   ; If full[bin] has pages past depth 16, rotate the scanned prefix [f0..flast]
-  ; to the back so deeper full pages are visited round-robin and never stranded.
-  br i1 %has_fc, label %rot_find_tail, label %alloc_new_page
-
-rot_find_tail:
-  %rt_cur = phi ptr [ %fcur, %sweep_done ], [ %rt_nxt, %rot_find_tail ]
-  %rt_np = getelementptr %struct.MiPage, ptr %rt_cur, i64 0, i32 7
-  %rt_nxt = load ptr, ptr %rt_np, align 8
-  %rt_done = icmp eq ptr %rt_nxt, null
-  br i1 %rt_done, label %rot_splice, label %rot_find_tail
+  ; to the back in O(1) using full_tail[bin] so deeper full pages are visited
+  ; round-robin without walking the full list under shard_lock.
+  br i1 %has_fc, label %rot_splice, label %alloc_new_page
 
 rot_splice:
+  %rt_tail = load ptr, ptr %full_tail_slot, align 8
+  %rt_np = getelementptr %struct.MiPage, ptr %rt_tail, i64 0, i32 7
   %fcur_pp = getelementptr %struct.MiPage, ptr %fcur, i64 0, i32 6
   %f0_pp = getelementptr %struct.MiPage, ptr %f0, i64 0, i32 6
   %flast_np = getelementptr %struct.MiPage, ptr %flast, i64 0, i32 7
   store ptr %fcur, ptr %full_slot, align 8
   store ptr null, ptr %fcur_pp, align 8
   store ptr %f0, ptr %rt_np, align 8
-  store ptr %rt_cur, ptr %f0_pp, align 8
+  store ptr %rt_tail, ptr %f0_pp, align 8
   store ptr null, ptr %flast_np, align 8
+  store ptr %flast, ptr %full_tail_slot, align 8
   br label %alloc_new_page
 
 revive_full:
-  call void @list_unlink(ptr %full_slot, ptr %fcur)
+  call void @list_unlink_full(ptr %full_slot, ptr %full_tail_slot, ptr %fcur)
   %finf_p = getelementptr %struct.MiPage, ptr %fcur, i64 0, i32 5
   store i32 0, ptr %finf_p, align 4
   call void @list_push(ptr %pages_slot, ptr %fcur)
@@ -772,6 +828,7 @@ check_empty:
   %bin64 = zext i32 %bin to i64
   %pages_slot = getelementptr %struct.MiShard, ptr %shard, i64 0, i32 2, i64 %bin64
   %full_slot = getelementptr %struct.MiShard, ptr %shard, i64 0, i32 3, i64 %bin64
+  %full_tail_slot = getelementptr %struct.MiShard, ptr %shard, i64 0, i32 4, i64 %bin64
   %inf_p = getelementptr %struct.MiPage, ptr %page, i64 0, i32 5
   %inf = load i32, ptr %inf_p, align 4
   %is_empty = icmp eq i32 %u_fin, 0
@@ -788,8 +845,14 @@ handle_empty:
   %keep_warm = and i1 %not_full, %no_sibs
   br i1 %keep_warm, label %unlock_done, label %unlink_purge
 unlink_purge:
-  %src_slot = select i1 %not_full, ptr %pages_slot, ptr %full_slot
-  call void @list_unlink(ptr %src_slot, ptr %page)
+  br i1 %not_full, label %unlink_pages_purge, label %unlink_full_purge
+unlink_pages_purge:
+  call void @list_unlink(ptr %pages_slot, ptr %page)
+  br label %do_remote_purge
+unlink_full_purge:
+  call void @list_unlink_full(ptr %full_slot, ptr %full_tail_slot, ptr %page)
+  br label %do_remote_purge
+do_remote_purge:
   call void @lock_release(ptr %shard)
   call void @purge_64k_page(ptr %page)
   ret void
@@ -797,7 +860,7 @@ handle_nonempty:
   %was_full = icmp ne i32 %inf, 0
   br i1 %was_full, label %move_active, label %unlock_done
 move_active:
-  call void @list_unlink(ptr %full_slot, ptr %page)
+  call void @list_unlink_full(ptr %full_slot, ptr %full_tail_slot, ptr %page)
   store i32 0, ptr %inf_p, align 4
   call void @list_push(ptr %pages_slot, ptr %page)
   br label %unlock_done
@@ -1012,7 +1075,8 @@ local_chk_full:
 local_unfull:
   %pages_sl2 = getelementptr %struct.MiShard, ptr %shard, i64 0, i32 2, i64 %bin64
   %full_sl2 = getelementptr %struct.MiShard, ptr %shard, i64 0, i32 3, i64 %bin64
-  call void @list_unlink(ptr %full_sl2, ptr %page)
+  %full_tail_sl2 = getelementptr %struct.MiShard, ptr %shard, i64 0, i32 4, i64 %bin64
+  call void @list_unlink_full(ptr %full_sl2, ptr %full_tail_sl2, ptr %page)
   store i32 0, ptr %inf_pf, align 4
   ; Move local_free to free if free is empty so the next fast-path alloc hits immediately.
   %cur_fr = load ptr, ptr %page, align 8
@@ -1055,8 +1119,15 @@ local_empty:
 local_purge:
   %pages_sl = getelementptr %struct.MiShard, ptr %shard, i64 0, i32 2, i64 %bin64
   %full_sl = getelementptr %struct.MiShard, ptr %shard, i64 0, i32 3, i64 %bin64
-  %src_sl = select i1 %not_full, ptr %pages_sl, ptr %full_sl
-  call void @list_unlink(ptr %src_sl, ptr %page)
+  %full_tail_sl = getelementptr %struct.MiShard, ptr %shard, i64 0, i32 4, i64 %bin64
+  br i1 %not_full, label %local_purge_pages, label %local_purge_full
+local_purge_pages:
+  call void @list_unlink(ptr %pages_sl, ptr %page)
+  br label %do_local_purge
+local_purge_full:
+  call void @list_unlink_full(ptr %full_sl, ptr %full_tail_sl, ptr %page)
+  br label %do_local_purge
+do_local_purge:
   call void @lock_release(ptr %shard)
   call void @purge_64k_page(ptr %page)
   ret void
@@ -1328,4 +1399,38 @@ startup:
 host:
   %vector = load ptr, ptr @environ, align 8
   ret ptr %vector
+}
+
+; API: Fill len bytes with OS cryptographic randomness. Return 1 on success or 0 on invalid arguments or OS CSPRNG failure.
+define dso_local i32 @lml_os_random_bytes(ptr captures(address_is_null) %buf, i64 %len) nounwind {
+entry:
+  %neg = icmp slt i64 %len, 0
+  br i1 %neg, label %fail, label %chk_zero
+chk_zero:
+  %zero = icmp eq i64 %len, 0
+  br i1 %zero, label %ok, label %chk_buf
+chk_buf:
+  %is_null = icmp eq ptr %buf, null
+  br i1 %is_null, label %fail, label %loop
+loop:
+  %off = phi i64 [ 0, %chk_buf ], [ %off_next, %step ]
+  %p = getelementptr i8, ptr %buf, i64 %off
+  %rem = sub i64 %len, %off
+  %n = call i64 @lml_linux_sys_getrandom(ptr %p, i64 %rem, i64 0)
+  %pos = icmp sgt i64 %n, 0
+  br i1 %pos, label %adv, label %chk_eintr
+chk_eintr:
+  %eintr = icmp eq i64 %n, -4
+  br i1 %eintr, label %step, label %fail
+adv:
+  %off_adv = add i64 %off, %n
+  %done = icmp uge i64 %off_adv, %len
+  br i1 %done, label %ok, label %step
+step:
+  %off_next = phi i64 [ %off, %chk_eintr ], [ %off_adv, %adv ]
+  br label %loop
+ok:
+  ret i32 1
+fail:
+  ret i32 0
 }

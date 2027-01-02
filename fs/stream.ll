@@ -25,11 +25,13 @@ done:
 ; API: Read len bytes. Return 1 for complete, 0 for initial EOF, 2 for partial EOF or negative errno. Optional i64 progress receives the transferred length.
 define dso_local i32 @lml_fs_read_exact(i64 %fd, ptr %buf, i64 %len, ptr captures(address_is_null) %progress) nounwind {
 entry:
+  %bad_fd = icmp slt i64 %fd, 0
   %neg = icmp slt i64 %len, 0
   %null = icmp eq ptr %buf, null
   %empty = icmp eq i64 %len, 0
   %bad = or i1 %neg, %null
-  %invalid = select i1 %empty, i1 false, i1 %bad
+  %bad_io = select i1 %empty, i1 false, i1 %bad
+  %invalid = or i1 %bad_fd, %bad_io
   br i1 %invalid, label %reject, label %loop
 reject:
   call void @save_progress(ptr %progress, i64 0)
@@ -64,6 +66,11 @@ full:
 define dso_local i32 @lml_fs_write_all(i64 %fd, ptr %buf, i64 %len, ptr captures(address_is_null) %progress) nounwind {
 entry:
   call void @save_progress(ptr %progress, i64 0)
+  %bad_fd = icmp slt i64 %fd, 0
+  br i1 %bad_fd, label %bad_arg, label %chk_empty
+bad_arg:
+  ret i32 -22
+chk_empty:
   %empty = icmp eq i64 %len, 0
   br i1 %empty, label %success, label %write
 write:
