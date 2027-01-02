@@ -118,3 +118,20 @@ entry:
   %ready = select i1 %again, i32 0, i32 %r
   ret i32 %ready
 }
+
+define hidden i32 @lml_proc_poll_wait(ptr %fds, i32 %nfds) nounwind {
+entry:
+  br label %wait
+wait:
+  %rc = call i32 @poll(ptr %fds, i32 %nfds, i32 -1)
+  %r = call i32 @checked(i32 %rc)
+  %again = icmp eq i32 %r, -4
+  br i1 %again, label %wait, label %done
+done:
+  ret i32 %r
+}
+
+define hidden i64 @lml_proc_pipe_chunk() nounwind memory(none) {
+entry:
+  ret i64 512
+}

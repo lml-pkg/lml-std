@@ -32,9 +32,9 @@ A nonnegative `timeout_ms` starts after launch. Zero waits indefinitely. The sam
 
 ## Filters
 
-`lml_process_run_filter(argv, bytes, len, out)` takes a **null-terminated** pointer vector with the executable path in `argv[0]`. It writes input, closes stdin, reads stdout and discards stderr. Use a separate initialized `LmlByteBuf`. Success requires a complete transfer and exit code zero. Failure returns 0 with empty output.
+`lml_process_run_filter(argv, bytes, len, out)` takes a **null-terminated** pointer vector with the executable path in `argv[0]`. It feeds input to stdin, closes stdin when done, captures stdout and discards stderr. Use a separate initialized `LmlByteBuf`. Success requires a complete transfer and exit code zero. Failure returns 0 with empty output.
 
-Use only bounded filters that drain stdin before producing output. A filter that fills stdout before reading its input can deadlock. If a reader closes early, the filter and Linux worker writer report a failed transfer. On POSIX they use `lml_fs_write_pipe_all` to handle SIGPIPE on the writing thread.
+On Linux and macOS, stdin writes and stdout reads are multiplexed via `ppoll`/`poll` in `PIPE_BUF`-bounded chunks so streaming filters (such as `/bin/cat`) handle inputs larger than the OS pipe buffer without deadlocking. On Windows, input is written sequentially before reading stdout, so use only bounded filters that drain stdin before filling stdout. If a reader closes early, the filter and Linux worker writer report a failed transfer. On POSIX they use `lml_fs_write_pipe_all` to handle SIGPIPE on the writing thread.
 
 ## Linux workers
 

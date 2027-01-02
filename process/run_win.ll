@@ -12,6 +12,9 @@ declare i32 @lml_cli_quote_windows(i32, ptr captures(address_is_null), ptr)
 declare i32 @lml_utf8_validate(ptr captures(address_is_null), i32, ptr captures(address_is_null))
 declare ptr @lml_utf8_to_utf16_alloc(ptr captures(address_is_null), i32)
 declare hidden ptr @lml_fs_path_wide_checked(ptr, ptr captures(address_is_null))
+declare i32 @lml_fs_write_pipe_all(i64, ptr, i64, ptr captures(address_is_null)) nounwind
+declare i32 @lml_fs_close(i64) nounwind
+declare hidden i32 @lml_proc_drain(i64, ptr, i32, i64, i64) nounwind
 declare dllimport ptr @GetCurrentProcess()
 declare dllimport ptr @GetStdHandle(i32)
 declare dllimport i32 @GetLastError()
@@ -337,4 +340,19 @@ error:
   %eof = icmp eq i32 %code, 109
   %result = select i1 %eof, i32 1, i32 -1
   ret i32 %result
+}
+
+define hidden i32 @lml_proc_filter_io(i64 %wr, i64 %rd, ptr %body, i64 %body_len, ptr %out_buf, i32 %max_bytes) nounwind {
+entry:
+  %written = call i32 @lml_fs_write_pipe_all(i64 %wr, ptr %body, i64 %body_len, ptr null)
+  %cw = call i32 @lml_fs_close(i64 %wr)
+  %sent = icmp eq i32 %written, 1
+  %closed = icmp eq i32 %cw, 0
+  %ok = and i1 %sent, %closed
+  br i1 %ok, label %collect, label %fail
+collect:
+  %read = call i32 @lml_proc_drain(i64 %rd, ptr %out_buf, i32 %max_bytes, i64 0, i64 0)
+  ret i32 %read
+fail:
+  ret i32 -1
 }

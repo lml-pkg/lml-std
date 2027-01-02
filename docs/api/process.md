@@ -58,7 +58,7 @@ Run counted argv with optional cwd and optional append capture (stdout_only or m
 declare i32 @lml_process_run_filter(ptr %argv, ptr %body, i32 %body_len, ptr %out_body_buf)
 ```
 
-Run a null-terminated argv, write input then read stdout into a cleared buffer. Use only filters that drain input first. Return 1 on exit zero and complete transfer, 0 on failure.
+Run a null-terminated argv, feed input to stdin and capture stdout into a cleared buffer (duplex pipe I/O on POSIX; sequential on Windows). Return 1 on exit zero and complete transfer, 0 on failure.
 
 - [Implementation](../../process/command.ll#L256): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_command.ll#L122)

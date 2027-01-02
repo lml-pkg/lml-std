@@ -168,7 +168,7 @@ declare i32 @lml_json_parse_string_cstr(ptr captures(none) %jc, ptr captures(add
 Decode into cap bytes including NUL. Reject embedded NUL, truncation and invalid escapes with 0.
 
 - [Implementation](../../json/json.ll#L648): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L1038)
+- [Direct test](../../tests/test_math_compress.ll#L1039)
 
 ## lml_json_parse_u64
 

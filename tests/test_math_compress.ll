@@ -751,6 +751,7 @@ entry:
   call void @test_dense_endpoint()
   call void @test_stream_edges()
   call void @test_compress()
+  call void @test_compress_alloc()
   call void @test_std2_math_comp_json()
   call void @test_json_cstr()
   call void @test_inflate_11bit_subtbl()
@@ -1063,5 +1064,267 @@ entry:
   %abc = and i32 %ab, %c
   %pass = and i32 %ok, %abc
   call void @lml_test_record(ptr @t_json_cstr, i32 %pass)
+  ret void
+}
+
+declare i32 @lml_inflate_raw_alloc(ptr, i64, ptr, ptr)
+declare i32 @lml_zlib_decompress_alloc(ptr, i64, ptr, ptr)
+declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
+@t_comp_alloc = private unnamed_addr constant [28 x i8] c"compress/inflate_zlib_alloc\00", align 1
+; Two stored blocks: "hello" (non-final) + "world" (final) -> "helloworld"
+@g_raw_two_blk = private unnamed_addr constant [20 x i8] [i8 0, i8 5, i8 0, i8 -6, i8 -1, i8 104, i8 101, i8 108, i8 108, i8 111, i8 1, i8 5, i8 0, i8 -6, i8 -1, i8 119, i8 111, i8 114, i8 108, i8 100], align 1
+
+define internal void @test_compress_alloc() nounwind {
+entry:
+  %raw_buf = alloca [256 x i8], align 8
+  %z_buf = alloca [256 x i8], align 8
+  %z_bad = alloca [256 x i8], align 8
+  %z_emp = alloca [32 x i8], align 8
+  %w_small = alloca [13 x i8], align 1
+  %ff_buf = alloca [4096 x i8], align 8
+  %c_len = alloca i64, align 8
+  %z_len = alloca i64, align 8
+  %ze_len = alloca i64, align 8
+  %out_p = alloca ptr, align 8
+  %out_l = alloca i64, align 8
+
+  %pay_crc = call i32 @lml_crc32(ptr @s_payload, i64 64, i32 0)
+
+  ; 1. Empty raw DEFLATE -> non-null buffer, len 0
+  %r_emp = call i32 @lml_inflate_raw_alloc(ptr @g_raw_eob_only, i64 14, ptr %out_p, ptr %out_l)
+  %p_remp = load ptr, ptr %out_p, align 8
+  %l_remp = load i64, ptr %out_l, align 8
+  call void @lml_free(ptr %p_remp)
+  %ok_remp0 = icmp eq i32 %r_emp, 1
+  %ok_remp1 = icmp ne ptr %p_remp, null
+  %ok_remp2 = icmp eq i64 %l_remp, 0
+  %ok_remp_a = and i1 %ok_remp0, %ok_remp1
+  %ok_remp = and i1 %ok_remp_a, %ok_remp2
+
+  ; 2. Small raw DEFLATE roundtrip
+  %dc_ok = call i32 @lml_deflate_raw(ptr @s_payload, i64 64, ptr %raw_buf, i64 256, ptr %c_len)
+  %cl = load i64, ptr %c_len, align 8
+  %r_sm = call i32 @lml_inflate_raw_alloc(ptr %raw_buf, i64 %cl, ptr %out_p, ptr %out_l)
+  %p_rsm = load ptr, ptr %out_p, align 8
+  %l_rsm = load i64, ptr %out_l, align 8
+  %crc_rsm = call i32 @lml_crc32(ptr %p_rsm, i64 %l_rsm, i32 0)
+  call void @lml_free(ptr %p_rsm)
+  %ok_rsm0 = icmp eq i32 %dc_ok, 1
+  %ok_rsm1 = icmp eq i32 %r_sm, 1
+  %ok_rsm2 = icmp eq i64 %l_rsm, 64
+  %ok_rsm3 = icmp eq i32 %crc_rsm, %pay_crc
+  %ok_rsm_a = and i1 %ok_rsm0, %ok_rsm1
+  %ok_rsm_b = and i1 %ok_rsm2, %ok_rsm3
+  %ok_rsm = and i1 %ok_rsm_a, %ok_rsm_b
+
+  ; 3. Multi-block raw DEFLATE ("hello" + "world")
+  %r_mul = call i32 @lml_inflate_raw_alloc(ptr @g_raw_two_blk, i64 20, ptr %out_p, ptr %out_l)
+  %p_rmul = load ptr, ptr %out_p, align 8
+  %l_rmul = load i64, ptr %out_l, align 8
+  %rmul_ok0 = icmp eq i32 %r_mul, 1
+  %rmul_ok1 = icmp ne ptr %p_rmul, null
+  %rmul_ok2 = icmp eq i64 %l_rmul, 10
+  %rmul_a = and i1 %rmul_ok0, %rmul_ok1
+  %rmul_can = and i1 %rmul_a, %rmul_ok2
+  br i1 %rmul_can, label %chk_rmul, label %after_rmul
+chk_rmul:
+  %rm_b0 = load i8, ptr %p_rmul, align 1
+  %rm_p9 = getelementptr i8, ptr %p_rmul, i64 9
+  %rm_b9 = load i8, ptr %rm_p9, align 1
+  %rm_c0 = icmp eq i8 %rm_b0, 104
+  %rm_c9 = icmp eq i8 %rm_b9, 100
+  %rm_ch = and i1 %rm_c0, %rm_c9
+  br label %after_rmul
+after_rmul:
+  %ok_rmul = phi i1 [ false, %entry ], [ %rm_ch, %chk_rmul ]
+  call void @lml_free(ptr %p_rmul)
+
+  ; 4. Deep 15-bit dynamic raw DEFLATE (518 B -> exercises OutSink growth)
+  %r_deep = call i32 @lml_inflate_raw_alloc(ptr @g_raw_deep15, i64 293, ptr %out_p, ptr %out_l)
+  %p_rdeep = load ptr, ptr %out_p, align 8
+  %l_rdeep = load i64, ptr %out_l, align 8
+  %crc_rdeep = call i32 @lml_crc32(ptr %p_rdeep, i64 %l_rdeep, i32 0)
+  call void @lml_free(ptr %p_rdeep)
+  %ok_rd0 = icmp eq i32 %r_deep, 1
+  %ok_rd1 = icmp eq i64 %l_rdeep, 518
+  %ok_rd2 = icmp eq i32 %crc_rdeep, -1215555262
+  %ok_rd_a = and i1 %ok_rd0, %ok_rd1
+  %ok_rdeep = and i1 %ok_rd_a, %ok_rd2
+
+  ; 5. Empty zlib roundtrip -> non-null buffer, len 0
+  %zc_emp = call i32 @lml_zlib_compress(ptr @s_payload, i64 0, ptr %z_emp, i64 32, ptr %ze_len)
+  %zel = load i64, ptr %ze_len, align 8
+  %z_emp_rc = call i32 @lml_zlib_decompress_alloc(ptr %z_emp, i64 %zel, ptr %out_p, ptr %out_l)
+  %p_zemp = load ptr, ptr %out_p, align 8
+  %l_zemp = load i64, ptr %out_l, align 8
+  call void @lml_free(ptr %p_zemp)
+  %ok_zemp0 = icmp eq i32 %zc_emp, 1
+  %ok_zemp1 = icmp eq i32 %z_emp_rc, 1
+  %ok_zemp2 = icmp ne ptr %p_zemp, null
+  %ok_zemp3 = icmp eq i64 %l_zemp, 0
+  %ok_zemp_a = and i1 %ok_zemp0, %ok_zemp1
+  %ok_zemp_b = and i1 %ok_zemp2, %ok_zemp3
+  %ok_zemp = and i1 %ok_zemp_a, %ok_zemp_b
+
+  ; 6. Small zlib roundtrip
+  %zc_ok = call i32 @lml_zlib_compress(ptr @s_payload, i64 64, ptr %z_buf, i64 256, ptr %z_len)
+  %zl = load i64, ptr %z_len, align 8
+  %z_sm = call i32 @lml_zlib_decompress_alloc(ptr %z_buf, i64 %zl, ptr %out_p, ptr %out_l)
+  %p_zsm = load ptr, ptr %out_p, align 8
+  %l_zsm = load i64, ptr %out_l, align 8
+  %crc_zsm = call i32 @lml_crc32(ptr %p_zsm, i64 %l_zsm, i32 0)
+  call void @lml_free(ptr %p_zsm)
+  %ok_zsm0 = icmp eq i32 %zc_ok, 1
+  %ok_zsm1 = icmp eq i32 %z_sm, 1
+  %ok_zsm2 = icmp eq i64 %l_zsm, 64
+  %ok_zsm3 = icmp eq i32 %crc_zsm, %pay_crc
+  %ok_zsm_a = and i1 %ok_zsm0, %ok_zsm1
+  %ok_zsm_b = and i1 %ok_zsm2, %ok_zsm3
+  %ok_zsm = and i1 %ok_zsm_a, %ok_zsm_b
+
+  ; 7. Zlib >256 B growth + window enforcement
+  %z_w512 = call i32 @lml_zlib_decompress_alloc(ptr @window512, i64 13, ptr %out_p, ptr %out_l)
+  %p_w512 = load ptr, ptr %out_p, align 8
+  %l_w512 = load i64, ptr %out_l, align 8
+  call void @lml_free(ptr %p_w512)
+  call void @llvm.memcpy.p0.p0.i64(ptr %w_small, ptr @window512, i64 13, i1 false)
+  store i8 8, ptr %w_small, align 1
+  %w_flg = getelementptr i8, ptr %w_small, i64 1
+  store i8 29, ptr %w_flg, align 1
+  store ptr @s_hello, ptr %out_p, align 8
+  store i64 77, ptr %out_l, align 8
+  %z_w256 = call i32 @lml_zlib_decompress_alloc(ptr %w_small, i64 13, ptr %out_p, ptr %out_l)
+  %p_w256 = load ptr, ptr %out_p, align 8
+  %l_w256 = load i64, ptr %out_l, align 8
+  %ok_w0 = icmp eq i32 %z_w512, 1
+  %ok_w1 = icmp eq i64 %l_w512, 262
+  %ok_w2 = icmp eq i32 %z_w256, 0
+  %ok_w3 = icmp eq ptr %p_w256, null
+  %ok_w4 = icmp eq i64 %l_w256, 0
+  %ok_wa = and i1 %ok_w0, %ok_w1
+  %ok_wb = and i1 %ok_w2, %ok_w3
+  %ok_wc = and i1 %ok_wa, %ok_wb
+  %ok_win = and i1 %ok_wc, %ok_w4
+
+  ; 8. Zlib trailing garbage & bad Adler-32 checksum (exercises fail_free)
+  store ptr @s_hello, ptr %out_p, align 8
+  store i64 77, ptr %out_l, align 8
+  %z_garb = call i32 @lml_zlib_decompress_alloc(ptr @g_z_garb, i64 14, ptr %out_p, ptr %out_l)
+  %p_zg = load ptr, ptr %out_p, align 8
+  %l_zg = load i64, ptr %out_l, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr %z_bad, ptr %z_buf, i64 %zl, i1 false)
+  %zl_last = sub i64 %zl, 1
+  %z_lastp = getelementptr i8, ptr %z_bad, i64 %zl_last
+  %z_lastb = load i8, ptr %z_lastp, align 1
+  %z_flip = xor i8 %z_lastb, 1
+  store i8 %z_flip, ptr %z_lastp, align 1
+  store ptr @s_hello, ptr %out_p, align 8
+  store i64 77, ptr %out_l, align 8
+  %z_bad_rc = call i32 @lml_zlib_decompress_alloc(ptr %z_bad, i64 %zl, ptr %out_p, ptr %out_l)
+  %p_zb = load ptr, ptr %out_p, align 8
+  %l_zb = load i64, ptr %out_l, align 8
+  %ok_gb0 = icmp eq i32 %z_garb, 0
+  %ok_gb1 = icmp eq ptr %p_zg, null
+  %ok_gb2 = icmp eq i64 %l_zg, 0
+  %ok_gb3 = icmp eq i32 %z_bad_rc, 0
+  %ok_gb4 = icmp eq ptr %p_zb, null
+  %ok_gb5 = icmp eq i64 %l_zb, 0
+  %ok_gba = and i1 %ok_gb0, %ok_gb1
+  %ok_gbb = and i1 %ok_gb2, %ok_gb3
+  %ok_gbc = and i1 %ok_gb4, %ok_gb5
+  %ok_gbd = and i1 %ok_gba, %ok_gbb
+  %ok_gbad = and i1 %ok_gbd, %ok_gbc
+
+  ; 9. Corrupt 4096 bytes of 0xFF immediate rejection
+  call void @llvm.memset.p0.i8.i64(ptr %ff_buf, i8 -1, i64 4096, i1 false)
+  store ptr @s_hello, ptr %out_p, align 8
+  store i64 77, ptr %out_l, align 8
+  %r_ff = call i32 @lml_inflate_raw_alloc(ptr %ff_buf, i64 4096, ptr %out_p, ptr %out_l)
+  %p_rff = load ptr, ptr %out_p, align 8
+  %l_rff = load i64, ptr %out_l, align 8
+  store ptr @s_hello, ptr %out_p, align 8
+  store i64 77, ptr %out_l, align 8
+  %z_ff = call i32 @lml_zlib_decompress_alloc(ptr %ff_buf, i64 4096, ptr %out_p, ptr %out_l)
+  %p_zff = load ptr, ptr %out_p, align 8
+  %l_zff = load i64, ptr %out_l, align 8
+  %ok_ff0 = icmp eq i32 %r_ff, 0
+  %ok_ff1 = icmp eq ptr %p_rff, null
+  %ok_ff2 = icmp eq i64 %l_rff, 0
+  %ok_ff3 = icmp eq i32 %z_ff, 0
+  %ok_ff4 = icmp eq ptr %p_zff, null
+  %ok_ff5 = icmp eq i64 %l_zff, 0
+  %ok_ffa = and i1 %ok_ff0, %ok_ff1
+  %ok_ffb = and i1 %ok_ff2, %ok_ff3
+  %ok_ffc = and i1 %ok_ff4, %ok_ff5
+  %ok_ffd = and i1 %ok_ffa, %ok_ffb
+  %ok_ff = and i1 %ok_ffd, %ok_ffc
+
+  ; 10. Alias & null output guards
+  store i64 999, ptr %out_l, align 8
+  %ra_al = call i32 @lml_inflate_raw_alloc(ptr @g_raw_eob_only, i64 14, ptr %out_l, ptr %out_l)
+  %ra_v = load i64, ptr %out_l, align 8
+  %za_al = call i32 @lml_zlib_decompress_alloc(ptr %z_buf, i64 %zl, ptr %out_l, ptr %out_l)
+  %za_v = load i64, ptr %out_l, align 8
+  %rb0_before = load i8, ptr %raw_buf, align 1
+  %ra_src = call i32 @lml_inflate_raw_alloc(ptr %raw_buf, i64 %cl, ptr %raw_buf, ptr %out_l)
+  %rb0_after = load i8, ptr %raw_buf, align 1
+  %zb0_before = load i8, ptr %z_buf, align 1
+  %za_src = call i32 @lml_zlib_decompress_alloc(ptr %z_buf, i64 %zl, ptr %z_buf, ptr %out_l)
+  %zb0_after = load i8, ptr %z_buf, align 1
+  store i64 77, ptr %out_l, align 8
+  %ra_nob = call i32 @lml_inflate_raw_alloc(ptr @g_raw_eob_only, i64 14, ptr null, ptr %out_l)
+  %ra_nol_v = load i64, ptr %out_l, align 8
+  store ptr @s_hello, ptr %out_p, align 8
+  %za_nol = call i32 @lml_zlib_decompress_alloc(ptr %z_buf, i64 %zl, ptr %out_p, ptr null)
+  %za_nop_v = load ptr, ptr %out_p, align 8
+  store ptr @s_hello, ptr %out_p, align 8
+  store i64 77, ptr %out_l, align 8
+  %ra_ns = call i32 @lml_inflate_raw_alloc(ptr null, i64 10, ptr %out_p, ptr %out_l)
+  %ra_nsp = load ptr, ptr %out_p, align 8
+  %ra_nsl = load i64, ptr %out_l, align 8
+  store ptr @s_hello, ptr %out_p, align 8
+  store i64 77, ptr %out_l, align 8
+  %za_ns = call i32 @lml_zlib_decompress_alloc(ptr null, i64 10, ptr %out_p, ptr %out_l)
+  %za_nsp = load ptr, ptr %out_p, align 8
+  %za_nsl = load i64, ptr %out_l, align 8
+
+  %g_or0 = or i32 %ra_al, %za_al
+  %g_or1 = or i32 %ra_src, %za_src
+  %g_or2 = or i32 %ra_nob, %za_nol
+  %g_or3 = or i32 %ra_ns, %za_ns
+  %g_or01 = or i32 %g_or0, %g_or1
+  %g_or23 = or i32 %g_or2, %g_or3
+  %g_or = or i32 %g_or01, %g_or23
+  %ok_g0 = icmp eq i32 %g_or, 0
+  %ok_g1 = icmp eq i64 %ra_v, 999
+  %ok_g2 = icmp eq i64 %za_v, 999
+  %ok_g3 = icmp eq i8 %rb0_before, %rb0_after
+  %ok_g4 = icmp eq i8 %zb0_before, %zb0_after
+  %g_l0 = or i64 %ra_nol_v, %ra_nsl
+  %g_l1 = or i64 %g_l0, %za_nsl
+  %ok_g5 = icmp eq i64 %g_l1, 0
+  %ok_g6 = icmp eq ptr %za_nop_v, null
+  %ok_g7 = icmp eq ptr %ra_nsp, null
+  %ok_g8 = icmp eq ptr %za_nsp, null
+  %ga0 = and i1 %ok_g0, %ok_g1
+  %ga1 = and i1 %ok_g2, %ok_g3
+  %ga2 = and i1 %ok_g4, %ok_g5
+  %ga3 = and i1 %ok_g6, %ok_g7
+  %gb0 = and i1 %ga0, %ga1
+  %gb1 = and i1 %ga2, %ga3
+  %gb2 = and i1 %gb0, %gb1
+  %ok_guard = and i1 %gb2, %ok_g8
+
+  %t0 = and i1 %ok_remp, %ok_rsm
+  %t1 = and i1 %ok_rmul, %ok_rdeep
+  %t2 = and i1 %ok_zemp, %ok_zsm
+  %t3 = and i1 %ok_win, %ok_gbad
+  %t4 = and i1 %ok_ff, %ok_guard
+  %u0 = and i1 %t0, %t1
+  %u1 = and i1 %t2, %t3
+  %u2 = and i1 %u0, %u1
+  %all_ok = and i1 %u2, %t4
+  %rc = zext i1 %all_ok to i32
+  call void @lml_test_record(ptr @t_comp_alloc, i32 %rc)
   ret void
 }

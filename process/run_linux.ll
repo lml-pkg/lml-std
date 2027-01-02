@@ -101,3 +101,22 @@ entry:
   %ready = select i1 %again, i32 0, i32 %r
   ret i32 %ready
 }
+
+define hidden i32 @lml_proc_poll_wait(ptr %fds, i32 %nfds) nounwind {
+entry:
+  %p = ptrtoint ptr %fds to i64
+  %n = zext i32 %nfds to i64
+  br label %wait
+wait:
+  %rc = call i64 @lml_linux_sys_ppoll(i64 %p, i64 %n, i64 0, i64 0, i64 8)
+  %again = icmp eq i64 %rc, -4
+  br i1 %again, label %wait, label %done
+done:
+  %r = trunc i64 %rc to i32
+  ret i32 %r
+}
+
+define hidden i64 @lml_proc_pipe_chunk() nounwind memory(none) {
+entry:
+  ret i64 4096
+}

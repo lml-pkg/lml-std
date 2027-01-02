@@ -2601,6 +2601,80 @@ ret0:
   ret i32 0
 }
 
+; Raw RFC 1951 DEFLATE inflate allocating output buffer (*out_buf via @lml_alloc, caller calls @lml_free).
+; Enforces a 256 MiB default cap (268435456 bytes) against decompression bombs.
+; API: Decode raw RFC 1951 DEFLATE with a 256 MiB ceiling. On 1, caller frees the resulting bytes with `lml_free`; 0 on failure.
+define dso_local i32 @lml_inflate_raw_alloc(ptr %src, i64 %src_len, ptr %out_buf, ptr %out_len) nounwind {
+entry:
+  %sink = alloca %struct.OutSink, align 8
+  %buf_alias = call i1 @ranges_overlap(ptr %src, i64 %src_len, ptr %out_buf, i64 8)
+  %len_alias = call i1 @ranges_overlap(ptr %src, i64 %src_len, ptr %out_len, i64 8)
+  %src_alias = or i1 %buf_alias, %len_alias
+  %has_src = icmp ne ptr %src, null
+  %overlap = and i1 %has_src, %src_alias
+  %slots_alias = call i1 @ranges_overlap(ptr %out_buf, i64 8, ptr %out_len, i64 8)
+  %invalid = or i1 %overlap, %slots_alias
+  br i1 %invalid, label %fail, label %clear_outputs
+clear_outputs:
+  %has_ob = icmp ne ptr %out_buf, null
+  br i1 %has_ob, label %z_ob, label %chk_ol
+z_ob:
+  store ptr null, ptr %out_buf, align 8
+  br label %chk_ol
+chk_ol:
+  %has_ol = icmp ne ptr %out_len, null
+  br i1 %has_ol, label %z_ol, label %validate
+z_ol:
+  store i64 0, ptr %out_len, align 8
+  br label %validate
+validate:
+  %null_s = icmp eq ptr %src, null
+  %null_ob = icmp eq ptr %out_buf, null
+  %null_ol = icmp eq ptr %out_len, null
+  %short_s = icmp slt i64 %src_len, 2
+  %b01 = or i1 %null_s, %null_ob
+  %b23 = or i1 %null_ol, %short_s
+  %bad_arg = or i1 %b01, %b23
+  br i1 %bad_arg, label %fail, label %init_sink
+init_sink:
+  %s0 = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 0
+  %s1 = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 1
+  %s2 = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 2
+  %s3 = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 3
+  %s4 = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 4
+  store ptr null, ptr %s0, align 8
+  store i64 0, ptr %s1, align 8
+  store i64 0, ptr %s2, align 8
+  store i64 268435456, ptr %s3, align 8
+  store i32 1, ptr %s4, align 4
+  %ok = call i32 @inflate_core(ptr %src, i64 %src_len, i64 32768, ptr %sink, ptr null)
+  %is_ok = icmp ne i32 %ok, 0
+  br i1 %is_ok, label %ensure_nonnull, label %fail_free
+ensure_nonnull:
+  %buf0 = load ptr, ptr %s0, align 8
+  %olen = load i64, ptr %s2, align 8
+  %is_empty_buf = icmp eq ptr %buf0, null
+  br i1 %is_empty_buf, label %alloc_empty, label %done
+alloc_empty:
+  %buf_e = call ptr @lml_alloc_zero(i64 1)
+  %be_ok = icmp ne ptr %buf_e, null
+  br i1 %be_ok, label %done, label %fail
+done:
+  %buf_fin = phi ptr [ %buf0, %ensure_nonnull ], [ %buf_e, %alloc_empty ]
+  store ptr %buf_fin, ptr %out_buf, align 8
+  store i64 %olen, ptr %out_len, align 8
+  ret i32 1
+fail_free:
+  %buf_f = load ptr, ptr %s0, align 8
+  %has_buf = icmp ne ptr %buf_f, null
+  br i1 %has_buf, label %do_free, label %fail
+do_free:
+  call void @lml_free(ptr %buf_f)
+  br label %fail
+fail:
+  ret i32 0
+}
+
 ; ============================================================================
 ; RFC 1950 zlib Decompress & RFC 1952 gzip Decompress
 ; ============================================================================
@@ -2704,6 +2778,136 @@ zero_ol:
   store i64 0, ptr %out_len, align 8
   br label %ret0
 ret0:
+  ret i32 0
+}
+
+; Zlib decompress allocating output buffer (*out_buf via @lml_alloc, caller calls @lml_free).
+; Enforces a 256 MiB default cap (268435456 bytes) against decompression bombs.
+; API: Decode zlib and verify the Adler-32 trailer with a 256 MiB ceiling. On 1, caller frees the resulting bytes with `lml_free`; 0 on failure.
+define dso_local i32 @lml_zlib_decompress_alloc(ptr %src, i64 %src_len, ptr %out_buf, ptr %out_len) nounwind {
+entry:
+  %sink = alloca %struct.OutSink, align 8
+  %consumed = alloca i64, align 8
+  %buf_alias = call i1 @ranges_overlap(ptr %src, i64 %src_len, ptr %out_buf, i64 8)
+  %len_alias = call i1 @ranges_overlap(ptr %src, i64 %src_len, ptr %out_len, i64 8)
+  %src_alias = or i1 %buf_alias, %len_alias
+  %has_src = icmp ne ptr %src, null
+  %overlap = and i1 %has_src, %src_alias
+  %slots_alias = call i1 @ranges_overlap(ptr %out_buf, i64 8, ptr %out_len, i64 8)
+  %invalid = or i1 %overlap, %slots_alias
+  br i1 %invalid, label %fail, label %clear_outputs
+clear_outputs:
+  %has_ob = icmp ne ptr %out_buf, null
+  br i1 %has_ob, label %z_ob, label %chk_ol
+z_ob:
+  store ptr null, ptr %out_buf, align 8
+  br label %chk_ol
+chk_ol:
+  %has_ol = icmp ne ptr %out_len, null
+  br i1 %has_ol, label %z_ol, label %validate
+z_ol:
+  store i64 0, ptr %out_len, align 8
+  br label %validate
+validate:
+  %null_s = icmp eq ptr %src, null
+  %null_ob = icmp eq ptr %out_buf, null
+  %null_ol = icmp eq ptr %out_len, null
+  %short_s = icmp slt i64 %src_len, 6
+  %b01 = or i1 %null_s, %null_ob
+  %b23 = or i1 %null_ol, %short_s
+  %bad_arg = or i1 %b01, %b23
+  br i1 %bad_arg, label %fail, label %chk_hdr
+chk_hdr:
+  %b0 = load i8, ptr %src, align 1
+  %p1 = getelementptr i8, ptr %src, i64 1
+  %b1 = load i8, ptr %p1, align 1
+  %cm = and i8 %b0, 15
+  %is_deflate = icmp eq i8 %cm, 8
+  ; RFC 1950 §2.2: CINFO = (CMF >> 4) must be <= 7 (max 32 KiB window)
+  %cinfo = lshr i8 %b0, 4
+  %cinfo_ok = icmp ule i8 %cinfo, 7
+  %b0_32 = zext i8 %b0 to i32
+  %b1_32 = zext i8 %b1 to i32
+  %hdr0 = shl i32 %b0_32, 8
+  %hdr = or i32 %hdr0, %b1_32
+  %rem31 = urem i32 %hdr, 31
+  %mod_ok = icmp eq i32 %rem31, 0
+  %fdict = and i8 %b1, 32
+  %no_dict = icmp eq i8 %fdict, 0
+  %h01 = and i1 %is_deflate, %cinfo_ok
+  %h23 = and i1 %mod_ok, %no_dict
+  %hok = and i1 %h01, %h23
+  br i1 %hok, label %do_inf, label %fail
+do_inf:
+  %s0 = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 0
+  %s1 = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 1
+  %s2 = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 2
+  %s3 = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 3
+  %s4 = getelementptr %struct.OutSink, ptr %sink, i64 0, i32 4
+  store ptr null, ptr %s0, align 8
+  store i64 0, ptr %s1, align 8
+  store i64 0, ptr %s2, align 8
+  store i64 268435456, ptr %s3, align 8
+  store i32 1, ptr %s4, align 4
+  store i64 0, ptr %consumed, align 8
+  %raw_p = getelementptr i8, ptr %src, i64 2
+  %raw_len = sub i64 %src_len, 6
+  %cinfo64 = zext i8 %cinfo to i64
+  %window = shl i64 256, %cinfo64
+  %inf_ok = call i32 @inflate_core(ptr %raw_p, i64 %raw_len, i64 %window, ptr %sink, ptr %consumed)
+  %iok = icmp ne i32 %inf_ok, 0
+  %cons = load i64, ptr %consumed, align 8
+  %exact_end = icmp eq i64 %cons, %raw_len
+  %inf_exact = and i1 %iok, %exact_end
+  br i1 %inf_exact, label %chk_adler, label %fail_free
+chk_adler:
+  %buf0 = load ptr, ptr %s0, align 8
+  %olen = load i64, ptr %s2, align 8
+  %calc = call i32 @lml_adler32(ptr %buf0, i64 %olen)
+  %ao = sub i64 %src_len, 4
+  %ap0 = getelementptr i8, ptr %src, i64 %ao
+  %ao1 = add i64 %ao, 1
+  %ao2 = add i64 %ao, 2
+  %ao3 = add i64 %ao, 3
+  %ap1 = getelementptr i8, ptr %src, i64 %ao1
+  %ap2 = getelementptr i8, ptr %src, i64 %ao2
+  %ap3 = getelementptr i8, ptr %src, i64 %ao3
+  %a0 = load i8, ptr %ap0, align 1
+  %a1 = load i8, ptr %ap1, align 1
+  %a2 = load i8, ptr %ap2, align 1
+  %a3 = load i8, ptr %ap3, align 1
+  %a0_32 = zext i8 %a0 to i32
+  %a1_32 = zext i8 %a1 to i32
+  %a2_32 = zext i8 %a2 to i32
+  %a3_32 = zext i8 %a3 to i32
+  %s0a = shl i32 %a0_32, 24
+  %s1a = shl i32 %a1_32, 16
+  %s2a = shl i32 %a2_32, 8
+  %e01 = or i32 %s0a, %s1a
+  %e23 = or i32 %s2a, %a3_32
+  %exp_adler = or i32 %e01, %e23
+  %eq = icmp eq i32 %calc, %exp_adler
+  br i1 %eq, label %ensure_nonnull, label %fail_free
+ensure_nonnull:
+  %is_empty_buf = icmp eq ptr %buf0, null
+  br i1 %is_empty_buf, label %alloc_empty, label %done
+alloc_empty:
+  %buf_e = call ptr @lml_alloc_zero(i64 1)
+  %be_ok = icmp ne ptr %buf_e, null
+  br i1 %be_ok, label %done, label %fail
+done:
+  %buf_fin = phi ptr [ %buf0, %ensure_nonnull ], [ %buf_e, %alloc_empty ]
+  store ptr %buf_fin, ptr %out_buf, align 8
+  store i64 %olen, ptr %out_len, align 8
+  ret i32 1
+fail_free:
+  %buf_f = load ptr, ptr %s0, align 8
+  %has_buf = icmp ne ptr %buf_f, null
+  br i1 %has_buf, label %do_free, label %fail
+do_free:
+  call void @lml_free(ptr %buf_f)
+  br label %fail
+fail:
   ret i32 0
 }
 

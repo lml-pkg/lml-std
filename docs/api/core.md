@@ -53,7 +53,7 @@ declare ptr @lml_alloc_zero_with_hugepage_hint(i64 %bytes)
 Allocate zeroed bytes or return null. Huge pages are advisory, not guaranteed. Free with `lml_free`.
 
 - [Implementation](../../core/core.ll#L2827): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L991)
+- [Direct test](../../tests/test_math_compress.ll#L992)
 
 ## lml_arch_linux_triple
 
@@ -312,7 +312,7 @@ declare void @lml_buf_init(ptr captures(none) %buf)
 Initialize fresh ByteBuf state, not a live allocation. Release with `lml_buf_free`.
 
 - [Implementation](../../core/core.ll#L470): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_command.ll#L88)
+- [Direct test](../../tests/test_command.ll#L221)
 
 ## lml_buf_push_bytes
 

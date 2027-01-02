@@ -9,10 +9,10 @@ declare hidden i64 @lml_proc_start(ptr, i32, ptr, ptr, i32, ptr, ptr) nounwind
 declare hidden i32 @lml_proc_join(i64, i1, ptr) nounwind
 declare hidden void @lml_proc_terminate(i64) nounwind
 declare hidden i32 @lml_proc_ready(i64) nounwind
+declare hidden i32 @lml_proc_filter_io(i64, i64, ptr, i64, ptr, i32) nounwind
 declare i64 @lml_time_monotonic_ns() nounwind
 declare void @lml_time_sleep_ns(i64) nounwind
 declare i64 @lml_fs_read(i64, ptr, i64) nounwind
-declare i32 @lml_fs_write_pipe_all(i64, ptr, i64, ptr captures(address_is_null)) nounwind
 declare i32 @lml_fs_close(i64) nounwind
 declare i32 @lml_buf_push_bytes(ptr captures(none), ptr captures(address), i32) nounwind
 declare void @lml_buf_clear(ptr captures(none)) nounwind
@@ -134,7 +134,7 @@ fail:
 
 ; Check the deadline before each read, even when the pipe never goes idle.
 ; Blocking reads are reserved for callers without a time limit.
-define internal i32 @drain(i64 %fd, ptr %out, i32 %limit, i64 %start, i64 %budget) nounwind {
+define hidden i32 @lml_proc_drain(i64 %fd, ptr %out, i32 %limit, i64 %start, i64 %budget) nounwind {
 entry:
   %chunk = alloca [8192 x i8], align 16
   %timed = icmp ne i64 %budget, 0
@@ -238,7 +238,7 @@ collect:
   %len = getelementptr %struct.LmlByteBuf, ptr %capture, i32 0, i32 1
   %old = load i32, ptr %len, align 4
   %fd = load i64, ptr %pipes, align 8
-  %read = call i32 @drain(i64 %fd, ptr %capture, i32 %max_bytes, i64 %start, i64 %budget)
+  %read = call i32 @lml_proc_drain(i64 %fd, ptr %capture, i32 %max_bytes, i64 %start, i64 %budget)
   %closed = call i32 @lml_fs_close(i64 %fd)
   %bad = icmp slt i32 %closed, 0
   %transfer = select i1 %bad, i32 -1, i32 %read
@@ -252,7 +252,7 @@ done:
   ret i32 %rc
 }
 
-; API: Run a null-terminated argv, write input then read stdout into a cleared buffer. Use only filters that drain input first. Return 1 on exit zero and complete transfer, 0 on failure.
+; API: Run a null-terminated argv, feed input to stdin and capture stdout into a cleared buffer (duplex pipe I/O on POSIX; sequential on Windows). Return 1 on exit zero and complete transfer, 0 on failure.
 define dso_local i32 @lml_process_run_filter(ptr %argv, ptr %body, i32 %body_len, ptr %out_body_buf) nounwind {
 entry:
   %result = alloca %struct.LmlProcessResult, align 4
@@ -283,23 +283,13 @@ start:
   %exe = load ptr, ptr %argv, align 8
   %child = call i64 @launch(ptr %exe, i32 %argc, ptr %argv, ptr null, i32 3, ptr %pipes, ptr %result)
   %started = icmp ne i64 %child, 0
-  br i1 %started, label %write, label %reject
-write:
+  br i1 %started, label %transfer_io, label %reject
+transfer_io:
   %input = getelementptr i64, ptr %pipes, i32 1
   %wr = load i64, ptr %input, align 8
   %rd = load i64, ptr %pipes, align 8
   %len = zext i32 %body_len to i64
-  %written = call i32 @lml_fs_write_pipe_all(i64 %wr, ptr %body, i64 %len, ptr null)
-  %cw = call i32 @lml_fs_close(i64 %wr)
-  %sent = icmp eq i32 %written, 1
-  %closed = icmp eq i32 %cw, 0
-  %ok = and i1 %sent, %closed
-  br i1 %ok, label %collect, label %finish
-collect:
-  %read = call i32 @drain(i64 %rd, ptr %out_body_buf, i32 2147483646, i64 0, i64 0)
-  br label %finish
-finish:
-  %transfer = phi i32 [ -1, %write ], [ %read, %collect ]
+  %transfer = call i32 @lml_proc_filter_io(i64 %wr, i64 %rd, ptr %body, i64 %len, ptr %out_body_buf, i32 2147483646)
   %cr = call i32 @lml_fs_close(i64 %rd)
   %status = call i32 @finish_child(i64 %child, ptr %result, i64 0, i64 0, i32 %transfer)
   %ran = icmp eq i32 %status, 1

@@ -205,7 +205,72 @@ signal:
   %a = and i1 %term, %absent
   %ok = and i1 %ran, %a
   call void @record(ptr @name_signal, i1 %ok)
+  call void @check_duplex_filter(ptr %args, ptr %script)
   br label %done
 done:
+  ret void
+}
+
+@name_duplex = private constant [22 x i8] c"process/filter_duplex\00"
+
+; Feed 200 KiB (> OS pipe buffer) through /bin/cat on POSIX to verify duplex
+; stdin/stdout transfer completes without deadlocking and preserves every byte.
+define internal void @check_duplex_filter(ptr %args, ptr %script) nounwind {
+entry:
+  %buf = alloca %struct.LmlByteBuf, align 8
+  call void @lml_buf_init(ptr %buf)
+  %input = call ptr @lml_alloc_zero(i64 204800)
+  %allocated = icmp ne ptr %input, null
+  br i1 %allocated, label %fill, label %fail
+fill:
+  %i = phi i64 [ 0, %entry ], [ %i1, %fill ]
+  %m = mul i64 %i, 37
+  %v = add i64 %m, 13
+  %b = trunc i64 %v to i8
+  %p = getelementptr i8, ptr %input, i64 %i
+  store i8 %b, ptr %p, align 1
+  %i1 = add i64 %i, 1
+  %more = icmp ult i64 %i1, 204800
+  br i1 %more, label %fill, label %run
+run:
+  store ptr @child_copy, ptr %script, align 8
+  %term = getelementptr ptr, ptr %args, i32 3
+  store ptr null, ptr %term, align 8
+  %rc = call i32 @lml_process_run_filter(ptr %args, ptr %input, i32 204800, ptr %buf)
+  %lp = getelementptr %struct.LmlByteBuf, ptr %buf, i32 0, i32 1
+  %out_len = load i32, ptr %lp, align 4
+  %out_data = load ptr, ptr %buf, align 8
+  %rc_ok = icmp eq i32 %rc, 1
+  %len_ok = icmp eq i32 %out_len, 204800
+  %data_ok = icmp ne ptr %out_data, null
+  %a0 = and i1 %rc_ok, %len_ok
+  %can_cmp = and i1 %a0, %data_ok
+  br i1 %can_cmp, label %cmp, label %fail
+cmp:
+  %j = phi i64 [ 0, %run ], [ %j1, %cmp_next ]
+  %ip = getelementptr i8, ptr %input, i64 %j
+  %op = getelementptr i8, ptr %out_data, i64 %j
+  %ib = load i8, ptr %ip, align 1
+  %ob = load i8, ptr %op, align 1
+  %eq = icmp eq i8 %ib, %ob
+  br i1 %eq, label %cmp_next, label %fail
+cmp_next:
+  %j1 = add i64 %j, 1
+  %cmore = icmp ult i64 %j1, 204800
+  br i1 %cmore, label %cmp, label %check_empty
+check_empty:
+  %rc0 = call i32 @lml_process_run_filter(ptr %args, ptr null, i32 0, ptr %buf)
+  %len0 = load i32, ptr %lp, align 4
+  %e0 = icmp eq i32 %rc0, 1
+  %e1 = icmp eq i32 %len0, 0
+  %empty_ok = and i1 %e0, %e1
+  br label %done
+fail:
+  br label %done
+done:
+  %pass = phi i1 [ false, %fail ], [ %empty_ok, %check_empty ]
+  call void @lml_free(ptr %input)
+  call void @lml_buf_free(ptr %buf)
+  call void @record(ptr @name_duplex, i1 %pass)
   ret void
 }

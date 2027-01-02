@@ -8,8 +8,11 @@ declare void @lml_free(ptr)
 declare ptr @lml_os_envp()
 declare void @lml_exit(i32)
 declare i32 @lml_fs_close(i64)
+declare i64 @lml_fs_read(i64, ptr, i64) nounwind
 declare i32 @lml_fs_write_all(i64, ptr, i64, ptr captures(address_is_null))
+declare i32 @lml_fs_write_pipe_all(i64, ptr, i64, ptr captures(address_is_null)) nounwind
 declare i32 @lml_fs_read_exact(i64, ptr, i64, ptr captures(address_is_null))
+declare i32 @lml_buf_push_bytes(ptr captures(none), ptr captures(address), i32) nounwind
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg)
 declare hidden i32 @lml_proc_pipe(ptr)
 declare hidden i32 @lml_proc_fork()
@@ -19,6 +22,8 @@ declare hidden i32 @lml_proc_chdir(ptr)
 declare hidden i32 @lml_proc_exec(ptr, ptr, ptr)
 declare hidden i32 @lml_proc_waitpid(i32, ptr, i32)
 declare hidden void @lml_proc_terminate(i64)
+declare hidden i32 @lml_proc_poll_wait(ptr, i32) nounwind
+declare hidden i64 @lml_proc_pipe_chunk() nounwind memory(none)
 
 ; Only the parent owns the slots. Invalidating before close also protects
 ; cleanup against another thread immediately reusing a descriptor number.
@@ -254,4 +259,125 @@ save:
   store i32 %code, ptr %result, align 4
   store i32 %signal, ptr %signal_ptr, align 4
   ret i32 1
+}
+
+; Duplex stdin/stdout pipe transfer without changing O_NONBLOCK on the pipe's
+; open file description (which is shared with the child). Writing <= PIPE_BUF
+; bytes on POLLOUT and reading on POLLIN avoids blocking either direction.
+; Always closes %wr before returning; caller closes %rd.
+define hidden i32 @lml_proc_filter_io(i64 %wr, i64 %rd, ptr %body, i64 %body_len, ptr %out_buf, i32 %max_bytes) nounwind {
+entry:
+  %chunk = alloca [8192 x i8], align 16
+  %pfds = alloca [2 x { i32, i16, i16 }], align 4
+  %pipe_chunk = call i64 @lml_proc_pipe_chunk()
+  %rd32 = trunc i64 %rd to i32
+  %wr32 = trunc i64 %wr to i32
+  %rd_fdp = getelementptr [2 x { i32, i16, i16 }], ptr %pfds, i64 0, i64 0, i32 0
+  %rd_evp = getelementptr [2 x { i32, i16, i16 }], ptr %pfds, i64 0, i64 0, i32 1
+  %rd_revp = getelementptr [2 x { i32, i16, i16 }], ptr %pfds, i64 0, i64 0, i32 2
+  %wr_fdp = getelementptr [2 x { i32, i16, i16 }], ptr %pfds, i64 0, i64 1, i32 0
+  %wr_evp = getelementptr [2 x { i32, i16, i16 }], ptr %pfds, i64 0, i64 1, i32 1
+  %wr_revp = getelementptr [2 x { i32, i16, i16 }], ptr %pfds, i64 0, i64 1, i32 2
+  store i16 1, ptr %rd_evp, align 2
+  store i16 4, ptr %wr_evp, align 2
+  %empty = icmp sle i64 %body_len, 0
+  br i1 %empty, label %close_empty_wr, label %loop
+close_empty_wr:
+  %cw0 = call i32 @lml_fs_close(i64 %wr)
+  %cw0_ok = icmp eq i32 %cw0, 0
+  br i1 %cw0_ok, label %loop, label %ret_err
+loop:
+  %off = phi i64 [ 0, %entry ], [ 0, %close_empty_wr ], [ %off_next, %loop_next ]
+  %wr_open = phi i1 [ true, %entry ], [ false, %close_empty_wr ], [ %wr_open_next, %loop_next ]
+  %rd_done = phi i1 [ false, %entry ], [ false, %close_empty_wr ], [ %rd_done_next, %loop_next ]
+  %room = phi i32 [ %max_bytes, %entry ], [ %max_bytes, %close_empty_wr ], [ %room_next, %loop_next ]
+  %wr_done = xor i1 %wr_open, true
+  %all_done = and i1 %wr_done, %rd_done
+  br i1 %all_done, label %done, label %do_poll
+do_poll:
+  %cur_rd_fd = select i1 %rd_done, i32 -1, i32 %rd32
+  %cur_wr_fd = select i1 %wr_open, i32 %wr32, i32 -1
+  store i32 %cur_rd_fd, ptr %rd_fdp, align 4
+  store i16 0, ptr %rd_revp, align 2
+  store i32 %cur_wr_fd, ptr %wr_fdp, align 4
+  store i16 0, ptr %wr_revp, align 2
+  %prc = call i32 @lml_proc_poll_wait(ptr %pfds, i32 2)
+  %poll_ok = icmp sgt i32 %prc, 0
+  br i1 %poll_ok, label %chk_rd, label %fail_close_wr
+chk_rd:
+  br i1 %rd_done, label %chk_wr, label %rd_inspect
+rd_inspect:
+  %rd_rev = load i16, ptr %rd_revp, align 2
+  %rd_nval = and i16 %rd_rev, 32
+  %rd_bad = icmp ne i16 %rd_nval, 0
+  br i1 %rd_bad, label %fail_close_wr, label %rd_chk_ready
+rd_chk_ready:
+  %rd_ev = and i16 %rd_rev, 25
+  %rd_ready = icmp ne i16 %rd_ev, 0
+  br i1 %rd_ready, label %do_read, label %chk_wr
+do_read:
+  %bytes = call i64 @lml_fs_read(i64 %rd, ptr %chunk, i64 8192)
+  %n = trunc i64 %bytes to i32
+  %pos = icmp sgt i32 %n, 0
+  br i1 %pos, label %rd_check_limit, label %rd_end
+rd_check_limit:
+  %over = icmp ugt i32 %n, %room
+  br i1 %over, label %limit_close_wr, label %rd_append
+rd_append:
+  %left = sub i32 %room, %n
+  %pushed = call i32 @lml_buf_push_bytes(ptr %out_buf, ptr %chunk, i32 %n)
+  %push_ok = icmp ne i32 %pushed, 0
+  br i1 %push_ok, label %chk_wr, label %fail_close_wr
+rd_end:
+  %eof = icmp eq i32 %n, 0
+  br i1 %eof, label %chk_wr, label %fail_close_wr
+chk_wr:
+  %rd_done_next = phi i1 [ true, %chk_rd ], [ false, %rd_chk_ready ], [ false, %rd_append ], [ true, %rd_end ]
+  %room_next = phi i32 [ %room, %chk_rd ], [ %room, %rd_chk_ready ], [ %left, %rd_append ], [ %room, %rd_end ]
+  br i1 %wr_open, label %wr_inspect, label %loop_next
+wr_inspect:
+  %wr_rev = load i16, ptr %wr_revp, align 2
+  %wr_err_bits = and i16 %wr_rev, 56
+  %wr_broken = icmp ne i16 %wr_err_bits, 0
+  br i1 %wr_broken, label %fail_close_wr, label %wr_chk_ready
+wr_chk_ready:
+  %wr_out = and i16 %wr_rev, 4
+  %wr_ready = icmp ne i16 %wr_out, 0
+  br i1 %wr_ready, label %do_write, label %loop_next
+do_write:
+  %rem = sub i64 %body_len, %off
+  %gt_chunk = icmp ugt i64 %rem, %pipe_chunk
+  %to_write = select i1 %gt_chunk, i64 %pipe_chunk, i64 %rem
+  %src_p = getelementptr i8, ptr %body, i64 %off
+  %written = call i32 @lml_fs_write_pipe_all(i64 %wr, ptr %src_p, i64 %to_write, ptr null)
+  %sent = icmp eq i32 %written, 1
+  br i1 %sent, label %wr_advance, label %fail_close_wr
+wr_advance:
+  %off_adv = add i64 %off, %to_write
+  %wr_fin = icmp eq i64 %off_adv, %body_len
+  br i1 %wr_fin, label %wr_close, label %loop_next
+wr_close:
+  %cw = call i32 @lml_fs_close(i64 %wr)
+  %cw_ok = icmp eq i32 %cw, 0
+  br i1 %cw_ok, label %loop_next, label %ret_err
+loop_next:
+  %off_next = phi i64 [ %off, %chk_wr ], [ %off, %wr_chk_ready ], [ %off_adv, %wr_advance ], [ %off_adv, %wr_close ]
+  %wr_open_next = phi i1 [ false, %chk_wr ], [ true, %wr_chk_ready ], [ true, %wr_advance ], [ false, %wr_close ]
+  br label %loop
+done:
+  ret i32 1
+limit_close_wr:
+  br i1 %wr_open, label %limit_do_close, label %ret_limit
+limit_do_close:
+  %cl_lim = call i32 @lml_fs_close(i64 %wr)
+  br label %ret_limit
+ret_limit:
+  ret i32 -3
+fail_close_wr:
+  br i1 %wr_open, label %fail_do_close, label %ret_err
+fail_do_close:
+  %cl_err = call i32 @lml_fs_close(i64 %wr)
+  br label %ret_err
+ret_err:
+  ret i32 -1
 }
