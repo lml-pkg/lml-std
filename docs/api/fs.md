@@ -79,7 +79,7 @@ Copy a complete UTF-8 environment value including NUL, even when empty. Return 0
 - [Implementation](../../fs/fs_linux.ll#L521): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L428): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L731): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L268)
+- [Direct test](../../tests/test_linux.ll#L274)
 
 ## lml_fs_is_dir
 
@@ -170,7 +170,7 @@ Read up to len bytes; return bytes read, zero at EOF, or a negative error. A sho
 - [Implementation](../../fs/fs_linux.ll#L689): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L580): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L938): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L70)
+- [Direct test](../../tests/test_linux.ll#L408)
 
 ## lml_fs_read_exact
 
@@ -279,7 +279,7 @@ Reposition by a signed byte offset relative to whence. Check for a negative resu
 - [Implementation](../../fs/fs_linux.ll#L783): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L691): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L1053): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L69)
+- [Direct test](../../tests/test_linux.ll#L71)
 
 ## lml_fs_stat
 
@@ -315,7 +315,7 @@ Write the user configuration directory to cap UTF-8 bytes including NUL. Returns
 - [Implementation](../../fs/fs_linux.ll#L532): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L443): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L763): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L275)
+- [Direct test](../../tests/test_linux.ll#L281)
 
 ## lml_fs_user_runtime_dir
 
@@ -341,7 +341,7 @@ Write len bytes; return bytes transferred, possibly partial, or a negative error
 - [Implementation](../../fs/fs_linux.ll#L718): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L619): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L978): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L63)
+- [Direct test](../../tests/test_linux.ll#L65)
 
 ## lml_fs_write_all
 
@@ -468,7 +468,7 @@ Write an absolute path to caller storage without resolving symlinks or checking 
 
 - [Implementation](../../fs/path_posix.ll#L59): linux-aarch64, linux-x86_64, macos-aarch64
 - [Implementation](../../fs/path_win.ll#L108): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L124)
+- [Direct test](../../tests/test_linux.ll#L126)
 
 ## lml_path_stem_into
 

@@ -1,9 +1,11 @@
 ; tests/test_linux.ll -- Linux allocator, streaming fs I/O tests, and startup entry.
 
 declare void @lml_test_record(ptr, i32)
+declare ptr @lml_alloc(i64)
 declare ptr @lml_alloc_zero(i64)
 declare ptr @lml_realloc(ptr, i64)
 declare void @lml_free(ptr)
+declare ptr @memset(ptr, i32, i64)
 declare void @lml_linux_save_startup(i64, ptr, ptr)
 declare void @lml_exit(i32)
 declare i32 @std_test_run()
@@ -192,6 +194,10 @@ fail:
   call void @lml_test_record(ptr @t_lin_mem, i32 0)
   br label %after_mem
 after_mem:
+  call void @test_alloc_bins_and_align()
+  call void @test_alloc_zero_fresh_reuse()
+  call void @test_realloc_transitions()
+  call void @test_alloc_rss_purge()
   call void @test_native_limits()
   call void @test_linux_fs_stream()
   call void @test_closed_pipe()
@@ -366,5 +372,486 @@ entry:
   %all = and i1 %p2, %ok4
   %res = zext i1 %all to i32
   call void @lml_test_record(ptr @t_high_fd, i32 %res)
+  ret void
+}
+
+; ============================================================================
+; Linux allocator regression tests (28 bins, alignment, zero-fill, realloc, RSS purge)
+; ============================================================================
+
+@t_alloc_bins = private unnamed_addr constant [23 x i8] c"linux/alloc_bins_align\00", align 1
+@t_alloc_zero = private unnamed_addr constant [29 x i8] c"linux/alloc_zero_fresh_reuse\00", align 1
+@t_realloc_tr = private unnamed_addr constant [26 x i8] c"linux/realloc_transitions\00", align 1
+@t_rss_purge = private unnamed_addr constant [22 x i8] c"linux/alloc_rss_purge\00", align 1
+@s_proc_statm = private unnamed_addr constant [17 x i8] c"/proc/self/statm\00", align 1
+
+; Boundary & representative sizes across all 28 small bins, 4 medium buckets, and large mmap.
+@g_test_sizes = private unnamed_addr constant [48 x i64] [
+  i64 0,      i64 1,      i64 32,     i64 33,     i64 64,     i64 65,
+  i64 96,     i64 128,    i64 160,    i64 192,    i64 224,    i64 256,
+  i64 257,    i64 320,    i64 384,    i64 448,    i64 512,    i64 513,
+  i64 640,    i64 768,    i64 896,    i64 1024,   i64 1025,   i64 1280,
+  i64 1536,   i64 1792,   i64 2048,   i64 2049,   i64 2560,   i64 3072,
+  i64 3584,   i64 4096,   i64 4097,   i64 5120,   i64 6144,   i64 7168,
+  i64 8192,   i64 8193,   i64 16368,  i64 16369,  i64 16384,  i64 32752,
+  i64 32753,  i64 65520,  i64 65521,  i64 131056, i64 131057, i64 262144
+], align 8
+
+; Read resident page count (2nd field of /proc/self/statm), or -1 on error.
+define hidden i64 @test_linux_read_rss_pages() nounwind {
+entry:
+  %buf = alloca [128 x i8], align 8
+  %fd = call i64 @lml_fs_open(ptr @s_proc_statm, i32 0, i32 0)
+  %bad_fd = icmp slt i64 %fd, 0
+  br i1 %bad_fd, label %fail, label %do_read
+do_read:
+  %nr = call i64 @lml_fs_read(i64 %fd, ptr %buf, i64 127)
+  %cl = call i32 @lml_fs_close(i64 %fd)
+  %bad_r = icmp sle i64 %nr, 0
+  br i1 %bad_r, label %fail, label %skip_first
+skip_first:
+  %i = phi i64 [ 0, %do_read ], [ %i1, %skip_first_next ]
+  %in_b = icmp slt i64 %i, %nr
+  br i1 %in_b, label %skip_first_chk, label %fail
+skip_first_chk:
+  %p1 = getelementptr [128 x i8], ptr %buf, i64 0, i64 %i
+  %c1 = load i8, ptr %p1, align 1
+  %is_sp = icmp eq i8 %c1, 32
+  br i1 %is_sp, label %skip_ws, label %skip_first_next
+skip_first_next:
+  %i1 = add i64 %i, 1
+  br label %skip_first
+skip_ws:
+  %j = phi i64 [ %i, %skip_first_chk ], [ %j1, %skip_ws_next ]
+  %in_w = icmp slt i64 %j, %nr
+  br i1 %in_w, label %skip_ws_chk, label %fail
+skip_ws_chk:
+  %p2 = getelementptr [128 x i8], ptr %buf, i64 0, i64 %j
+  %c2 = load i8, ptr %p2, align 1
+  %sp2 = icmp eq i8 %c2, 32
+  br i1 %sp2, label %skip_ws_next, label %parse_num
+skip_ws_next:
+  %j1 = add i64 %j, 1
+  br label %skip_ws
+parse_num:
+  %k = phi i64 [ %j, %skip_ws_chk ], [ %k1, %parse_digit ]
+  %val = phi i64 [ 0, %skip_ws_chk ], [ %val1, %parse_digit ]
+  %any = phi i1 [ false, %skip_ws_chk ], [ true, %parse_digit ]
+  %in_n = icmp slt i64 %k, %nr
+  br i1 %in_n, label %parse_chk, label %parse_done
+parse_chk:
+  %p3 = getelementptr [128 x i8], ptr %buf, i64 0, i64 %k
+  %c3 = load i8, ptr %p3, align 1
+  %ge0 = icmp uge i8 %c3, 48
+  %le9 = icmp ule i8 %c3, 57
+  %dig = and i1 %ge0, %le9
+  br i1 %dig, label %parse_digit, label %parse_done
+parse_digit:
+  %d8 = sub i8 %c3, 48
+  %d64 = zext i8 %d8 to i64
+  %v10 = mul i64 %val, 10
+  %val1 = add i64 %v10, %d64
+  %k1 = add i64 %k, 1
+  br label %parse_num
+parse_done:
+  %res = select i1 %any, i64 %val, i64 -1
+  ret i64 %res
+fail:
+  ret i64 -1
+}
+
+define internal void @test_alloc_bins_and_align() nounwind {
+entry:
+  %ptrs = alloca [48 x ptr], align 8
+  br label %alloc_loop
+alloc_loop:
+  %i = phi i64 [ 0, %entry ], [ %i1, %alloc_next ]
+  %ok_a = phi i1 [ true, %entry ], [ %ok_a2, %alloc_next ]
+  %done_a = icmp uge i64 %i, 48
+  br i1 %done_a, label %verify_loop, label %alloc_one
+alloc_one:
+  %sz_p = getelementptr [48 x i64], ptr @g_test_sizes, i64 0, i64 %i
+  %sz = load i64, ptr %sz_p, align 8
+  %p = call ptr @lml_alloc(i64 %sz)
+  %slot = getelementptr [48 x ptr], ptr %ptrs, i64 0, i64 %i
+  store ptr %p, ptr %slot, align 8
+  %nonnull = icmp ne ptr %p, null
+  br i1 %nonnull, label %check_align, label %alloc_fail
+check_align:
+  %pa = ptrtoaddr ptr %p to i64
+  %low5 = and i64 %pa, 31
+  %is_small = icmp ule i64 %sz, 8192
+  %exp_low = select i1 %is_small, i64 0, i64 16
+  %al_ok = icmp eq i64 %low5, %exp_low
+  %tag_b = trunc i64 %i to i8
+  %mark0 = xor i8 %tag_b, 90
+  %mark1 = xor i8 %tag_b, -91
+  store i8 %mark0, ptr %p, align 1
+  %has_tail = icmp ugt i64 %sz, 1
+  br i1 %has_tail, label %write_tail, label %alloc_next
+write_tail:
+  %last_off = sub i64 %sz, 1
+  %last_p = getelementptr i8, ptr %p, i64 %last_off
+  store i8 %mark1, ptr %last_p, align 1
+  br label %alloc_next
+alloc_fail:
+  br label %alloc_next
+alloc_next:
+  %step_ok = phi i1 [ %al_ok, %check_align ], [ %al_ok, %write_tail ], [ false, %alloc_fail ]
+  %ok_a2 = and i1 %ok_a, %step_ok
+  %i1 = add i64 %i, 1
+  br label %alloc_loop
+
+verify_loop:
+  %j = phi i64 [ 0, %alloc_loop ], [ %j1, %verify_next ]
+  %ok_v = phi i1 [ %ok_a, %alloc_loop ], [ %ok_v2, %verify_next ]
+  %done_v = icmp uge i64 %j, 48
+  br i1 %done_v, label %finish, label %verify_one
+verify_one:
+  %vp_slot = getelementptr [48 x ptr], ptr %ptrs, i64 0, i64 %j
+  %vp = load ptr, ptr %vp_slot, align 8
+  %v_nn = icmp ne ptr %vp, null
+  br i1 %v_nn, label %verify_bytes, label %verify_next
+verify_bytes:
+  %vsz_p = getelementptr [48 x i64], ptr @g_test_sizes, i64 0, i64 %j
+  %vsz = load i64, ptr %vsz_p, align 8
+  %vtag = trunc i64 %j to i8
+  %vexp0 = xor i8 %vtag, 90
+  %vexp1 = xor i8 %vtag, -91
+  %vb0 = load i8, ptr %vp, align 1
+  %vm0 = icmp eq i8 %vb0, %vexp0
+  %vhas_t = icmp ugt i64 %vsz, 1
+  br i1 %vhas_t, label %verify_tail, label %verify_free
+verify_tail:
+  %vlast_off = sub i64 %vsz, 1
+  %vlast_p = getelementptr i8, ptr %vp, i64 %vlast_off
+  %vb1 = load i8, ptr %vlast_p, align 1
+  %vm1 = icmp eq i8 %vb1, %vexp1
+  %vboth = and i1 %vm0, %vm1
+  br label %verify_free
+verify_free:
+  %vok = phi i1 [ %vm0, %verify_bytes ], [ %vboth, %verify_tail ]
+  call void @lml_free(ptr %vp)
+  br label %verify_next
+verify_next:
+  %vstep = phi i1 [ false, %verify_one ], [ %vok, %verify_free ]
+  %ok_v2 = and i1 %ok_v, %vstep
+  %j1 = add i64 %j, 1
+  br label %verify_loop
+
+finish:
+  %res = zext i1 %ok_v to i32
+  call void @lml_test_record(ptr @t_alloc_bins, i32 %res)
+  ret void
+}
+
+define internal i1 @check_all_zero(ptr %p, i64 %len) nounwind {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %i1, %next ]
+  %done = icmp uge i64 %i, %len
+  br i1 %done, label %ok, label %chk
+chk:
+  %bp = getelementptr i8, ptr %p, i64 %i
+  %b = load i8, ptr %bp, align 1
+  %is_z = icmp eq i8 %b, 0
+  br i1 %is_z, label %next, label %bad
+next:
+  %i1 = add i64 %i, 1
+  br label %loop
+ok:
+  ret i1 true
+bad:
+  ret i1 false
+}
+
+define internal void @test_alloc_zero_fresh_reuse() nounwind {
+entry:
+  %ptrs = alloca [64 x ptr], align 8
+  ; Phase 1: 64 fresh 64B blocks via lml_alloc_zero -> verify all zero, dirty to 0xA5, free
+  br label %p1_alloc
+p1_alloc:
+  %i = phi i64 [ 0, %entry ], [ %i1, %p1_next ]
+  %ok1 = phi i1 [ true, %entry ], [ %ok1_n, %p1_next ]
+  %done1 = icmp uge i64 %i, 64
+  br i1 %done1, label %p1_free, label %p1_one
+p1_one:
+  %p = call ptr @lml_alloc_zero(i64 64)
+  %sl = getelementptr [64 x ptr], ptr %ptrs, i64 0, i64 %i
+  store ptr %p, ptr %sl, align 8
+  %nn = icmp ne ptr %p, null
+  br i1 %nn, label %p1_chk, label %p1_next
+p1_chk:
+  %z = call i1 @check_all_zero(ptr %p, i64 64)
+  %dm = call ptr @memset(ptr %p, i32 165, i64 64)
+  br label %p1_next
+p1_next:
+  %st1 = phi i1 [ false, %p1_one ], [ %z, %p1_chk ]
+  %ok1_n = and i1 %ok1, %st1
+  %i1 = add i64 %i, 1
+  br label %p1_alloc
+
+p1_free:
+  %fi = phi i64 [ 0, %p1_alloc ], [ %fi1, %p1_free ]
+  %fsl = getelementptr [64 x ptr], ptr %ptrs, i64 0, i64 %fi
+  %fp = load ptr, ptr %fsl, align 8
+  call void @lml_free(ptr %fp)
+  %fi1 = add i64 %fi, 1
+  %fmore = icmp ult i64 %fi1, 64
+  br i1 %fmore, label %p1_free, label %p2_alloc
+
+; Phase 2: Reallocate 64 blocks of 64B (hits reused freelist & bump) -> verify all zero
+p2_alloc:
+  %j = phi i64 [ 0, %p1_free ], [ %j1, %p2_next ]
+  %ok2 = phi i1 [ %ok1, %p1_free ], [ %ok2_n, %p2_next ]
+  %done2 = icmp uge i64 %j, 64
+  br i1 %done2, label %p2_free, label %p2_one
+p2_one:
+  %p2 = call ptr @lml_alloc_zero(i64 64)
+  %sl2 = getelementptr [64 x ptr], ptr %ptrs, i64 0, i64 %j
+  store ptr %p2, ptr %sl2, align 8
+  %nn2 = icmp ne ptr %p2, null
+  br i1 %nn2, label %p2_chk, label %p2_next
+p2_chk:
+  %z2 = call i1 @check_all_zero(ptr %p2, i64 64)
+  br label %p2_next
+p2_next:
+  %st2 = phi i1 [ false, %p2_one ], [ %z2, %p2_chk ]
+  %ok2_n = and i1 %ok2, %st2
+  %j1 = add i64 %j, 1
+  br label %p2_alloc
+
+p2_free:
+  %fj = phi i64 [ 0, %p2_alloc ], [ %fj1, %p2_free ]
+  %fsl2 = getelementptr [64 x ptr], ptr %ptrs, i64 0, i64 %fj
+  %fp2 = load ptr, ptr %fsl2, align 8
+  call void @lml_free(ptr %fp2)
+  %fj1 = add i64 %fj, 1
+  %fmore2 = icmp ult i64 %fj1, 64
+  br i1 %fmore2, label %p2_free, label %p3_med
+
+; Phase 3: Medium bucket (16368 B) dirty -> free -> lml_alloc_zero reuse
+p3_med:
+  %m1 = call ptr @lml_alloc_zero(i64 16368)
+  %m1_nn = icmp ne ptr %m1, null
+  br i1 %m1_nn, label %p3_dirty, label %fail_zero
+p3_dirty:
+  %zm1 = call i1 @check_all_zero(ptr %m1, i64 16368)
+  %dm1 = call ptr @memset(ptr %m1, i32 90, i64 16368)
+  call void @lml_free(ptr %m1)
+  %m2 = call ptr @lml_alloc_zero(i64 16368)
+  %m2_nn = icmp ne ptr %m2, null
+  br i1 %m2_nn, label %p3_chk2, label %fail_zero
+p3_chk2:
+  %zm2 = call i1 @check_all_zero(ptr %m2, i64 16368)
+  call void @lml_free(ptr %m2)
+  ; Phase 4: Large allocation (140000 B)
+  %lg = call ptr @lml_alloc_zero(i64 140000)
+  %lg_nn = icmp ne ptr %lg, null
+  br i1 %lg_nn, label %p4_chk, label %fail_zero
+p4_chk:
+  %zlg = call i1 @check_all_zero(ptr %lg, i64 140000)
+  call void @lml_free(ptr %lg)
+  %a0 = and i1 %ok2, %zm1
+  %a1 = and i1 %zm2, %zlg
+  %all = and i1 %a0, %a1
+  %res = zext i1 %all to i32
+  call void @lml_test_record(ptr @t_alloc_zero, i32 %res)
+  ret void
+fail_zero:
+  call void @lml_test_record(ptr @t_alloc_zero, i32 0)
+  ret void
+}
+
+define internal void @test_realloc_transitions() nounwind {
+entry:
+  ; null -> alloc_zero(64)
+  %p0 = call ptr @lml_realloc(ptr null, i64 64)
+  %nn0 = icmp ne ptr %p0, null
+  br i1 %nn0, label %step1, label %fail
+step1:
+  %z0 = call i1 @check_all_zero(ptr %p0, i64 64)
+  store i8 17, ptr %p0, align 1
+  %p0_63 = getelementptr i8, ptr %p0, i64 63
+  store i8 99, ptr %p0_63, align 1
+  ; size 0 -> returns old pointer
+  %p1 = call ptr @lml_realloc(ptr %p0, i64 0)
+  %same0 = icmp eq ptr %p1, %p0
+  ; small -> same bin (48 <= 64) -> returns old pointer in-place
+  %p2 = call ptr @lml_realloc(ptr %p1, i64 48)
+  %same1 = icmp eq ptr %p2, %p0
+  ; small (64) -> larger small (8192)
+  %p3 = call ptr @lml_realloc(ptr %p2, i64 8192)
+  %nn3 = icmp ne ptr %p3, null
+  br i1 %nn3, label %step2, label %fail_p0
+step2:
+  %p3_a = ptrtoaddr ptr %p3 to i64
+  %p3_low = and i64 %p3_a, 31
+  %p3_sm = icmp eq i64 %p3_low, 0
+  %b3_0 = load i8, ptr %p3, align 1
+  %p3_63 = getelementptr i8, ptr %p3, i64 63
+  %b3_63 = load i8, ptr %p3_63, align 1
+  %p3_8191 = getelementptr i8, ptr %p3, i64 8191
+  store i8 77, ptr %p3_8191, align 1
+  ; small (8192) -> medium (16368)
+  %p4 = call ptr @lml_realloc(ptr %p3, i64 16368)
+  %nn4 = icmp ne ptr %p4, null
+  br i1 %nn4, label %step3, label %fail_p3
+step3:
+  %p4_a = ptrtoaddr ptr %p4 to i64
+  %p4_low = and i64 %p4_a, 31
+  %p4_med = icmp eq i64 %p4_low, 16
+  %b4_0 = load i8, ptr %p4, align 1
+  %p4_8191 = getelementptr i8, ptr %p4, i64 8191
+  %b4_8191 = load i8, ptr %p4_8191, align 1
+  %p4_end = getelementptr i8, ptr %p4, i64 16367
+  store i8 55, ptr %p4_end, align 1
+  ; medium (16368) -> larger medium (65520) via mremap
+  %p5 = call ptr @lml_realloc(ptr %p4, i64 65520)
+  %nn5 = icmp ne ptr %p5, null
+  br i1 %nn5, label %step4, label %fail_p4
+step4:
+  %p5_a = ptrtoaddr ptr %p5 to i64
+  %p5_low = and i64 %p5_a, 31
+  %p5_med = icmp eq i64 %p5_low, 16
+  %b5_0 = load i8, ptr %p5, align 1
+  %p5_16367 = getelementptr i8, ptr %p5, i64 16367
+  %b5_16367 = load i8, ptr %p5_16367, align 1
+  ; medium (65520) -> large (140000) via mremap
+  %p6 = call ptr @lml_realloc(ptr %p5, i64 140000)
+  %nn6 = icmp ne ptr %p6, null
+  br i1 %nn6, label %step5, label %fail_p5
+step5:
+  %p6_a = ptrtoaddr ptr %p6 to i64
+  %p6_low = and i64 %p6_a, 31
+  %p6_lg = icmp eq i64 %p6_low, 16
+  ; Overflow realloc must return null and keep p6 intact
+  %p_ovf = call ptr @lml_realloc(ptr %p6, i64 -16)
+  %ovf_null = icmp eq ptr %p_ovf, null
+  %b6_0 = load i8, ptr %p6, align 1
+  %p6_16367 = getelementptr i8, ptr %p6, i64 16367
+  %b6_16367 = load i8, ptr %p6_16367, align 1
+  call void @lml_free(ptr %p6)
+  %k0 = and i1 %z0, %same0
+  %k1 = and i1 %same1, %p3_sm
+  %k2 = icmp eq i8 %b3_0, 17
+  %k3 = icmp eq i8 %b3_63, 99
+  %k4 = and i1 %p4_med, %p5_med
+  %k5 = icmp eq i8 %b4_0, 17
+  %k6 = icmp eq i8 %b4_8191, 77
+  %k7 = icmp eq i8 %b5_0, 17
+  %k8 = icmp eq i8 %b5_16367, 55
+  %k9 = and i1 %p6_lg, %ovf_null
+  %k10 = icmp eq i8 %b6_0, 17
+  %k11 = icmp eq i8 %b6_16367, 55
+  %c0 = and i1 %k0, %k1
+  %c1 = and i1 %k2, %k3
+  %c2 = and i1 %k4, %k5
+  %c3 = and i1 %k6, %k7
+  %c4 = and i1 %k8, %k9
+  %c5 = and i1 %k10, %k11
+  %d0 = and i1 %c0, %c1
+  %d1 = and i1 %c2, %c3
+  %d2 = and i1 %c4, %c5
+  %d3 = and i1 %d0, %d1
+  %all = and i1 %d3, %d2
+  %res = zext i1 %all to i32
+  call void @lml_test_record(ptr @t_realloc_tr, i32 %res)
+  ret void
+fail_p0:
+  call void @lml_free(ptr %p0)
+  br label %fail
+fail_p3:
+  call void @lml_free(ptr %p3)
+  br label %fail
+fail_p4:
+  call void @lml_free(ptr %p4)
+  br label %fail
+fail_p5:
+  call void @lml_free(ptr %p5)
+  br label %fail
+fail:
+  call void @lml_test_record(ptr @t_realloc_tr, i32 0)
+  ret void
+}
+
+define internal void @test_alloc_rss_purge() nounwind {
+entry:
+  ; Allocate & fault pointer array (65536 * 8 = 512 KiB) BEFORE baseline RSS snapshot.
+  %arr = call ptr @lml_alloc(i64 524288)
+  %arr_nn = icmp ne ptr %arr, null
+  br i1 %arr_nn, label %fault_arr, label %fail
+fault_arr:
+  %zm = call ptr @memset(ptr %arr, i32 1, i64 524288)
+  %rss0 = call i64 @test_linux_read_rss_pages()
+  br label %burst_alloc
+burst_alloc:
+  %i = phi i64 [ 0, %fault_arr ], [ %i1, %burst_alloc_next ]
+  %done_a = icmp uge i64 %i, 65536
+  br i1 %done_a, label %measure_peak, label %burst_one
+burst_one:
+  ; 65536 * 256 B = 16 MiB payload across ~257 64 KiB pages
+  %p = call ptr @lml_alloc(i64 256)
+  %p_nn = icmp ne ptr %p, null
+  br i1 %p_nn, label %burst_touch, label %burst_fail
+burst_touch:
+  %b = trunc i64 %i to i8
+  store i8 %b, ptr %p, align 1
+  %p_end = getelementptr i8, ptr %p, i64 255
+  store i8 %b, ptr %p_end, align 1
+  %slot = getelementptr ptr, ptr %arr, i64 %i
+  store ptr %p, ptr %slot, align 8
+  br label %burst_alloc_next
+burst_alloc_next:
+  %i1 = add i64 %i, 1
+  br label %burst_alloc
+burst_fail:
+  ; Free already allocated prefix on OOM
+  %k = phi i64 [ 0, %burst_one ], [ %k1, %burst_fail_step ]
+  %k_done = icmp uge i64 %k, %i
+  br i1 %k_done, label %fail_arr, label %burst_fail_step
+burst_fail_step:
+  %ksl = getelementptr ptr, ptr %arr, i64 %k
+  %kp = load ptr, ptr %ksl, align 8
+  call void @lml_free(ptr %kp)
+  %k1 = add i64 %k, 1
+  br label %burst_fail
+measure_peak:
+  %rss_peak = call i64 @test_linux_read_rss_pages()
+  br label %burst_free
+burst_free:
+  %j = phi i64 [ 0, %measure_peak ], [ %j1, %burst_free ]
+  %fsl = getelementptr ptr, ptr %arr, i64 %j
+  %fp = load ptr, ptr %fsl, align 8
+  call void @lml_free(ptr %fp)
+  %j1 = add i64 %j, 1
+  %fmore = icmp ult i64 %j1, 65536
+  br i1 %fmore, label %burst_free, label %measure_after
+measure_after:
+  %rss_after = call i64 @test_linux_read_rss_pages()
+  call void @lml_free(ptr %arr)
+  %has_proc = icmp sgt i64 %rss0, 0
+  br i1 %has_proc, label %check_rss, label %pass_no_proc
+check_rss:
+  %peak_delta = sub i64 %rss_peak, %rss0
+  %after_delta = sub i64 %rss_after, %rss0
+  %grew = icmp sgt i64 %peak_delta, 100
+  %after_le = icmp sle i64 %after_delta, 0
+  %after_4x = mul i64 %after_delta, 4
+  %reclaimed = icmp slt i64 %after_4x, %peak_delta
+  %low_after = or i1 %after_le, %reclaimed
+  %ok = and i1 %grew, %low_after
+  %res = zext i1 %ok to i32
+  call void @lml_test_record(ptr @t_rss_purge, i32 %res)
+  ret void
+pass_no_proc:
+  call void @lml_test_record(ptr @t_rss_purge, i32 1)
+  ret void
+fail_arr:
+  call void @lml_free(ptr %arr)
+  br label %fail
+fail:
+  call void @lml_test_record(ptr @t_rss_purge, i32 0)
   ret void
 }

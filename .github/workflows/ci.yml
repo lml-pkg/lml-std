@@ -11,7 +11,7 @@ permissions:
 
 # Bootstrap with this compiler's own lml.lock, never the library under test.
 env:
-  LML_BOOTSTRAP: 025cfbf16270b57785abbbab73efe449d51e32cf
+  LML_BOOTSTRAP: fbed41dfa13309359067a767d07cacf8f20babd8
 
 jobs:
   windows:
@@ -22,12 +22,12 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # LLVM 23.1.8 has no official Windows x64 host archive.
       - name: Cache LLVM 23.1.7 (Windows x64)
         id: cache-llvm-win
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: C:\llvm-23
           key: llvm-23.1.7-win-x64
@@ -39,8 +39,14 @@ jobs:
           $ErrorActionPreference = "Stop"
           $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/clang+llvm-23.1.7-x86_64-pc-windows-msvc.tar.xz"
           $tarball = Join-Path $env:RUNNER_TEMP "llvm-23.1.7-win-x64.tar.xz"
-          curl.exe -fsSL -o $tarball $url
+          curl.exe -fsSL --retry 5 --retry-all-errors -o $tarball $url
           if ($LASTEXITCODE -ne 0) { throw "Failed to download LLVM 23.1.7 for Windows" }
+          $expectedSha256 = "3e54d03209f260e806a303304766ce1c8451b931f846fbfb94938416c632eac0"
+          $actualSha256 = (Get-FileHash -Path $tarball -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha256 -ne $expectedSha256) {
+            Remove-Item -Force -ErrorAction SilentlyContinue $tarball
+            throw "SHA-256 mismatch for LLVM 23.1.7 archive: expected $expectedSha256, got $actualSha256"
+          }
           New-Item -ItemType Directory -Force -Path "C:\llvm-23" | Out-Null
           tar.exe -xf $tarball --strip-components=1 -C "C:\llvm-23"
           if ($LASTEXITCODE -ne 0) { throw "Failed to extract LLVM 23.1.7 for Windows" }
@@ -164,10 +170,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Checkout lml CLI for lint & manifest tests
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: lml-pkg/lml
           ref: ${{ env.LML_BOOTSTRAP }}
@@ -175,7 +181,7 @@ jobs:
 
       - name: Cache LLVM 23.1.8 (Linux x64)
         id: cache-llvm-linux
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.local/llvm-23
           key: llvm-23.1.8-linux-x64-mpfr-v1
@@ -185,28 +191,33 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          ARCHIVE="$RUNNER_TEMP/llvm-23.1.8-linux-x64.tar.xz"
+          trap 'rm -f "$ARCHIVE"' EXIT
+          curl -fsSL --retry 5 --retry-all-errors -o "$ARCHIVE" \
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.8/LLVM-23.1.8-Linux-X64.tar.xz"
+          echo "086f7f95f2273575072ad9adaabb5336eaa81ea3a9636543c08ef956de4e3d9e  $ARCHIVE" | sha256sum -c -
           mkdir -p "$HOME/.local/llvm-23"
-          curl -fsSL "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.8/LLVM-23.1.8-Linux-X64.tar.xz" \
-            | tar -xJ --strip-components=1 -C "$HOME/.local/llvm-23" \
-              'LLVM-23.1.8-Linux-X64/bin/clang' \
-              'LLVM-23.1.8-Linux-X64/bin/clang-23' \
-              'LLVM-23.1.8-Linux-X64/bin/clang++' \
-              'LLVM-23.1.8-Linux-X64/bin/lld' \
-              'LLVM-23.1.8-Linux-X64/bin/ld.lld' \
-              'LLVM-23.1.8-Linux-X64/bin/lld-link' \
-              'LLVM-23.1.8-Linux-X64/bin/ld64.lld' \
-              'LLVM-23.1.8-Linux-X64/bin/opt' \
-              'LLVM-23.1.8-Linux-X64/bin/llc' \
-              'LLVM-23.1.8-Linux-X64/bin/llvm-readobj' \
-              'LLVM-23.1.8-Linux-X64/bin/llvm-readelf' \
-              'LLVM-23.1.8-Linux-X64/bin/llvm-link' \
-              'LLVM-23.1.8-Linux-X64/bin/llvm-ar' \
-              'LLVM-23.1.8-Linux-X64/bin/llvm-nm' \
-              'LLVM-23.1.8-Linux-X64/bin/llvm-as' \
-              'LLVM-23.1.8-Linux-X64/bin/llvm-dis' \
-              'LLVM-23.1.8-Linux-X64/bin/llvm-extract' \
-              'LLVM-23.1.8-Linux-X64/bin/llvm-objdump' \
-              'LLVM-23.1.8-Linux-X64/lib/clang'
+          tar -xJf "$ARCHIVE" --strip-components=1 -C "$HOME/.local/llvm-23" \
+            'LLVM-23.1.8-Linux-X64/bin/clang' \
+            'LLVM-23.1.8-Linux-X64/bin/clang-23' \
+            'LLVM-23.1.8-Linux-X64/bin/clang++' \
+            'LLVM-23.1.8-Linux-X64/bin/lld' \
+            'LLVM-23.1.8-Linux-X64/bin/ld.lld' \
+            'LLVM-23.1.8-Linux-X64/bin/lld-link' \
+            'LLVM-23.1.8-Linux-X64/bin/ld64.lld' \
+            'LLVM-23.1.8-Linux-X64/bin/opt' \
+            'LLVM-23.1.8-Linux-X64/bin/llc' \
+            'LLVM-23.1.8-Linux-X64/bin/llvm-readobj' \
+            'LLVM-23.1.8-Linux-X64/bin/llvm-readelf' \
+            'LLVM-23.1.8-Linux-X64/bin/llvm-link' \
+            'LLVM-23.1.8-Linux-X64/bin/llvm-ar' \
+            'LLVM-23.1.8-Linux-X64/bin/llvm-nm' \
+            'LLVM-23.1.8-Linux-X64/bin/llvm-as' \
+            'LLVM-23.1.8-Linux-X64/bin/llvm-dis' \
+            'LLVM-23.1.8-Linux-X64/bin/llvm-extract' \
+            'LLVM-23.1.8-Linux-X64/bin/llvm-objdump' \
+            'LLVM-23.1.8-Linux-X64/lib/clang'
+          rm -f "$ARCHIVE"
 
       - name: Configure LLVM 23 PATH & install OpenSSL dev + qemu-user (aarch64)
         run: |
@@ -329,7 +340,7 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Homebrew LLVM 23
         run: |

@@ -27,7 +27,7 @@ Write all bytes to a Linux worker pipe. Return 1 on success or 0 on failure or u
 
 - [Implementation](../../process/workers_linux.ll#L19): linux-aarch64, linux-x86_64
 - [Implementation](../../process/workers_fallback.ll#L4): macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L325)
+- [Direct test](../../tests/test_linux.ll#L331)
 
 ## lml_process_fork_workers
 

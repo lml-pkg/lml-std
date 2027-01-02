@@ -13,7 +13,7 @@ declare void @lml_advise_hugepage(ptr %p, i64 %bytes)
 
 Best-effort large-page hint for a live region. Does not transfer ownership or promise a page size.
 
-- [Implementation](../../core/core_linux.ll#L542): linux-aarch64, linux-x86_64
+- [Implementation](../../core/core_linux.ll#L1272): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L154): macos-aarch64
 - [Implementation](../../core/core_win.ll#L208): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_core_math.ll#L331)
@@ -26,7 +26,7 @@ declare ptr @lml_alloc(i64 %bytes_in)
 
 Allocate a byte region or return null. Initialize before reading; release with `lml_free`.
 
-- [Implementation](../../core/core_linux.ll#L333): linux-aarch64, linux-x86_64
+- [Implementation](../../core/core_linux.ll#L916): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L53): macos-aarch64
 - [Implementation](../../core/core_win.ll#L24): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_core_math.ll#L329)
@@ -39,7 +39,7 @@ declare ptr @lml_alloc_zero(i64 %bytes_in)
 
 Allocate zeroed bytes or return null. Release successful results with `lml_free`.
 
-- [Implementation](../../core/core_linux.ll#L340): linux-aarch64, linux-x86_64
+- [Implementation](../../core/core_linux.ll#L923): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L62): macos-aarch64
 - [Implementation](../../core/core_win.ll#L34): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_command.ll#L130)
@@ -65,7 +65,7 @@ Borrow this backend’s static target triple. Do not free it or assume that it d
 
 - [Implementation](../../core/core_linux_arm64.ll#L33): linux-aarch64
 - [Implementation](../../core/core_linux_x64.ll#L33): linux-x86_64
-- [Direct test](../../tests/test_linux.ll#L223)
+- [Direct test](../../tests/test_linux.ll#L229)
 
 ## lml_arch_macos_triple
 
@@ -415,7 +415,7 @@ Issue a spin-loop hint. Not a memory barrier, mutex or scheduling guarantee.
 - [Implementation](../../core/core_macos_arm64.ll#L24): macos-aarch64
 - [Implementation](../../core/core_win_arm64.ll#L42): windows-aarch64
 - [Implementation](../../core/core_win_x64.ll#L42): windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L239)
+- [Direct test](../../tests/test_linux.ll#L245)
 
 ## lml_dclamp
 
@@ -458,10 +458,10 @@ declare void @lml_exit(i32 %code)
 
 Terminate the process with the supplied status. No caller cleanup runs afterwards.
 
-- [Implementation](../../core/core_linux.ll#L531): linux-aarch64, linux-x86_64
+- [Implementation](../../core/core_linux.ll#L1261): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L146): macos-aarch64
 - [Implementation](../../core/core_win.ll#L174): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L207)
+- [Direct test](../../tests/test_linux.ll#L213)
 
 ## lml_fclamp
 
@@ -592,7 +592,7 @@ declare void @lml_free(ptr %p)
 
 Release storage from the core allocator only, once. All derived pointers become invalid.
 
-- [Implementation](../../core/core_linux.ll#L347): linux-aarch64, linux-x86_64
+- [Implementation](../../core/core_linux.ll#L930): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L86): macos-aarch64
 - [Implementation](../../core/core_win.ll#L61): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_collections.ll#L122)
@@ -650,7 +650,7 @@ declare void @lml_linux_save_startup(i64 %argc, ptr %argv, ptr %envp)
 Record startup arguments and environment before use. Keep the original storage alive for the process; do not race readers.
 
 - [Implementation](../../core/core_linux.ll#L23): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux.ll#L205)
+- [Direct test](../../tests/test_linux.ll#L211)
 
 ## lml_linux_syscall1_by_id
 
@@ -662,7 +662,7 @@ Dispatch an LML table ID (not a raw syscall number) with 1 machine arguments. Re
 
 - [Implementation](../../core/core_linux_arm64.ll#L52): linux-aarch64
 - [Implementation](../../core/core_linux_x64.ll#L52): linux-x86_64
-- [Direct test](../../tests/test_thread_x64.ll#L311)
+- [Direct test](../../tests/test_thread_x64.ll#L318)
 
 ## lml_linux_syscall2_by_id
 
@@ -674,7 +674,7 @@ Dispatch an LML table ID (not a raw syscall number) with 2 machine arguments. Re
 
 - [Implementation](../../core/core_linux_arm64.ll#L67): linux-aarch64
 - [Implementation](../../core/core_linux_x64.ll#L67): linux-x86_64
-- [Direct test](../../tests/test_linux.ll#L312)
+- [Direct test](../../tests/test_linux.ll#L318)
 
 ## lml_linux_syscall3_by_id
 
@@ -686,7 +686,7 @@ Dispatch an LML table ID (not a raw syscall number) with 3 machine arguments. Re
 
 - [Implementation](../../core/core_linux_arm64.ll#L82): linux-aarch64
 - [Implementation](../../core/core_linux_x64.ll#L82): linux-x86_64
-- [Direct test](../../tests/test_linux.ll#L45)
+- [Direct test](../../tests/test_linux.ll#L47)
 
 ## lml_linux_syscall4_by_id
 
@@ -698,7 +698,7 @@ Dispatch an LML table ID (not a raw syscall number) with 4 machine arguments. Re
 
 - [Implementation](../../core/core_linux_arm64.ll#L97): linux-aarch64
 - [Implementation](../../core/core_linux_x64.ll#L97): linux-x86_64
-- [Direct test](../../tests/test_thread_x64.ll#L295)
+- [Direct test](../../tests/test_thread_x64.ll#L302)
 
 ## lml_linux_syscall5_by_id
 
@@ -710,7 +710,7 @@ Dispatch an LML table ID (not a raw syscall number) with 5 machine arguments. Re
 
 - [Implementation](../../core/core_linux_arm64.ll#L112): linux-aarch64
 - [Implementation](../../core/core_linux_x64.ll#L112): linux-x86_64
-- [Direct test](../../tests/test_thread_x64.ll#L247)
+- [Direct test](../../tests/test_thread_x64.ll#L254)
 
 ## lml_linux_syscall6_by_id
 
@@ -722,7 +722,7 @@ Dispatch an LML table ID (not a raw syscall number) with 6 machine arguments. Re
 
 - [Implementation](../../core/core_linux_arm64.ll#L136): linux-aarch64
 - [Implementation](../../core/core_linux_x64.ll#L136): linux-x86_64
-- [Direct test](../../tests/test_linux.ll#L162)
+- [Direct test](../../tests/test_linux.ll#L164)
 
 ## lml_macos_fstat
 
@@ -812,7 +812,7 @@ Return the saved process argument count. Initialize startup state first.
 - [Implementation](../../core/core_linux.ll#L33): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L28): macos-aarch64
 - [Implementation](../../core/core_win.ll#L193): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L226)
+- [Direct test](../../tests/test_linux.ll#L232)
 
 ## lml_os_argv
 
@@ -825,7 +825,7 @@ Borrow the saved process argument vector, valid for the startup storage lifetime
 - [Implementation](../../core/core_linux.ll#L40): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L35): macos-aarch64
 - [Implementation](../../core/core_win.ll#L200): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L227)
+- [Direct test](../../tests/test_linux.ll#L233)
 
 ## lml_os_envp
 
@@ -837,7 +837,7 @@ Borrow the startup environment vector. Do not free entries or assume later envir
 
 - [Implementation](../../core/core_linux.ll#L47): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L42): macos-aarch64
-- [Direct test](../../tests/test_linux.ll#L228)
+- [Direct test](../../tests/test_linux.ll#L234)
 
 ## lml_os_pid
 
@@ -938,10 +938,10 @@ declare ptr @lml_realloc(ptr %old, i64 %bytes_in)
 
 Resize a core allocation. On successful growth use the new pointer; retain the old one until success for nonzero sizes.
 
-- [Implementation](../../core/core_linux.ll#L407): linux-aarch64, linux-x86_64
+- [Implementation](../../core/core_linux.ll#L1133): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L71): macos-aarch64
 - [Implementation](../../core/core_win.ll#L44): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L171)
+- [Direct test](../../tests/test_linux.ll#L173)
 
 ## lml_rng_advance
 
@@ -1094,7 +1094,7 @@ declare void @lml_stderr_write(ptr %buf, i32 %len)
 
 Write the specified number of bytes to standard error without a trailing newline or NUL. No status returned.
 
-- [Implementation](../../core/core_linux.ll#L524): linux-aarch64, linux-x86_64
+- [Implementation](../../core/core_linux.ll#L1254): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L139): macos-aarch64
 - [Implementation](../../core/core_win.ll#L167): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_core_math.ll#L337)
@@ -1107,7 +1107,7 @@ declare void @lml_stdout_write(ptr %buf, i32 %len)
 
 Write the specified number of bytes to standard output without a trailing newline or NUL. No status returned.
 
-- [Implementation](../../core/core_linux.ll#L517): linux-aarch64, linux-x86_64
+- [Implementation](../../core/core_linux.ll#L1247): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L132): macos-aarch64
 - [Implementation](../../core/core_win.ll#L160): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_core_math.ll#L336)
@@ -1231,7 +1231,7 @@ declare i32 @lml_str_find(ptr captures(address_is_null) %hay, ptr captures(addre
 Locate the first exact byte substring. Return a byte offset or -1 when absent.
 
 - [Implementation](../../core/core.ll#L1530): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L224)
+- [Direct test](../../tests/test_linux.ll#L230)
 
 ## lml_str_free_slot
 
@@ -1342,7 +1342,7 @@ Return the current Linux target's O_DIRECTORY bit; this flag differs by architec
 
 - [Implementation](../../core/core_linux_arm64.ll#L39): linux-aarch64
 - [Implementation](../../core/core_linux_x64.ll#L39): linux-x86_64
-- [Direct test](../../tests/test_linux.ll#L235)
+- [Direct test](../../tests/test_linux.ll#L241)
 
 ## lml_utf16_to_utf8_alloc
 
