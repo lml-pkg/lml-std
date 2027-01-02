@@ -28,6 +28,10 @@ This repository holds the cross-platform Zero-CRT / zero-libc LLVM IR standard l
 - **No CRT `libm` calls**: Avoid `@llvm.sin`/`cos`/`exp`/`log`/`pow`/`floor`/`ceil` calls that lower to `libm`; use `lml/math` pure-IR implementations and hardware-lowered intrinsics (`@llvm.sqrt.*`, `@llvm.fabs.*`, `@llvm.fmuladd.*`, `@llvm.copysign.*`).
 - **Public ABI compatibility**: Preserve all exported function signatures, parameter/return types, calling conventions, and struct layouts documented in [docs/ABI.md](docs/ABI.md) across `lml`, `lml-ext`, and downstream projects. Keep public signatures consistent across OS/arch backends.
 
+## Intentional Design Invariants (Do Not Revert Without Approval)
+
+- **`thread/thread_macos.ll` `lml_futex_wake` uses `pthread_cond_broadcast`**: macOS futex emulation maps wait addresses onto a 64-entry shared hash bucket table (`@g_mac_futex`). Because distinct wait addresses can collide in the same bucket, replacing `pthread_cond_broadcast` with `pthread_cond_signal` can wake the wrong address and cause lost wakeups/deadlocks.
+
 ## Verification Before Finishing
 
 With LLVM 23 (`clang`, `opt`, `ld.lld`, `llvm-readobj`) on `PATH`:
