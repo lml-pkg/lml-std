@@ -15,8 +15,9 @@ declare i32 @lml_str_len(ptr captures(address_is_null))
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg)
 declare i32 @lml_http1_header_end(ptr captures(none) %data, i32 %len) nounwind memory(argmem: read)
 declare i32 @lml_http1_parse_headers(ptr captures(none) %data, i32 %hdr_end, ptr captures(none) %out_status, ptr captures(none) %out_cl, ptr captures(none) %out_chunked) nounwind
-declare hidden i32 @http1_decode_from(ptr captures(none), i32, ptr captures(none), i1, ptr captures(none)) nounwind
-declare i32 @lml_http1_decode_chunked(ptr captures(none) %data, i32 %len, ptr captures(none) %out_buf, i1 %do_write) nounwind
+declare hidden i32 @http1_decode_from(ptr captures(address), i32, ptr captures(none), i1, ptr captures(none)) nounwind
+declare i32 @lml_http1_decode_chunked(ptr captures(address) %data, i32 %len, ptr captures(none) %out_buf, i1 %do_write) nounwind
+declare i64 @lml_time_monotonic_ns() nounwind
 declare i64 @lml_tcp_connect_host(ptr captures(address_is_null) %host, i32 %port, i32 %timeout_ms) nounwind
 declare i32 @lml_tcp_recv(i64 %fd, ptr %buf, i32 %cap, i32 %timeout_ms) nounwind
 declare i32 @lml_tcp_send_timeout(i64 %fd, ptr %buf, i32 %len, i32 %timeout_ms) nounwind
@@ -32,7 +33,7 @@ declare i64 @lml_tcp_close(i64 %fd) nounwind
 
 declare hidden i32 @http1_ascii_starts_with_icase(ptr captures(none), i32, ptr captures(none), i32) nounwind memory(read)
 
-define internal i1 @single_line(ptr %s) nounwind memory(argmem: read) {
+define internal i1 @single_line(ptr %s, i1 %forbid_space) nounwind memory(argmem: read) {
 entry:
   %empty = icmp eq ptr %s, null
   br i1 %empty, label %done, label %scan
@@ -43,7 +44,12 @@ scan:
   br i1 %end, label %done, label %check
 check:
   %ctrl = icmp ult i8 %c, 32
-  br i1 %ctrl, label %fail, label %advance
+  %is_sp = icmp eq i8 %c, 32
+  %bad_sp = and i1 %forbid_space, %is_sp
+  %is_del = icmp eq i8 %c, 127
+  %bad0 = or i1 %ctrl, %bad_sp
+  %bad = or i1 %bad0, %is_del
+  br i1 %bad, label %fail, label %advance
 advance:
   %next = getelementptr i8, ptr %p, i64 1
   br label %scan
@@ -107,7 +113,7 @@ fail:
   ret i32 -1
 }
 
-define internal i32 @post_request(ptr captures(none) %url, ptr captures(address_is_null) %body, i32 %body_len, ptr captures(address_is_null) %hdr1, ptr captures(address_is_null) %hdr2, ptr captures(none) %out_body_buf) nounwind {
+define internal i32 @post_request(ptr captures(address) %url, ptr captures(address) %body, i32 %body_len, ptr captures(address) %hdr1, ptr captures(address) %hdr2, ptr captures(none) %out_body_buf) nounwind {
 entry:
   %host_buf = alloca [256 x i8], align 1
   %req = alloca %struct.LmlByteBuf, align 8
@@ -205,9 +211,11 @@ do_copy_host:
 chk_query_path:
   %is_q = icmp eq i8 %end_ch, 63
   %b_sl = call i32 @lml_buf_push_cstr(ptr %req, ptr @s_slash)
+  %ok_sl = and i32 %b0, %b_sl
   br i1 %is_q, label %push_path_scan, label %after_path
 
 push_path_scan:
+  %ok_pre_path = phi i32 [ %b0, %do_copy_host ], [ %ok_sl, %chk_query_path ]
   ; Find length of path up to '#' or '\0'
   br label %ps_loop
 ps_loop:
@@ -226,23 +234,33 @@ ps_push:
   %plen64 = sub i64 %pe_a, %pa_a
   %plen32 = trunc i64 %plen64 to i32
   %b_path = call i32 @lml_buf_push_bytes(ptr %req, ptr %ap, i32 %plen32)
+  %ok_path = and i32 %ok_pre_path, %b_path
   br label %after_path
 
 after_path:
+  %ok_ap = phi i32 [ %ok_sl, %chk_query_path ], [ %ok_path, %ps_push ]
   %b1 = call i32 @lml_buf_push_cstr(ptr %req, ptr @s_http_ver)
   %b2 = call i32 @lml_buf_push_cstr(ptr %req, ptr %host_buf)
+  %ok_ap1 = and i32 %ok_ap, %b1
+  %ok_ap2 = and i32 %ok_ap1, %b2
   %non80 = icmp ne i32 %port, 80
   br i1 %non80, label %push_port, label %push_hdrs
 
 push_port:
   %b_col = call i32 @lml_buf_push_u8(ptr %req, i8 58)
   %b_pnum = call i32 @lml_buf_push_u32_dec(ptr %req, i32 %port)
+  %ok_pp0 = and i32 %ok_ap2, %b_col
+  %ok_pp1 = and i32 %ok_pp0, %b_pnum
   br label %push_hdrs
 
 push_hdrs:
+  %ok_ph0 = phi i32 [ %ok_ap2, %after_path ], [ %ok_pp1, %push_port ]
   %b3 = call i32 @lml_buf_push_cstr(ptr %req, ptr @s_http_hdrs)
   %b4 = call i32 @lml_buf_push_u32_dec(ptr %req, i32 %body_len)
   %b5 = call i32 @lml_buf_push_cstr(ptr %req, ptr @s_http_conn)
+  %ok_ph1 = and i32 %ok_ph0, %b3
+  %ok_ph2 = and i32 %ok_ph1, %b4
+  %ok_ph3 = and i32 %ok_ph2, %b5
   ; Optional hdr1
   %has_h1 = icmp ne ptr %hdr1, null
   br i1 %has_h1, label %chk_h1_nonempty, label %chk_h2
@@ -253,9 +271,12 @@ chk_h1_nonempty:
 push_h1:
   %bh1a = call i32 @lml_buf_push_cstr(ptr %req, ptr %hdr1)
   %bh1b = call i32 @lml_buf_push_cstr(ptr %req, ptr @s_crlf)
+  %ok_h1a = and i32 %ok_ph3, %bh1a
+  %ok_h1b = and i32 %ok_h1a, %bh1b
   br label %chk_h2
 
 chk_h2:
+  %ok_h2_in = phi i32 [ %ok_ph3, %push_hdrs ], [ %ok_ph3, %chk_h1_nonempty ], [ %ok_h1b, %push_h1 ]
   %has_h2 = icmp ne ptr %hdr2, null
   br i1 %has_h2, label %chk_h2_nonempty, label %finish_req
 chk_h2_nonempty:
@@ -265,10 +286,17 @@ chk_h2_nonempty:
 push_h2:
   %bh2a = call i32 @lml_buf_push_cstr(ptr %req, ptr %hdr2)
   %bh2b = call i32 @lml_buf_push_cstr(ptr %req, ptr @s_crlf)
+  %ok_h2a = and i32 %ok_h2_in, %bh2a
+  %ok_h2b = and i32 %ok_h2a, %bh2b
   br label %finish_req
 
 finish_req:
+  %ok_fin0 = phi i32 [ %ok_h2_in, %chk_h2 ], [ %ok_h2_in, %chk_h2_nonempty ], [ %ok_h2b, %push_h2 ]
   %b_end = call i32 @lml_buf_push_cstr(ptr %req, ptr @s_crlf)
+  %ok_fin = and i32 %ok_fin0, %b_end
+  %hdrs_ok = icmp ne i32 %ok_fin, 0
+  br i1 %hdrs_ok, label %chk_body_push, label %fail_req
+chk_body_push:
   %has_body = icmp sgt i32 %body_len, 0
   br i1 %has_body, label %push_body, label %do_connect
 push_body:
@@ -308,11 +336,26 @@ recv_start:
   store i32 0, ptr %is_ch, align 4
   %raw_dp = getelementptr %struct.LmlByteBuf, ptr %raw, i64 0, i32 0
   %raw_lp = getelementptr %struct.LmlByteBuf, ptr %raw, i64 0, i32 1
+  %recv_t0 = call i64 @lml_time_monotonic_ns()
+  %recv_deadline = add i64 %recv_t0, 30000000000
   br label %recv_loop
 
 recv_loop:
   %hdr_end = phi i32 [ 0, %recv_start ], [ %hdr_end_n, %recv_cont ]
-  %rn = call i32 @lml_tcp_recv(i64 %fd, ptr %chunk, i32 4096, i32 30000)
+  %recv_now = call i64 @lml_time_monotonic_ns()
+  %recv_rem_ns = sub i64 %recv_deadline, %recv_now
+  %recv_expired = icmp sle i64 %recv_rem_ns, 0
+  br i1 %recv_expired, label %fail_recv, label %recv_call
+
+recv_call:
+  %recv_rem_ceil = add i64 %recv_rem_ns, 999999
+  %recv_rem_ms64 = udiv i64 %recv_rem_ceil, 1000000
+  %recv_rem_big = icmp ugt i64 %recv_rem_ms64, 30000
+  %recv_rem_cl = select i1 %recv_rem_big, i64 30000, i64 %recv_rem_ms64
+  %recv_rem_ms0 = trunc i64 %recv_rem_cl to i32
+  %recv_rem_pos = icmp sgt i32 %recv_rem_ms0, 0
+  %recv_rem_ms = select i1 %recv_rem_pos, i32 %recv_rem_ms0, i32 1
+  %rn = call i32 @lml_tcp_recv(i64 %fd, ptr %chunk, i32 4096, i32 %recv_rem_ms)
   %rn_pos = icmp sgt i32 %rn, 0
   br i1 %rn_pos, label %recv_push, label %recv_eof_or_err
 
@@ -445,7 +488,7 @@ ret0:
 }
 
 ; API: Plain HTTP POST to localhost or numeric IPv4, two optional trusted header lines. Replace output with a 2xx body; 0 on failure. No TLS.
-define dso_local i32 @lml_http1_post_json(ptr captures(address_is_null) %url, ptr captures(address_is_null) %body, i32 %body_len, ptr captures(address_is_null) %hdr1, ptr captures(address_is_null) %hdr2, ptr captures(none) %out_body_buf) nounwind {
+define dso_local i32 @lml_http1_post_json(ptr captures(address) %url, ptr captures(address) %body, i32 %body_len, ptr captures(address) %hdr1, ptr captures(address) %hdr2, ptr captures(none) %out_body_buf) nounwind {
 entry:
   call void @lml_buf_clear(ptr %out_body_buf)
   %url_null = icmp eq ptr %url, null
@@ -460,9 +503,9 @@ chk_body:
   br i1 %bad_b, label %ret0, label %chk_scheme
 
 chk_scheme:
-  %url_ok = call i1 @single_line(ptr %url)
-  %h1_ok = call i1 @single_line(ptr %hdr1)
-  %h2_ok = call i1 @single_line(ptr %hdr2)
+  %url_ok = call i1 @single_line(ptr %url, i1 true)
+  %h1_ok = call i1 @single_line(ptr %hdr1, i1 false)
+  %h2_ok = call i1 @single_line(ptr %hdr2, i1 false)
   %headers_ok = and i1 %h1_ok, %h2_ok
   %safe = and i1 %headers_ok, %url_ok
   br i1 %safe, label %scheme, label %ret0

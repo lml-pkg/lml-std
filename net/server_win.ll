@@ -44,9 +44,12 @@ open_sock:
   br i1 %bad_fd, label %fail, label %set_opts
 
 set_opts:
-  ; SOL_SOCKET=0xFFFF(65535), SO_REUSEADDR=4
+  ; SOL_SOCKET=0xFFFF(65535), SO_EXCLUSIVEADDRUSE=~SO_REUSEADDR=-5
   store i32 1, ptr %one, align 4
-  %sr = call i32 @setsockopt(i64 %fd, i32 65535, i32 4, ptr %one, i32 4)
+  %sr = call i32 @setsockopt(i64 %fd, i32 65535, i32 -5, ptr %one, i32 4)
+  %sr_ok = icmp eq i32 %sr, 0
+  br i1 %sr_ok, label %set_nb, label %close_fail
+set_nb:
   ; FIONBIO = 0x8004667E = -2147195266
   store i32 1, ptr %nb, align 4
   %ir = call i32 @ioctlsocket(i64 %fd, i32 -2147195266, ptr %nb)
@@ -154,6 +157,7 @@ err_other:
 define dso_local i64 @lml_tcp_connect_host(ptr captures(address_is_null) %host, i32 %port, i32 %timeout_ms) nounwind {
 entry:
   %ip_be = alloca i32, align 4
+  %one = alloca i32, align 4
   %ok = call i32 @lml_ipv4_parse_host(ptr %host, ptr %ip_be)
   %parsed = icmp ne i32 %ok, 0
   br i1 %parsed, label %do_conn, label %fail
@@ -162,7 +166,12 @@ do_conn:
   %positive = icmp sgt i32 %timeout_ms, 0
   %ms = select i1 %positive, i32 %timeout_ms, i32 1000
   %ip = load i32, ptr %ip_be, align 4
-  %fd = call i64 @lml_win_connect(i32 %ip, i32 %port, i32 %ms, i1 false)
+  %fd = call i64 @lml_win_connect(i32 %ip, i32 %port, i32 %ms, i1 true)
+  %bad = icmp eq i64 %fd, -1
+  br i1 %bad, label %fail, label %set_nd
+set_nd:
+  store i32 1, ptr %one, align 4
+  %nd = call i32 @setsockopt(i64 %fd, i32 6, i32 1, ptr %one, i32 4)
   ret i64 %fd
 fail:
   ret i64 -1

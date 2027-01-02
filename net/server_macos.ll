@@ -104,7 +104,7 @@ fail:
 define dso_local i64 @lml_tcp_accept_nonblock(i64 %lfd) nounwind {
 entry:
   %one = alloca i32, align 4
-  %bad_lfd = icmp slt i64 %lfd, 0
+  %bad_lfd = icmp ugt i64 %lfd, 2147483647
   br i1 %bad_lfd, label %err_other, label %prep
 
 prep:
@@ -187,7 +187,7 @@ fail:
 define dso_local i32 @lml_tcp_recv(i64 %fd, ptr %buf, i32 %cap, i32 %timeout_ms) nounwind {
 entry:
   %pfd = alloca %struct.PollFd, align 4
-  %bad_fd = icmp slt i64 %fd, 0
+  %bad_fd = icmp ugt i64 %fd, 2147483647
   %bad_cap = icmp sle i32 %cap, 0
   %bad = or i1 %bad_fd, %bad_cap
   br i1 %bad, label %ret_err, label %chk_mode
@@ -291,7 +291,7 @@ entry:
   br i1 %is_zero, label %ret1, label %chk_args
 
 chk_args:
-  %bad_fd = icmp slt i64 %fd, 0
+  %bad_fd = icmp ugt i64 %fd, 2147483647
   %bad_len = icmp slt i32 %len, 0
   %bad = or i1 %bad_fd, %bad_len
   br i1 %bad, label %ret0, label %prep

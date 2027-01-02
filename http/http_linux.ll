@@ -1735,6 +1735,9 @@ fatal:
 
 define internal i32 @http_write_all(ptr %ssl, i32 %fd, ptr %data, i32 %len, i64 %deadline, ptr captures(none) %out_err) nounwind {
 entry:
+  %tv_send = alloca %struct.TimeVal, align 8
+  %last_tv_ms = alloca i64, align 8
+  store i64 9223372036854775807, ptr %last_tv_ms, align 8
   br label %loop
 loop:
   %off = phi i32 [ 0, %entry ], [ %off_n, %step ]
@@ -1745,7 +1748,7 @@ do_wr:
   %rem = sub i32 %len, %off
   %p = getelementptr i8, ptr %data, i64 %o64
   %use_ssl = icmp ne ptr %ssl, null
-  br i1 %use_ssl, label %wr_ssl, label %wr_tcp
+  br i1 %use_ssl, label %wr_ssl, label %wr_tcp_time
 wr_ssl:
   %ws = call i32 @http_tls_io(ptr %ssl, i32 %fd, i32 1, ptr %p, i32 %rem, i64 %deadline, ptr %out_err)
   %ws_ok = icmp sgt i32 %ws, 0
@@ -1755,15 +1758,44 @@ tls_failed:
 adv_ssl:
   %off_s = add i32 %off, %ws
   br label %step
+wr_tcp_time:
+  %t_cur = call i64 @http_now_ms()
+  %time_bad = icmp slt i64 %t_cur, 0
+  br i1 %time_bad, label %fail_clock, label %wr_tcp_budget
+wr_tcp_budget:
+  %rem_ms = sub i64 %deadline, %t_cur
+  %dead_exp = icmp sle i64 %rem_ms, 0
+  br i1 %dead_exp, label %fail_timeout, label %wr_chk_tv
+wr_chk_tv:
+  %prev_tv = load i64, ptr %last_tv_ms, align 8
+  %need_tv = icmp slt i64 %rem_ms, %prev_tv
+  br i1 %need_tv, label %wr_update_tv, label %wr_tcp
+wr_update_tv:
+  %tv_s_val = sdiv i64 %rem_ms, 1000
+  %tv_r_val = srem i64 %rem_ms, 1000
+  %tv_u_val = mul i64 %tv_r_val, 1000
+  %tv_sp = getelementptr %struct.TimeVal, ptr %tv_send, i64 0, i32 0
+  %tv_up = getelementptr %struct.TimeVal, ptr %tv_send, i64 0, i32 1
+  store i64 %tv_s_val, ptr %tv_sp, align 8
+  store i64 %tv_u_val, ptr %tv_up, align 8
+  %ss_tv = call i32 @setsockopt(i32 %fd, i32 1, i32 21, ptr %tv_send, i32 16) ; SOL_SOCKET, SO_SNDTIMEO
+  %tv_ok = icmp eq i32 %ss_tv, 0
+  br i1 %tv_ok, label %wr_record_tv, label %fail_wr_conn
+wr_record_tv:
+  store i64 %rem_ms, ptr %last_tv_ms, align 8
+  br label %wr_tcp
 wr_tcp:
   %r64 = zext i32 %rem to i64
   %wt = call i64 @send(i32 %fd, ptr %p, i64 %r64, i32 16384) ; MSG_NOSIGNAL
   %wt_ok = icmp sgt i64 %wt, 0
-  br i1 %wt_ok, label %adv_tcp, label %chk_tcp_err
+  br i1 %wt_ok, label %adv_tcp, label %chk_tcp_zero
 adv_tcp:
   %wt32 = trunc i64 %wt to i32
   %off_t = add i32 %off, %wt32
   br label %step
+chk_tcp_zero:
+  %wt_neg = icmp slt i64 %wt, 0
+  br i1 %wt_neg, label %chk_tcp_err, label %fail_wr_conn
 chk_tcp_err:
   %ep = call ptr @__errno_location()
   %ev = load i32, ptr %ep, align 4
@@ -1774,11 +1806,18 @@ step_retry:
 step:
   %off_n = phi i32 [ %off_s, %adv_ssl ], [ %off_t, %adv_tcp ], [ %off, %step_retry ]
   br label %loop
+fail_clock:
+  store i32 12004, ptr %out_err, align 4
+  ret i32 0
+fail_timeout:
+  store i32 12002, ptr %out_err, align 4
+  ret i32 0
+fail_wr_conn:
+  store i32 12030, ptr %out_err, align 4
+  ret i32 0
 fail_wr:
-  %ep2 = call ptr @__errno_location()
-  %ev2 = load i32, ptr %ep2, align 4
-  %is_ag = icmp eq i32 %ev2, 11
-  %is_to = icmp eq i32 %ev2, 110
+  %is_ag = icmp eq i32 %ev, 11
+  %is_to = icmp eq i32 %ev, 110
   %to_b = or i1 %is_ag, %is_to
   %ec = select i1 %to_b, i32 12002, i32 12030
   store i32 %ec, ptr %out_err, align 4

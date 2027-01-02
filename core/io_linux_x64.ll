@@ -1,6 +1,6 @@
 ; Linux x64 -- direct I/O syscalls.
 ; Syscall numbers (arch/x86/entry/syscalls/syscall_64.tbl):
-;   bind=49, listen=50, accept4=288, getsockname=51, recvfrom=45, ppoll=271, fcntl=72, kill=62
+;   bind=49, listen=50, accept4=288, getsockname=51, recvfrom=45, fcntl=72, kill=62
 
 define hidden i64 @lml_linux_sys_bind(i64 %fd, i64 %addr, i64 %addrlen) nounwind {
 entry:
@@ -29,12 +29,6 @@ entry:
 define hidden i64 @lml_linux_sys_recvfrom(i64 %fd, i64 %buf, i64 %len, i64 %flags, i64 %src_addr, i64 %addrlen_ptr) nounwind {
 entry:
   %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 45, i64 %fd, i64 %buf, i64 %len, i64 %flags, i64 %src_addr, i64 %addrlen_ptr)
-  ret i64 %r
-}
-
-define hidden i64 @lml_linux_sys_ppoll(i64 %fds, i64 %nfds, i64 %tmo, i64 %sigmask, i64 %sigsetsize) nounwind {
-entry:
-  %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},~{rcx},~{r11},~{memory}"(i64 271, i64 %fds, i64 %nfds, i64 %tmo, i64 %sigmask, i64 %sigsetsize)
   ret i64 %r
 }
 

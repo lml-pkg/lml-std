@@ -14,7 +14,7 @@ declare i32 @lml_ipv4_parse_endpoint(ptr captures(address_is_null) %hp, ptr capt
 Parse dotted decimal or ASCII case-insensitive localhost plus port. On 1 write network-order address and host-order port. On 0 leave both untouched.
 
 - [Implementation](../../net/ipv4.ll#L111): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L982)
+- [Direct test](../../tests/test_math_compress.ll#L1001)
 
 ## lml_ipv4_parse_host
 
@@ -25,7 +25,7 @@ declare i32 @lml_ipv4_parse_host(ptr captures(address_is_null) %host, ptr captur
 Parse ASCII case-insensitive localhost or dotted IPv4 without a port. On 1 write the network-order address. On 0 leave the output untouched.
 
 - [Implementation](../../net/ipv4.ll#L123): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L73)
+- [Direct test](../../tests/test_streams.ll#L77)
 
 ## lml_tcp_accept_nonblock
 
@@ -37,8 +37,8 @@ Accept one peer. Return an owned descriptor, -1 if not ready or -2 on failure.
 
 - [Implementation](../../net/server_linux.ll#L102): linux-aarch64, linux-x86_64
 - [Implementation](../../net/server_macos.ll#L104): macos-aarch64
-- [Implementation](../../net/server_win.ll#L109): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L251)
+- [Implementation](../../net/server_win.ll#L112): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_linux.ll#L355)
 
 ## lml_tcp_close
 
@@ -48,10 +48,10 @@ declare i64 @lml_tcp_close(i64 %fd)
 
 Release the socket once; return 0 or negative errno. Do not retry with a possibly reused descriptor.
 
-- [Implementation](../../net/tcp_linux.ll#L16): linux-aarch64, linux-x86_64
-- [Implementation](../../net/tcp_macos.ll#L17): macos-aarch64
+- [Implementation](../../net/tcp_linux.ll#L36): linux-aarch64, linux-x86_64
+- [Implementation](../../net/tcp_macos.ll#L35): macos-aarch64
 - [Implementation](../../net/tcp_win.ll#L73): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_macos.ll#L197)
+- [Direct test](../../tests/test_linux.ll#L353)
 
 ## lml_tcp_connect_host
 
@@ -63,8 +63,8 @@ Connect to localhost or dotted IPv4. The timeout hint is in milliseconds. Return
 
 - [Implementation](../../net/server_linux.ll#L136): linux-aarch64, linux-x86_64
 - [Implementation](../../net/server_macos.ll#L148): macos-aarch64
-- [Implementation](../../net/server_win.ll#L154): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L304)
+- [Implementation](../../net/server_win.ll#L157): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_streams.ll#L314)
 
 ## lml_tcp_connect_ipv4
 
@@ -74,8 +74,8 @@ declare i64 @lml_tcp_connect_ipv4(i32 %ip_be, i32 %port_h, i32 %timeout_seconds)
 
 Connect to a network-order IPv4 address and host-order port. Timeout is per operation in seconds. Returns -1 or a socket to close with tcp_close.
 
-- [Implementation](../../net/tcp_linux.ll#L23): linux-aarch64, linux-x86_64
-- [Implementation](../../net/tcp_macos.ll#L26): macos-aarch64
+- [Implementation](../../net/tcp_linux.ll#L48): linux-aarch64, linux-x86_64
+- [Implementation](../../net/tcp_macos.ll#L57): macos-aarch64
 - [Implementation](../../net/tcp_win.ll#L81): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_macos.ll#L103)
 
@@ -102,8 +102,8 @@ Read up to cap bytes. Zero timeout polls. Return count, 0 on EOF, -1 on timeout 
 
 - [Implementation](../../net/server_linux.ll#L175): linux-aarch64, linux-x86_64
 - [Implementation](../../net/server_macos.ll#L187): macos-aarch64
-- [Implementation](../../net/server_win.ll#L172): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L319)
+- [Implementation](../../net/server_win.ll#L181): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_linux.ll#L356)
 
 ## lml_tcp_send_all
 
@@ -113,10 +113,10 @@ declare i32 @lml_tcp_send_all(i64 %fd, ptr %buf, i64 %len)
 
 Return 1 after sending all bytes, 0 on failure even after partial progress. Socket remains caller-owned.
 
-- [Implementation](../../net/tcp_linux.ll#L85): linux-aarch64, linux-x86_64
-- [Implementation](../../net/tcp_macos.ll#L91): macos-aarch64
+- [Implementation](../../net/tcp_linux.ll#L155): linux-aarch64, linux-x86_64
+- [Implementation](../../net/tcp_macos.ll#L167): macos-aarch64
 - [Implementation](../../net/tcp_win.ll#L189): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_macos.ll#L104)
+- [Direct test](../../tests/test_linux.ll#L354)
 
 ## lml_tcp_send_timeout
 
@@ -128,5 +128,5 @@ Send all bytes with a millisecond timeout (default 50). Return 1 on success; fai
 
 - [Implementation](../../net/server_linux.ll#L272): linux-aarch64, linux-x86_64
 - [Implementation](../../net/server_macos.ll#L288): macos-aarch64
-- [Implementation](../../net/server_win.ll#L247): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L308)
+- [Implementation](../../net/server_win.ll#L256): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_linux.ll#L357)

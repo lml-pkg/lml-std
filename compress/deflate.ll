@@ -2591,6 +2591,12 @@ success:
   ret i32 1
 
 fail:
+  %has_ol = icmp ne ptr %out_len, null
+  br i1 %has_ol, label %zero_ol, label %ret0
+zero_ol:
+  store i64 0, ptr %out_len, align 8
+  br label %ret0
+ret0:
   ret i32 0
 }
 
@@ -2691,6 +2697,12 @@ ok:
   store i64 %olen, ptr %out_len, align 8
   ret i32 1
 fail:
+  %has_ol = icmp ne ptr %out_len, null
+  br i1 %has_ol, label %zero_ol, label %ret0
+zero_ol:
+  store i64 0, ptr %out_len, align 8
+  br label %ret0
+ret0:
   ret i32 0
 }
 
@@ -3497,6 +3509,12 @@ entry:
   br i1 %invalid, label %fail_arg, label %chk_empty
 
 fail_arg:
+  %has_ol = icmp ne ptr %out_len, null
+  br i1 %has_ol, label %zero_ol, label %ret0
+zero_ol:
+  store i64 0, ptr %out_len, align 8
+  br label %ret0
+ret0:
   ret i32 0
 
 chk_empty:
@@ -3505,7 +3523,8 @@ chk_empty:
 
 do_empty:
   %ok_e = call i32 @deflate_stored(ptr %src, i64 0, ptr %dst, i64 %dst_cap, ptr %out_len)
-  ret i32 %ok_e
+  %e_good = icmp ne i32 %ok_e, 0
+  br i1 %e_good, label %ret_one, label %fail_arg
 
 chk_small:
   %is_small = icmp sle i64 %src_len, 65536
@@ -3533,7 +3552,8 @@ ret_one:
 
 do_stored:
   %sok = call i32 @deflate_stored(ptr %src, i64 %src_len, ptr %dst, i64 %dst_cap, ptr %out_len)
-  ret i32 %sok
+  %s_good = icmp ne i32 %sok, 0
+  br i1 %s_good, label %ret_one, label %fail_arg
 }
 
 ; API: Encode zlib including the checksum. Use disjoint input, destination capacity and i64 length slot. Returns 1 on success, 0 on error or insufficient space.
@@ -3590,6 +3610,12 @@ write_adler:
   store i64 %tot, ptr %out_len, align 8
   ret i32 1
 fail:
+  %has_ol = icmp ne ptr %out_len, null
+  br i1 %has_ol, label %zero_ol, label %ret0
+zero_ol:
+  store i64 0, ptr %out_len, align 8
+  br label %ret0
+ret0:
   ret i32 0
 }
 

@@ -53,7 +53,7 @@ declare ptr @lml_alloc_zero_with_hugepage_hint(i64 %bytes)
 Allocate zeroed bytes or return null. Huge pages are advisory, not guaranteed. Free with `lml_free`.
 
 - [Implementation](../../core/core.ll#L2827): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L972)
+- [Direct test](../../tests/test_math_compress.ll#L991)
 
 ## lml_arch_linux_triple
 
@@ -65,7 +65,7 @@ Borrow this backend’s static target triple. Do not free it or assume that it d
 
 - [Implementation](../../core/core_linux_arm64.ll#L33): linux-aarch64
 - [Implementation](../../core/core_linux_x64.ll#L33): linux-x86_64
-- [Direct test](../../tests/test_linux.ll#L222)
+- [Direct test](../../tests/test_linux.ll#L223)
 
 ## lml_arch_macos_triple
 
@@ -114,7 +114,7 @@ declare ptr @lml_arena_alloc(ptr captures(none) %arena, i64 %size, i64 %align)
 Obtain aligned uninitialized storage or null. The arena owns the pointer; reset and free invalidate it.
 
 - [Implementation](../../core/arena.ll#L191): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L228)
+- [Direct test](../../tests/test_math_compress.ll#L229)
 
 ## lml_arena_alloc_zero
 
@@ -125,7 +125,7 @@ declare ptr @lml_arena_alloc_zero(ptr captures(none) %arena, i64 %size, i64 %ali
 As for arena_alloc, but zero the requested bytes. Returns null on failure; never free the result individually.
 
 - [Implementation](../../core/arena.ll#L198): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L227)
+- [Direct test](../../tests/test_math_compress.ll#L228)
 
 ## lml_arena_free
 
@@ -136,7 +136,7 @@ declare void @lml_arena_free(ptr captures(none) %arena)
 Release all blocks; no arena-derived pointers may remain in use.
 
 - [Implementation](../../core/arena.ll#L249): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L241)
+- [Direct test](../../tests/test_math_compress.ll#L242)
 
 ## lml_arena_init
 
@@ -147,7 +147,7 @@ declare void @lml_arena_init(ptr captures(none) %arena, i64 %block_size)
 Initialize fresh arena state before allocation; use `lml_arena_free` after the last use.
 
 - [Implementation](../../core/arena.ll#L17): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L226)
+- [Direct test](../../tests/test_math_compress.ll#L227)
 
 ## lml_arena_reset
 
@@ -158,7 +158,7 @@ declare void @lml_arena_reset(ptr captures(none) %arena)
 Rewind for reuse. All outstanding arena allocations become invalid even if the backing storage remains mapped.
 
 - [Implementation](../../core/arena.ll#L205): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L238)
+- [Direct test](../../tests/test_math_compress.ll#L239)
 
 ## lml_ascii_lower
 
@@ -268,7 +268,7 @@ declare void @lml_buf_drain_prefix(ptr captures(none) %buf, i32 %drop_n)
 Remove up to drop_n bytes in place, retaining capacity. Nonpositive counts do nothing.
 
 - [Implementation](../../core/slice.ll#L368): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L188)
+- [Direct test](../../tests/test_streams.ll#L192)
 
 ## lml_buf_eq_cstr
 
@@ -290,7 +290,7 @@ declare i32 @lml_buf_find_nl(ptr captures(none) %buf)
 Return the first LF byte offset or -1 if absent. Does not consume input.
 
 - [Implementation](../../core/slice.ll#L357): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L186)
+- [Direct test](../../tests/test_streams.ll#L190)
 
 ## lml_buf_free
 
@@ -415,7 +415,7 @@ Issue a spin-loop hint. Not a memory barrier, mutex or scheduling guarantee.
 - [Implementation](../../core/core_macos_arm64.ll#L24): macos-aarch64
 - [Implementation](../../core/core_win_arm64.ll#L42): windows-aarch64
 - [Implementation](../../core/core_win_x64.ll#L42): windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L238)
+- [Direct test](../../tests/test_linux.ll#L239)
 
 ## lml_dclamp
 
@@ -461,7 +461,7 @@ Terminate the process with the supplied status. No caller cleanup runs afterward
 - [Implementation](../../core/core_linux.ll#L531): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L146): macos-aarch64
 - [Implementation](../../core/core_win.ll#L174): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L206)
+- [Direct test](../../tests/test_linux.ll#L207)
 
 ## lml_fclamp
 
@@ -538,7 +538,7 @@ declare void @lml_fmt_f64(ptr captures(none) %buf, double %v_in, i32 %prec_in)
 Append decimal FP64 using 0–12 fractional digits, ties away from zero. Allocation failure leaves the buffer unchanged.
 
 - [Implementation](../../core/fmt.ll#L1075): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L197)
+- [Direct test](../../tests/test_math_compress.ll#L198)
 
 ## lml_fmt_f64_general
 
@@ -571,7 +571,7 @@ declare void @lml_fmt_i64(ptr captures(none) %buf, i64 %v)
 Append signed base-10 digits including any minus sign to an initialized ByteBuf; reload its data pointer afterwards.
 
 - [Implementation](../../core/fmt.ll#L810): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L191)
+- [Direct test](../../tests/test_math_compress.ll#L192)
 
 ## lml_fmt_u64
 
@@ -650,7 +650,7 @@ declare void @lml_linux_save_startup(i64 %argc, ptr %argv, ptr %envp)
 Record startup arguments and environment before use. Keep the original storage alive for the process; do not race readers.
 
 - [Implementation](../../core/core_linux.ll#L23): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux.ll#L204)
+- [Direct test](../../tests/test_linux.ll#L205)
 
 ## lml_linux_syscall1_by_id
 
@@ -674,7 +674,7 @@ Dispatch an LML table ID (not a raw syscall number) with 2 machine arguments. Re
 
 - [Implementation](../../core/core_linux_arm64.ll#L67): linux-aarch64
 - [Implementation](../../core/core_linux_x64.ll#L67): linux-x86_64
-- [Direct test](../../tests/test_linux.ll#L311)
+- [Direct test](../../tests/test_linux.ll#L312)
 
 ## lml_linux_syscall3_by_id
 
@@ -788,7 +788,7 @@ declare i64 @lml_mix_bits(i64 %v0)
 Mix one 64-bit word for non-cryptographic indexing. No stored state or seed advancement.
 
 - [Implementation](../../core/hash.ll#L63): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L252)
+- [Direct test](../../tests/test_math_compress.ll#L253)
 
 ## lml_murmur_hash64a
 
@@ -812,7 +812,7 @@ Return the saved process argument count. Initialize startup state first.
 - [Implementation](../../core/core_linux.ll#L33): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L28): macos-aarch64
 - [Implementation](../../core/core_win.ll#L193): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L225)
+- [Direct test](../../tests/test_linux.ll#L226)
 
 ## lml_os_argv
 
@@ -825,7 +825,7 @@ Borrow the saved process argument vector, valid for the startup storage lifetime
 - [Implementation](../../core/core_linux.ll#L40): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L35): macos-aarch64
 - [Implementation](../../core/core_win.ll#L200): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L226)
+- [Direct test](../../tests/test_linux.ll#L227)
 
 ## lml_os_envp
 
@@ -837,7 +837,7 @@ Borrow the startup environment vector. Do not free entries or assume later envir
 
 - [Implementation](../../core/core_linux.ll#L47): linux-aarch64, linux-x86_64
 - [Implementation](../../core/core_macos.ll#L42): macos-aarch64
-- [Direct test](../../tests/test_linux.ll#L227)
+- [Direct test](../../tests/test_linux.ll#L228)
 
 ## lml_os_pid
 
@@ -884,7 +884,7 @@ declare i32 @lml_parse_f64(ptr %s, ptr captures(address_is_null) %out_end, ptr c
 Parse a double prefix from NUL-terminated bytes. Check success and the end pointer to require full consumption.
 
 - [Implementation](../../core/fmt.ll#L740): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L186)
+- [Direct test](../../tests/test_math_compress.ll#L187)
 
 ## lml_parse_f64_slice
 
@@ -906,7 +906,7 @@ declare i32 @lml_parse_i64(ptr %s, ptr captures(address_is_null) %out_end, ptr c
 Parse a signed i64 prefix from NUL-terminated bytes. Check success and the end pointer to require full consumption.
 
 - [Implementation](../../core/fmt.ll#L143): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L184)
+- [Direct test](../../tests/test_math_compress.ll#L185)
 
 ## lml_parse_i64_slice
 
@@ -928,7 +928,7 @@ declare i32 @lml_parse_u64_digits(ptr captures(address_is_null) %s, i32 %len, i3
 Parse an entire decimal slice with optional plus if enabled. On overflow or invalid input return 0 without writing the output.
 
 - [Implementation](../../core/slice.ll#L310): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L128)
+- [Direct test](../../tests/test_streams.ll#L132)
 
 ## lml_realloc
 
@@ -963,7 +963,7 @@ declare void @lml_rng_init_default(ptr captures(none) %rng)
 Initialize the caller's PCG state deterministically. Use separate state for independently advancing workers.
 
 - [Implementation](../../core/rng.ll#L10): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L255)
+- [Direct test](../../tests/test_math_compress.ll#L256)
 
 ## lml_rng_set_sequence
 
@@ -985,7 +985,7 @@ declare float @lml_rng_uniform_f32(ptr captures(none) %rng)
 Advance PCG and return an FP32 sample in [0,1), never rounding up to 1.
 
 - [Implementation](../../core/rng.ll#L81): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_math_compress.ll#L258)
+- [Direct test](../../tests/test_math_compress.ll#L259)
 
 ## lml_rng_uniform_f64
 
@@ -1231,7 +1231,7 @@ declare i32 @lml_str_find(ptr captures(address_is_null) %hay, ptr captures(addre
 Locate the first exact byte substring. Return a byte offset or -1 when absent.
 
 - [Implementation](../../core/core.ll#L1530): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L223)
+- [Direct test](../../tests/test_linux.ll#L224)
 
 ## lml_str_free_slot
 
@@ -1342,7 +1342,7 @@ Return the current Linux target's O_DIRECTORY bit; this flag differs by architec
 
 - [Implementation](../../core/core_linux_arm64.ll#L39): linux-aarch64
 - [Implementation](../../core/core_linux_x64.ll#L39): linux-x86_64
-- [Direct test](../../tests/test_linux.ll#L234)
+- [Direct test](../../tests/test_linux.ll#L235)
 
 ## lml_utf16_to_utf8_alloc
 
@@ -1386,7 +1386,7 @@ declare %struct.LmlUtf8Step @lml_utf8_next(ptr captures(none) %s, i32 %len, i32 
 Decode at a byte offset. Return {scalar,next}; invalid bytes consume one byte as U+FFFD, out of bounds returns {-1,pos}.
 
 - [Implementation](../../core/slice.ll#L399): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L124)
+- [Direct test](../../tests/test_streams.ll#L128)
 
 ## lml_utf8_prefix_bytes
 
@@ -1397,7 +1397,7 @@ declare i32 @lml_utf8_prefix_bytes(ptr captures(address_is_null) %s, i32 %len, i
 Count bytes of the first max_chars code points of a valid UTF-8 slice. Does not validate the input.
 
 - [Implementation](../../core/slice.ll#L142): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L123)
+- [Direct test](../../tests/test_streams.ll#L127)
 
 ## lml_utf8_to_utf16_alloc
 
@@ -1430,7 +1430,7 @@ declare void @lml_utf8_trim_slice(ptr %s, i32 %len, ptr captures(none) %out_ptr,
 Return a borrowed slice trimmed of ASCII whitespace, U+0085, U+00A0 and U+3000. Empty input returns an empty static string.
 
 - [Implementation](../../core/slice.ll#L23): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_streams.ll#L120)
+- [Direct test](../../tests/test_streams.ll#L124)
 
 ## lml_utf8_validate
 

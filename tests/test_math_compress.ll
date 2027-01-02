@@ -61,6 +61,7 @@ declare float @llvm.fabs.f32(float)
 declare i32 @lml_crc32(ptr, i64, i32)
 declare i32 @lml_adler32(ptr, i64)
 declare i32 @lml_inflate_raw(ptr, i64, ptr, i64, ptr)
+declare i32 @lml_deflate_raw(ptr, i64, ptr, i64, ptr)
 declare i32 @lml_zlib_compress(ptr, i64, ptr, i64, ptr)
 declare i32 @lml_zlib_decompress(ptr, i64, ptr, i64, ptr)
 declare i32 @lml_gzip_decompress_alloc(ptr, i64, ptr, ptr)
@@ -478,7 +479,15 @@ entry:
   %gl1 = load i64, ptr %gl, align 8
   call void @lml_free(ptr %gp1)
   ; M4: zlib trailing garbage, FHCRC ok/bad, reserved FLG, gzip trailing garbage, multi-member
+  store i64 999, ptr %olen, align 8
   %c_zgarb = call i32 @lml_zlib_decompress(ptr @g_z_garb, i64 14, ptr %obuf, i64 64, ptr %olen)
+  %zl_zgarb = load i64, ptr %olen, align 8
+  store i64 999, ptr %olen, align 8
+  %c_ir_bad = call i32 @lml_inflate_raw(ptr @g_z_garb, i64 14, ptr %obuf, i64 0, ptr %olen)
+  %zl_ir_bad = load i64, ptr %olen, align 8
+  store i64 999, ptr %olen, align 8
+  %c_dr_bad = call i32 @lml_deflate_raw(ptr @s_hello, i64 5, ptr %obuf, i64 1, ptr %olen)
+  %zl_dr_bad = load i64, ptr %olen, align 8
   %c_hc_ok = call i32 @lml_gzip_decompress_alloc(ptr @g_gz_hcrc_ok, i64 26, ptr %gp, ptr %gl)
   %gp_hc = load ptr, ptr %gp, align 8
   %gl_hc = load i64, ptr %gl, align 8
@@ -502,9 +511,11 @@ chk_mul_bytes:
   br label %after_mul
 after_mul:
   %mul_ch_ok = phi i1 [ false, %entry ], [ %mb_ok, %chk_mul_bytes ]
-  ; L4: zlib_compress rejects invalid src before writing 2-byte header
+  ; L4: zlib_compress rejects invalid src before writing 2-byte header and zeroes *out_len
   store i8 88, ptr %obuf, align 1
+  store i64 999, ptr %olen, align 8
   %c_zinv = call i32 @lml_zlib_compress(ptr null, i64 5, ptr %obuf, i64 64, ptr %olen)
+  %zl_zinv = load i64, ptr %olen, align 8
   %ob0 = load i8, ptr %obuf, align 1
   %k0 = icmp eq i32 %c_m0_ne, 0
   %k1 = icmp eq ptr %gp0, null
@@ -521,6 +532,14 @@ after_mul:
   %k12 = icmp eq i64 %gl_m, 5
   %k13 = icmp eq i32 %c_zinv, 0
   %k14 = icmp eq i8 %ob0, 88
+  %zlen_or0 = or i64 %zl_zgarb, %zl_ir_bad
+  %zlen_or1 = or i64 %zl_dr_bad, %zl_zinv
+  %zlen_or = or i64 %zlen_or0, %zlen_or1
+  %zfail_or = or i32 %c_ir_bad, %c_dr_bad
+  %k15 = icmp eq i64 %zlen_or, 0
+  %k16 = icmp eq i32 %zfail_or, 0
+  %k14_all0 = and i1 %k14, %k15
+  %k14_all = and i1 %k14_all0, %k16
   %ca0 = and i1 %k0, %k1
   %ca1 = and i1 %k2, %k3
   %ca2 = and i1 %k4, %k5
@@ -528,7 +547,7 @@ after_mul:
   %ca4 = and i1 %k8, %k9
   %ca5 = and i1 %k10, %k11
   %ca6 = and i1 %k12, %mul_ch_ok
-  %ca7 = and i1 %k13, %k14
+  %ca7 = and i1 %k13, %k14_all
   %cb0 = and i1 %ca0, %ca1
   %cb1 = and i1 %ca2, %ca3
   %cb2 = and i1 %ca4, %ca5

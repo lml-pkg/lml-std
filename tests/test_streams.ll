@@ -10,10 +10,10 @@ declare i32 @lml_cli_env_read(ptr captures(address_is_null) %key, ptr captures(a
 declare i32 @lml_cli_stdin_read(ptr %buf, i32 %cap) nounwind
 declare hidden i32 @lml_cli_read_line_with(ptr, ptr captures(none), ptr captures(none)) nounwind
 declare i32 @lml_cli_stdin_read_line(ptr %ctx, ptr captures(none) %line_buf) nounwind
-declare i32 @lml_http1_decode_chunked(ptr captures(none) %data, i32 %len, ptr captures(none) %out_buf, i1 %do_write) nounwind
+declare i32 @lml_http1_decode_chunked(ptr captures(address) %data, i32 %len, ptr captures(none) %out_buf, i1 %do_write) nounwind
 declare i32 @lml_http1_header_end(ptr captures(none) %data, i32 %len) nounwind memory(argmem: read)
 declare i32 @lml_http1_parse_headers(ptr captures(none) %data, i32 %hdr_end, ptr captures(none) %out_status, ptr captures(none) %out_cl, ptr captures(none) %out_chunked) nounwind
-declare i32 @lml_http1_post_json(ptr captures(address_is_null) %url, ptr captures(address_is_null) %body, i32 %body_len, ptr captures(address_is_null) %hdr1, ptr captures(address_is_null) %hdr2, ptr captures(none) %out_body_buf) nounwind
+declare i32 @lml_http1_post_json(ptr captures(address) %url, ptr captures(address) %body, i32 %body_len, ptr captures(address) %hdr1, ptr captures(address) %hdr2, ptr captures(none) %out_body_buf) nounwind
 declare i32 @lml_ipv4_parse_host(ptr captures(address_is_null) %host, ptr captures(address_is_null) %out_ip_be) nounwind memory(argmem: readwrite)
 declare i32 @lml_ipv4_parse_endpoint(ptr, ptr, ptr) nounwind
 declare i32 @lml_json_arr_get_raw(ptr %arr, i32 %arr_len, i32 %target_idx, ptr captures(none) %out_ptr, ptr captures(none) %out_len) nounwind
@@ -57,6 +57,10 @@ declare void @lml_utf8_trim_slice(ptr %s, i32 %len, ptr captures(none) %out_ptr,
 @hdr = private unnamed_addr constant [39 x i8] c"HTTP/1.1 200 OK\0D\0AContent-Length: 2\0D\0A\0D\0A\00"
 @chunk = private unnamed_addr constant [13 x i8] c"2\0D\0Aok\0D\0A0\0D\0A\0D\0A\00"
 @badurl = private unnamed_addr constant [25 x i8] c"http://127.0.0.1/\0D\0Aextra\00"
+@badurl_sp = private unnamed_addr constant [21 x i8] c"http://127.0.0.1/a b\00"
+@badurl_del = private unnamed_addr constant [20 x i8] c"http://127.0.0.1/\7Fa\00"
+@badhdr_del = private unnamed_addr constant [12 x i8] c"X-Test: a\7Fb\00"
+@okurl_ref = private unnamed_addr constant [19 x i8] c"http://127.0.0.1:1\00"
 @host = private unnamed_addr constant [10 x i8] c"localhost\00"
 @mixed_host = private constant [10 x i8] c"LocalHOST\00"
 @mixed_endpoint = private constant [13 x i8] c"LocalHOST:80\00"
@@ -201,7 +205,13 @@ entry:
   %io = icmp eq i32 %wr, %rd
   call void @test_post_headers()
   %post = call i32 @lml_http1_post_json(ptr @badurl, ptr null, i32 0, ptr null, ptr null, ptr %buf)
-  %no_post = icmp eq i32 %post, 0
+  %post_sp = call i32 @lml_http1_post_json(ptr @badurl_sp, ptr null, i32 0, ptr null, ptr null, ptr %buf)
+  %post_del = call i32 @lml_http1_post_json(ptr @badurl_del, ptr null, i32 0, ptr null, ptr null, ptr %buf)
+  %post_hdel = call i32 @lml_http1_post_json(ptr @okurl_ref, ptr null, i32 0, ptr @badhdr_del, ptr null, ptr %buf)
+  %post_bad0 = or i32 %post, %post_sp
+  %post_bad1 = or i32 %post_del, %post_hdel
+  %post_bad = or i32 %post_bad0, %post_bad1
+  %no_post = icmp eq i32 %post_bad, 0
   %h = call i32 @lml_http1_header_end(ptr @hdr, i32 38)
   %parse = call i32 @lml_http1_parse_headers(ptr @hdr, i32 %h, ptr %i, ptr %j, ptr %n)
   %st = load i32, ptr %i, align 4

@@ -349,7 +349,7 @@ fail:
 }
 
 ; API: Scan up to 16 MiB; optionally append chunks to a ByteBuf. Return 1 complete, 0 incomplete, -1 on error. Scan before writing to avoid partial output.
-define dso_local i32 @lml_http1_decode_chunked(ptr captures(none) %data, i32 %len, ptr captures(none) %out_buf, i1 %do_write) nounwind {
+define dso_local i32 @lml_http1_decode_chunked(ptr captures(address) %data, i32 %len, ptr captures(none) %out_buf, i1 %do_write) nounwind {
 entry:
   %cursor = alloca i32, align 4
   store i32 0, ptr %cursor, align 4
@@ -359,7 +359,7 @@ entry:
 
 ; The POST receive loop passes the entire growing body and the offset of
 ; its first incomplete chunk. The one-shot API always starts at zero.
-define hidden i32 @http1_decode_from(ptr captures(none) %data, i32 %len, ptr captures(none) %out_buf, i1 %do_write, ptr captures(none) %cursor) nounwind {
+define hidden i32 @http1_decode_from(ptr captures(address) %data, i32 %len, ptr captures(none) %out_buf, i1 %do_write, ptr captures(none) %cursor) nounwind {
 entry:
   %start = load i32, ptr %cursor, align 4
   %oversized = icmp ugt i32 %len, 16777216

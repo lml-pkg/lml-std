@@ -9,7 +9,8 @@
   ],
   "dependencies": {
     "lml/core": "path:../core",
-    "lml/net": "path:../net"
+    "lml/net": "path:../net",
+    "lml/thread": "path:../thread"
   },
   "sources": [
     "response.ll",

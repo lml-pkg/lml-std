@@ -13,7 +13,7 @@ declare i32 @lml_http_request_u8(ptr captures(address_is_null) %sess, ptr %user_
 
 Use UTF-8 text, a byte body and milliseconds. HTTPS needs a session. Check both transport result and HTTP status; a response need not be 2xx.
 
-- [Implementation](../../http/http_linux.ll#L1795): linux-aarch64, linux-x86_64
+- [Implementation](../../http/http_linux.ll#L1834): linux-aarch64, linux-x86_64
 - [Direct test](../../tests/test_netmath_regress.ll#L1206)
 
 ## lml_http_request_w
@@ -24,7 +24,7 @@ declare i32 @lml_http_request_w(ptr captures(address_is_null) %sess, ptr %user_a
 
 Use UTF-16 text, a byte body and milliseconds. HTTPS needs a session. Check both transport result and HTTP status; a response need not be 2xx.
 
-- [Implementation](../../http/http_linux.ll#L2497): linux-aarch64, linux-x86_64
+- [Implementation](../../http/http_linux.ll#L2536): linux-aarch64, linux-x86_64
 - [Implementation](../../http/http.ll#L851): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_netmath_regress.ll#L995)
 

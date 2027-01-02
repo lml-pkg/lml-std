@@ -164,3 +164,15 @@ entry:
   %p = trunc i64 %r to i32
   ret i32 %p
 }
+
+define hidden i64 @lml_linux_sys_ppoll(i64 %fds, i64 %nfds, i64 %tmo, i64 %sigmask, i64 %sigsetsize) nounwind {
+entry:
+  %r = call i64 asm sideeffect "svc #0", "={x0},{x8},{x0},{x1},{x2},{x3},{x4},~{memory}"(i64 73, i64 %fds, i64 %nfds, i64 %tmo, i64 %sigmask, i64 %sigsetsize)
+  ret i64 %r
+}
+
+define hidden i64 @lml_linux_sys_getsockopt(i64 %fd, i64 %level, i64 %optname, i64 %optval, i64 %optlen_ptr) nounwind {
+entry:
+  %r = call i64 asm sideeffect "svc #0", "={x0},{x8},{x0},{x1},{x2},{x3},{x4},~{memory}"(i64 209, i64 %fd, i64 %level, i64 %optname, i64 %optval, i64 %optlen_ptr)
+  ret i64 %r
+}

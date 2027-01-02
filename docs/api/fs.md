@@ -79,7 +79,7 @@ Copy a complete UTF-8 environment value including NUL, even when empty. Return 0
 - [Implementation](../../fs/fs_linux.ll#L521): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L428): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L686): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L267)
+- [Direct test](../../tests/test_linux.ll#L268)
 
 ## lml_fs_is_dir
 
@@ -315,7 +315,7 @@ Write the user configuration directory to cap UTF-8 bytes including NUL. Returns
 - [Implementation](../../fs/fs_linux.ll#L532): linux-aarch64, linux-x86_64
 - [Implementation](../../fs/fs_macos.ll#L443): macos-aarch64
 - [Implementation](../../fs/fs_win.ll#L718): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux.ll#L274)
+- [Direct test](../../tests/test_linux.ll#L275)
 
 ## lml_fs_user_runtime_dir
 
